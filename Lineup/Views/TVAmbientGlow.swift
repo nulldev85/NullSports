@@ -3,12 +3,13 @@ import SwiftUI
 
 struct TVAmbientGlow: View {
     @ObservedObject var controller: TVPlaybackController
+    var allowCapture = true
     @Environment(\.scenePhase) private var phase
     @AppStorage(LineupAmbientGlow.preferenceKey) private var enabled = true
 
     var body: some View {
         GeometryReader { geometry in
-            if enabled, phase == .active, controller.isPlaying, controller.error == nil,
+            if allowCapture, enabled, phase == .active, controller.isPlaying, controller.error == nil,
                let bands = TVAmbientBands(video: controller.ambientPictureSize,
                                           drawable: controller.surface.bounds.size, host: geometry.size) {
                 Strips(controller: controller, bands: bands)
