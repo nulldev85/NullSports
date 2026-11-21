@@ -147,6 +147,7 @@ public final class AetherPlaybackSession {
             self.failure = "The live stream disconnected."
         }.store(in: &subscriptions)
         Publishers.CombineLatest(engine.clock.$sourceTime, engine.$subtitleCues)
+            .filter { _, cues in !cues.isEmpty }
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _, _ in
                 guard let self, self.isOpen, !self.loading else { return }
@@ -155,6 +156,13 @@ public final class AetherPlaybackSession {
                 let subtitleTime = self.engine.sourceTime - self.subtitleDelay
                 self.canvas.display(cues: self.engine.subtitleCues, at: subtitleTime,
                                     videoSize: self.videoSize)
+            }.store(in: &subscriptions)
+        engine.$subtitleCues
+            .filter(\.isEmpty)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                guard let self else { return }
+                self.canvas.display(cues: [], at: 0, videoSize: self.videoSize)
             }.store(in: &subscriptions)
     }
 
@@ -252,7 +260,9 @@ public final class AetherPlaybackSession {
         #endif
         var options = LoadOptions()
         options.isLive = isLive
+        #if !os(tvOS)
         options.liveJoinProfile = .fastZap
+        #endif
         options.autoplay = false
         if requireNativeVideo { options.escalatesToSoftwarePath = false }
         #if targetEnvironment(simulator)
@@ -407,7 +417,13 @@ public final class AetherPlaybackSession {
 
 private actor AetherAudioActivation {
     static let shared = AetherAudioActivation()
-    func activate() throws { try AVAudioSession.sharedInstance().setActive(true) }
+    func activate() throws {
+        let session = AVAudioSession.sharedInstance()
+        if session.category != .playback || session.mode != .moviePlayback {
+            try session.setCategory(.playback, mode: .moviePlayback)
+        }
+        try session.setActive(true)
+    }
 }
 
 /// Text and bitmap subtitles ride inside the retained video surface, so they

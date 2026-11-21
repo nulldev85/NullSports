@@ -621,6 +621,27 @@ final class PlaybackEngineTests: XCTestCase {
         XCTAssertTrue(controller.showsPauseControl)
     }
 
+    func testLivePlaybackSkipsElapsedClockChurnAndBalancesBackgroundSessionPause() throws {
+        let fixture = try Fixture(.vlc)
+        defer { fixture.clean() }
+        let controller = fixture.controller()
+        defer { controller.stop() }
+        controller.start(urls: [Fixture.url], isLive: true)
+        fixture.vlc.time = 42
+        controller.checkPlayback()
+        XCTAssertEqual(controller.elapsed, 0, "Live streams without catch-up must not churn clock.elapsed")
+
+        let library = SportsLibrary(profileDefaults: fixture.defaults, automaticRefreshes: false)
+        XCTAssertFalse(library.isLivePlaybackActive)
+        let first = library.beginLivePlaybackSession()
+        let second = library.beginLivePlaybackSession()
+        XCTAssertTrue(library.isLivePlaybackActive)
+        library.endLivePlaybackSession(first)
+        XCTAssertTrue(library.isLivePlaybackActive)
+        library.endLivePlaybackSession(second)
+        XCTAssertFalse(library.isLivePlaybackActive)
+    }
+
     func testLiveStreamCutsOverFastOnStalledTransportAndRemembersWorkingTransportForHost() throws {
         let fixture = try Fixture(.vlc)
         defer { fixture.clean() }

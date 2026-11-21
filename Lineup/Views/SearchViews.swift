@@ -28,6 +28,7 @@ struct AppSearchView: View {
     @State private var searchingServers = false
     @State private var serverProblem: String?
     @State private var pushed: MediaItem?
+    @State private var recentQueries: [String] = AppSearchHistory.load()
     #if !os(tvOS)
     @State private var homeRevision = 0
     @State private var combinedProviders: SportsLibrary?
@@ -190,6 +191,11 @@ struct AppSearchView: View {
         }
         results = next
         searchedTerm = term
+        let updated = AppSearchHistory.record(term, in: recentQueries)
+        if updated != recentQueries {
+            recentQueries = updated
+            AppSearchHistory.save(updated)
+        }
         searchingServers = !media.profiles.isEmpty
         serverProblem = nil
         #if !os(tvOS)
@@ -343,20 +349,34 @@ struct AppSearchView: View {
     private var content: some View {
         if searchedTerm.isEmpty {
             if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                if showsGenreCategories && showsUnfilteredContent {
-                    AppSearchGenreGrid { genre in selectedGenre = genre }
-                } else {
-                    #if os(iOS)
-                    if let category {
+                #if os(iOS)
+                VStack(alignment: .leading, spacing: 18) {
+                    if !recentQueries.isEmpty {
+                        recentSearchesStrip
+                    }
+                    if showsGenreCategories && showsUnfilteredContent {
+                        AppSearchGenreGrid { genre in selectedGenre = genre }
+                    } else if let category {
                         ContentUnavailableView("Search " + category.title, systemImage: category.symbol,
                                                description: Text("Enter a name in the search field."))
                     } else {
                         AppSearchPrompt(searching: false)
                     }
-                    #else
-                    AppSearchPrompt(searching: false)
-                    #endif
                 }
+                .padding(.top, 6)
+                #else
+                VStack(alignment: .leading, spacing: 30) {
+                    if !recentQueries.isEmpty {
+                        tvRecentSearchesStrip
+                    }
+                    if showsGenreCategories && showsUnfilteredContent {
+                        AppSearchGenreGrid { genre in selectedGenre = genre }
+                    } else {
+                        AppSearchPrompt(searching: false)
+                    }
+                }
+                .padding(.top, 10)
+                #endif
             } else {
                 AppSearchPrompt(searching: true)
             }
@@ -389,35 +409,159 @@ struct AppSearchView: View {
     }
 
     #if os(iOS)
-    private var typeFilter: some View {
-        HStack {
-            Menu {
-                Picker("Search filter", selection: $category) {
-                    Label("All", systemImage: "square.grid.2x2").tag(nil as AppSearchCategory?)
-                    ForEach([AppSearchCategory.movies, .shows, .vod, .collections, .live]) { kind in
-                        Label(kind.title, systemImage: kind.symbol).tag(Optional(kind))
+    private var recentSearchesStrip: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Image(systemName: "clock.arrow.circlepath")
+                    .font(.system(size: 11, weight: .bold, design: .rounded))
+                    .foregroundStyle(LineupStyle.highlight)
+                    .frame(width: 22, height: 22)
+                    .background(LineupStyle.highlight.opacity(0.16),
+                                in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                Text("RECENT SEARCHES")
+                    .font(.inter(12, .heavy)).tracking(0.7)
+                    .foregroundStyle(Color.white.opacity(0.76))
+                Spacer()
+                Button {
+                    withAnimation(.easeOut(duration: 0.18)) {
+                        recentQueries = []
+                        AppSearchHistory.save([])
+                    }
+                } label: {
+                    Text("Clear")
+                        .font(.inter(12, .bold))
+                        .foregroundStyle(Color.white.opacity(0.52))
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, Metrics.inset)
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(recentQueries, id: \.self) { term in
+                        Button {
+                            query = term
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "magnifyingglass")
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(Color.white.opacity(0.48))
+                                Text(term)
+                                    .font(.inter(13, .semibold))
+                                    .foregroundStyle(Color.white.opacity(0.92))
+                                    .lineLimit(1)
+                            }
+                            .padding(.horizontal, 12).padding(.vertical, 8)
+                            .background(Color(red: 0.095, green: 0.10, blue: 0.12), in: Capsule())
+                            .overlay(Capsule().strokeBorder(Color.white.opacity(0.09), lineWidth: 0.8))
+                        }
+                        .buttonStyle(MobileCardButtonStyle())
                     }
                 }
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: category?.symbol ?? "square.grid.2x2")
-                    Text(category?.title ?? "All")
-                    Image(systemName: "chevron.down").font(.caption)
-                }
-                .font(.inter(.body, .semibold))
-                .padding(.horizontal, 14)
-                .frame(minHeight: 44)
-                .background(LineupStyle.raised, in: Capsule())
+                .padding(.horizontal, Metrics.inset)
             }
-            .accessibilityLabel("Search filter")
-            .accessibilityValue(category?.title ?? "All")
-            Spacer()
         }
-        .padding(.horizontal, Metrics.inset)
-        .padding(.vertical, 4)
+    }
+
+    private var typeFilter: some View {
+        let displayed = displayedResults
+        let hasQuery = !searchedTerm.isEmpty
+        return ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                mobileFilterChip(nil, title: "All", symbol: "square.grid.2x2",
+                                 count: hasQuery ? displayed.total : nil,
+                                 waiting: hasQuery && searchingServers && displayed.total == 0)
+                ForEach([AppSearchCategory.movies, .shows, .vod, .collections, .live]) { kind in
+                    mobileFilterChip(kind, title: kind.title, symbol: kind.symbol,
+                                     count: hasQuery ? displayed.hits(in: kind).count : nil,
+                                     waiting: hasQuery && searchingServers && kind.includesServerTitles)
+                }
+            }
+            .padding(.horizontal, Metrics.inset)
+            .padding(.vertical, 6)
+        }
         .background(LineupStyle.background)
     }
+
+    private func mobileFilterChip(_ kind: AppSearchCategory?, title: String, symbol: String,
+                                  count: Int?, waiting: Bool) -> some View {
+        let active = category == kind
+        return Button {
+            withAnimation(.easeOut(duration: 0.18)) { category = kind }
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: symbol)
+                    .font(.system(size: 11.5, weight: .bold, design: .rounded))
+                Text(title)
+                    .font(.inter(13, active ? .bold : .semibold))
+                if waiting {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .tint(active ? LineupStyle.onHighlight : LineupStyle.highlight)
+                } else if let count {
+                    Text("\(count)")
+                        .font(.interDigits(11, .heavy))
+                        .foregroundStyle(active ? LineupStyle.onHighlight.opacity(0.85) : Color.white.opacity(0.54))
+                        .padding(.horizontal, 6).padding(.vertical, 1.5)
+                        .background(active ? Color.black.opacity(0.18) : Color.white.opacity(0.08), in: Capsule())
+                }
+            }
+            .foregroundStyle(active ? LineupStyle.onHighlight : Color.white.opacity(0.84))
+            .padding(.horizontal, 12).frame(height: 34)
+            .background(active ? LineupStyle.highlight : Color(red: 0.095, green: 0.10, blue: 0.12), in: Capsule())
+            .overlay(Capsule().strokeBorder(active ? Color.clear : Color.white.opacity(0.09), lineWidth: 0.8))
+        }
+        .buttonStyle(MobileCardButtonStyle())
+        .accessibilityAddTraits(active ? .isSelected : [])
+    }
     #else
+    private var tvRecentSearchesStrip: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            HStack(spacing: 14) {
+                Image(systemName: "clock.arrow.circlepath")
+                    .font(.system(size: 18, weight: .bold, design: .rounded))
+                    .foregroundStyle(LineupStyle.highlight)
+                    .frame(width: 36, height: 36)
+                    .background(LineupStyle.highlight.opacity(0.18),
+                                in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                Text("RECENT SEARCHES")
+                    .font(.inter(20, .heavy)).tracking(0.8)
+                    .foregroundStyle(Color.white.opacity(0.92))
+                Spacer()
+                TVSelectable(scale: LineupStyle.controlLift, fillRadius: 20, drawsFocusChrome: false,
+                             action: {
+                                 withAnimation(.easeOut(duration: 0.18)) {
+                                     recentQueries = []
+                                     AppSearchHistory.save([])
+                                 }
+                             }) {
+                    Text("Clear")
+                        .font(.inter(18, .semibold))
+                        .foregroundStyle(Color.white.opacity(0.74))
+                        .padding(.horizontal, 18).frame(height: 40)
+                        .background(Color.white.opacity(0.08), in: Capsule())
+                        .overlay(Capsule().strokeBorder(Color.white.opacity(0.12), lineWidth: 1))
+                }
+            }
+            .padding(.horizontal, Metrics.inset)
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 16) {
+                    ForEach(recentQueries, id: \.self) { term in
+                        TVSelectable(scale: LineupStyle.controlLift, fillRadius: 26, drawsFocusChrome: false,
+                                     action: { query = term }) {
+                            TVRecentSearchChipFace(term: term)
+                        }
+                    }
+                }
+                .padding(.horizontal, Metrics.inset)
+                .padding(.vertical, 10)
+            }
+            .scrollClipDisabled()
+            .lineupFocusRegion()
+        }
+    }
+
     private var chips: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: Metrics.chipGap) {
@@ -513,20 +657,34 @@ struct AppSearchView: View {
 
     #if os(iOS)
     private func collectionRows(_ hits: [AppSearchHit]) -> some View {
-        LazyVStack(alignment: .leading, spacing: 4) {
+        LazyVStack(alignment: .leading, spacing: 8) {
             ForEach(hits) { hit in
                 Button { open(hit) } label: {
                     HStack(spacing: 12) {
-                        LineupIconTile(symbol: "rectangle.stack", size: 32)
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(AppSearchFormat.title(of: hit)).font(.inter(.body, .semibold))
+                        Image(systemName: "rectangle.stack.fill")
+                            .font(.system(size: 14, weight: .semibold, design: .rounded))
+                            .foregroundStyle(LineupStyle.highlight)
+                            .frame(width: 34, height: 34)
+                            .background(LineupStyle.highlight.opacity(0.16),
+                                        in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(AppSearchFormat.title(of: hit))
+                                .font(.inter(15, .semibold))
+                                .foregroundStyle(.white)
+                                .lineLimit(1)
                             Text(AppSearchFormat.place(of: hit).path.last ?? "Collections")
-                                .font(.inter(.caption)).foregroundStyle(LineupStyle.secondary)
+                                .font(.inter(12, .medium))
+                                .foregroundStyle(Color.white.opacity(0.54))
                         }
                         Spacer()
-                        Image(systemName: "chevron.right").foregroundStyle(LineupStyle.secondary)
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundStyle(Color.white.opacity(0.30))
                     }
-                    .padding(.vertical, 8)
+                    .padding(.horizontal, 12).padding(.vertical, 10)
+                    .background(Color.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.07), lineWidth: 0.8))
                     .contentShape(Rectangle())
                 }.lineupFlatButton()
             }
@@ -567,36 +725,56 @@ struct AppSearchView: View {
 
     private func sectionHeader(_ title: String, symbol: String, count: Int,
                                seeAll kind: AppSearchCategory?) -> some View {
-        HStack(alignment: .center, spacing: 12) {
-            LineupIconTile(symbol: symbol, size: Metrics.headerSize * 1.6)
-                .padding(.trailing, -4)
-            Text(title.uppercased())
-                .font(.inter(Metrics.headerSize, .heavy)).tracking(Metrics.headerTracking)
+        #if os(tvOS)
+        HStack(alignment: .center, spacing: 14) {
+            Image(systemName: symbol)
+                .font(.system(size: 18, weight: .bold, design: .rounded))
+                .foregroundStyle(LineupStyle.highlight)
+                .frame(width: 36, height: 36)
+                .background(LineupStyle.highlight.opacity(0.18),
+                            in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            Text(title)
+                .font(.inter(Metrics.headerSize + 6, .heavy))
+                .foregroundStyle(.white)
             Text("\(count)")
-                .font(.interDigits(Metrics.headerSize, .heavy))
-                .opacity(0.6)
+                .font(.interDigits(17, .heavy))
+                .foregroundStyle(Color.white.opacity(0.72))
+                .padding(.horizontal, 12).padding(.vertical, 4)
+                .background(Color.white.opacity(0.09), in: Capsule())
             Spacer(minLength: 12)
             if let kind {
-                #if os(tvOS)
-                TVSelectable(scale: LineupStyle.controlLift, action: { category = kind }) {
+                TVSelectable(scale: LineupStyle.controlLift, fillRadius: Metrics.seeAllHeight / 2, action: { category = kind }) {
                     AppSearchSeeAll()
                 }
-                #else
-                Button { withAnimation(.easeOut(duration: 0.18)) { category = kind } } label: { AppSearchSeeAll() }
-                    .lineupFlatButton()
-                #endif
             }
         }
-        #if os(tvOS)
-        .foregroundStyle(LineupPanelStyle.caption)
         .padding(.bottom, 16)
-        .overlay(alignment: .bottom) { Rectangle().fill(LineupStyle.line).frame(height: 1) }
+        .overlay(alignment: .bottom) { Rectangle().fill(Color.white.opacity(0.08)).frame(height: 1) }
         .padding(.horizontal, Metrics.inset)
         #else
-        // A panel's header: light grey caption over the panel's hairline.
-        .foregroundStyle(LineupPanelStyle.caption)
-        .padding(.top, 15).padding(.bottom, 11)
-        .overlay(alignment: .bottom) { Rectangle().fill(LineupPanelStyle.divider).frame(height: 1) }
+        HStack(alignment: .center, spacing: 9) {
+            Image(systemName: symbol)
+                .font(.system(size: 12, weight: .bold, design: .rounded))
+                .foregroundStyle(LineupStyle.highlight)
+                .frame(width: 24, height: 24)
+                .background(LineupStyle.highlight.opacity(0.16),
+                            in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            Text(title)
+                .font(.inter(16, .heavy))
+                .foregroundStyle(.white)
+            Text("\(count)")
+                .font(.interDigits(11, .bold))
+                .foregroundStyle(Color.white.opacity(0.58))
+                .padding(.horizontal, 7).padding(.vertical, 2)
+                .background(Color.white.opacity(0.08), in: Capsule())
+            Spacer(minLength: 8)
+            if let kind {
+                Button { withAnimation(.easeOut(duration: 0.18)) { category = kind } } label: { AppSearchSeeAll() }
+                    .lineupFlatButton()
+            }
+        }
+        .padding(.top, 14).padding(.bottom, 10)
+        .overlay(alignment: .bottom) { Rectangle().fill(Color.white.opacity(0.07)).frame(height: 1) }
         .padding(.horizontal, Metrics.inset)
         #endif
     }
@@ -745,24 +923,57 @@ private struct AppSearchGenreGrid: View {
     #endif
 
     var body: some View {
-        LazyVGrid(columns: columns, alignment: .center, spacing: spacing) {
-            ForEach(genres) { genre in
-                #if os(tvOS)
-                TVSelectable(drawsFocusChrome: false, action: { select(genre) }) {
-                    AppSearchGenreCard(genre: genre)
-                }
-                .accessibilityLabel("Browse \(genre.title) movies and series")
-                #else
-                Button { select(genre) } label: {
-                    AppSearchGenreCard(genre: genre)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Browse \(genre.title) movies and series")
-                #endif
+        VStack(alignment: .leading, spacing: 18) {
+            #if os(tvOS)
+            HStack(spacing: 14) {
+                Image(systemName: "sparkles.rectangle.stack")
+                    .font(.system(size: 18, weight: .bold, design: .rounded))
+                    .foregroundStyle(LineupStyle.highlight)
+                    .frame(width: 36, height: 36)
+                    .background(LineupStyle.highlight.opacity(0.18),
+                                in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                Text("BROWSE BY GENRE")
+                    .font(.inter(20, .heavy)).tracking(0.8)
+                    .foregroundStyle(Color.white.opacity(0.92))
+                Spacer()
             }
+            .padding(.horizontal, AppSearchMetrics.inset)
+            #else
+            HStack(spacing: 8) {
+                Image(systemName: "sparkles.rectangle.stack")
+                    .font(.system(size: 11, weight: .bold, design: .rounded))
+                    .foregroundStyle(LineupStyle.highlight)
+                    .frame(width: 22, height: 22)
+                    .background(LineupStyle.highlight.opacity(0.16),
+                                in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                Text("BROWSE BY GENRE")
+                    .font(.inter(12, .heavy)).tracking(0.7)
+                    .foregroundStyle(Color.white.opacity(0.76))
+                Spacer()
+            }
+            .padding(.horizontal, AppSearchMetrics.inset)
+            #endif
+            LazyVGrid(columns: columns, alignment: .center, spacing: spacing) {
+                ForEach(genres) { genre in
+                    #if os(tvOS)
+                    TVSelectable(drawsFocusChrome: false, action: { select(genre) }) {
+                        AppSearchGenreCard(genre: genre)
+                    }
+                    .accessibilityLabel("Browse \(genre.title) movies and series")
+                    #else
+                    Button { select(genre) } label: {
+                        AppSearchGenreCard(genre: genre)
+                    }
+                    .buttonStyle(MobileCardButtonStyle())
+                    .accessibilityLabel("Browse \(genre.title) movies and series")
+                    #endif
+                }
+            }
+            .padding(.horizontal, AppSearchMetrics.inset)
         }
-        .padding(.horizontal, AppSearchMetrics.inset)
+        #if os(tvOS)
         .padding(.top, 8)
+        #endif
         .padding(.bottom, 24)
         .lineupFocusRegion()
     }
@@ -801,9 +1012,11 @@ private struct AppSearchGenreCard: View {
                     .padding(.horizontal, inset).padding(.bottom, bottom)
             }
             .clipShape(shape)
-            .overlay(shape.strokeBorder(.white.opacity(0.08), lineWidth: 1))
             #if os(tvOS)
+            .overlay(shape.strokeBorder(.white.opacity(0.08), lineWidth: 1))
             .lineupFocusLayer(focused, in: shape)
+            #else
+            .overlay(shape.strokeBorder(.white.opacity(0.11), lineWidth: 1))
             #endif
             .contentShape(shape)
         }
@@ -883,11 +1096,28 @@ private struct AppSearchGenreBrowseView: View {
         .padding(.vertical, 16)
         .lineupFocusRegion()
         #else
-        Picker("Media type", selection: $selectedKind) {
-            Text("Movies").tag(TMDBCatalogMediaKind.movie)
-            Text("Series").tag(TMDBCatalogMediaKind.series)
+        HStack(spacing: 8) {
+            ForEach([TMDBCatalogMediaKind.movie, .series], id: \.self) { kind in
+                let active = selectedKind == kind
+                Button {
+                    withAnimation(.easeOut(duration: 0.18)) { selectedKind = kind }
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: kind == .movie ? "film.fill" : "tv.fill")
+                            .font(.system(size: 12, weight: .bold))
+                        Text(kind == .movie ? "Movies" : "Series")
+                            .font(.inter(14, active ? .bold : .semibold))
+                    }
+                    .foregroundStyle(active ? LineupStyle.onHighlight : Color.white.opacity(0.76))
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 36)
+                    .background(active ? LineupStyle.highlight : Color(red: 0.095, green: 0.10, blue: 0.12), in: Capsule())
+                    .overlay(Capsule().strokeBorder(active ? Color.clear : Color.white.opacity(0.09), lineWidth: 0.8))
+                }
+                .buttonStyle(MobileCardButtonStyle())
+                .accessibilityAddTraits(active ? .isSelected : [])
+            }
         }
-        .pickerStyle(.segmented)
         .padding(.horizontal, AppSearchMetrics.inset)
         #endif
     }
@@ -1008,33 +1238,35 @@ private struct AppSearchGenreBrowseView: View {
     }
 
     private func posterContent(_ item: MediaItem) -> some View {
-        VStack(alignment: .leading, spacing: 7) {
+        #if os(tvOS)
+        // MediaItemCard already renders the poster and title on tvOS; only add
+        // a subtle year line underneath so titles are never duplicated.
+        VStack(alignment: .center, spacing: 4) {
             MediaItemCard(item: item, shape: .poster)
                 .overlay {
                     if openingID == item.id {
                         ProgressView().padding(11).background(.ultraThinMaterial, in: Circle())
                     }
                 }
-            Text(item.name)
-                #if os(tvOS)
-                .font(.inter(20, .semibold))
-                #else
-                .font(.inter(13, .semibold))
-                #endif
-                .foregroundStyle(LineupStyle.text).lineLimit(2)
-                .multilineTextAlignment(.leading)
             if let year = item.productionYear {
                 Text(String(year))
-                    #if os(tvOS)
-                    .font(.inter(18, .medium))
-                    #else
-                    .font(.inter(12, .medium))
-                    #endif
+                    .font(.interDigits(17, .medium))
                     .foregroundStyle(LineupStyle.secondary)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .center)
         .contentShape(Rectangle())
+        #else
+        // MediaItemCard already renders the poster, title, and year on iOS.
+        MediaItemCard(item: item, shape: .poster)
+            .overlay {
+                if openingID == item.id {
+                    ProgressView().padding(11).background(.ultraThinMaterial, in: Circle())
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+        #endif
     }
 
     private func open(_ title: TMDBCatalogTitle) {
@@ -1065,6 +1297,27 @@ private struct AppSearchGenreBrowseView: View {
 }
 
 #if os(tvOS)
+private struct TVRecentSearchChipFace: View {
+    @Environment(\.lineupTVSelectableFocused) private var focused
+    let term: String
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(focused ? Color.black.opacity(0.7) : Color.white.opacity(0.54))
+            Text(term)
+                .font(.inter(21, .semibold))
+                .foregroundStyle(focused ? Color.black : Color.white.opacity(0.94))
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 22).frame(height: 52)
+        .background(focused ? Color.white : LineupPanelStyle.fill, in: Capsule())
+        .overlay(Capsule().strokeBorder(focused ? Color.clear : Color.white.opacity(0.11), lineWidth: 1))
+        .animation(.easeOut(duration: 0.14), value: focused)
+    }
+}
+
 /// A channel to play full screen from the Search tab, and the game it was
 /// found for, so a game that loses its feed can move to another channel as
 /// it would from the Live tab.
@@ -1119,9 +1372,13 @@ private struct AppSearchChip: View {
 
 private struct AppSearchSeeAll: View {
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 4) {
             Text("See All")
-            Image(systemName: "chevron.right").font(.system(size: AppSearchMetrics.headerSize - 2, weight: .bold, design: .rounded))
+            Image(systemName: "chevron.right")
+                .font(.system(size: AppSearchMetrics.headerSize - 4, weight: .heavy, design: .rounded))
+                #if !os(tvOS)
+                .foregroundStyle(LineupStyle.highlight)
+                #endif
         }
         #if os(tvOS)
         .font(.inter(AppSearchMetrics.headerSize + 1, .semibold))
@@ -1131,11 +1388,13 @@ private struct AppSearchSeeAll: View {
         .background(Capsule().fill(LineupStyle.surface))
         .overlay(Capsule().strokeBorder(LineupStyle.line, lineWidth: 1))
         #else
-        .font(.inter(14, .bold))
-        .foregroundStyle(LineupStyle.highlight)
+        .font(.inter(12, .bold))
+        .foregroundStyle(Color.white.opacity(0.88))
         .textCase(nil)
-        .frame(height: AppSearchMetrics.seeAllHeight)
-        .contentShape(Rectangle())
+        .padding(.horizontal, 10).padding(.vertical, 5)
+        .background(Color.white.opacity(0.08), in: Capsule())
+        .overlay(Capsule().strokeBorder(Color.white.opacity(0.10), lineWidth: 0.7))
+        .contentShape(Capsule())
         #endif
     }
 }
@@ -1202,9 +1461,31 @@ private struct AppSearchLiveRow: View {
                 }
                 AppSearchPlace(place: AppSearchFormat.place(of: hit))
                 if let providerName = hit.providerName {
-                    Label("Provider: \(providerName)", systemImage: "antenna.radiowaves.left.and.right")
-                        .font(.inter(Metrics.rowDetailSize, .semibold))
-                        .foregroundStyle(LineupStyle.secondary).lineLimit(1).truncationMode(.middle)
+                    #if os(tvOS)
+                    HStack(spacing: 6) {
+                        Image(systemName: "antenna.radiowaves.left.and.right")
+                            .font(.system(size: 13, weight: .bold))
+                        Text(providerName)
+                            .font(.inter(15, .bold))
+                            .lineLimit(1).truncationMode(.middle)
+                    }
+                    .foregroundStyle(Color.white.opacity(0.76))
+                    .padding(.horizontal, 12).padding(.vertical, 4)
+                    .background(Color.white.opacity(0.09), in: Capsule())
+                    .padding(.top, 2)
+                    #else
+                    HStack(spacing: 4) {
+                        Image(systemName: "antenna.radiowaves.left.and.right")
+                            .font(.system(size: 8.5, weight: .bold))
+                        Text(providerName)
+                            .font(.inter(10, .bold))
+                            .lineLimit(1).truncationMode(.middle)
+                    }
+                    .foregroundStyle(Color.white.opacity(0.68))
+                    .padding(.horizontal, 7).padding(.vertical, 2.5)
+                    .background(Color.white.opacity(0.08), in: Capsule())
+                    .padding(.top, 1)
+                    #endif
                 } else if case .game = hit.kind {
                     Text("No matched provider feed yet").font(.inter(Metrics.rowDetailSize, .medium))
                         .foregroundStyle(LineupStyle.secondary).lineLimit(1)
@@ -1226,8 +1507,13 @@ private struct AppSearchLiveRow: View {
         }
         .padding(Metrics.rowPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
-        // A row inside its section's panel: a step lighter than the panel.
+        #if os(tvOS)
         .background(LineupPanelStyle.well, in: shape)
+        .overlay(shape.strokeBorder(Color.white.opacity(0.08), lineWidth: 1))
+        #else
+        .background(Color.white.opacity(0.055), in: shape)
+        .overlay(shape.strokeBorder(Color.white.opacity(0.075), lineWidth: 0.8))
+        #endif
         .foregroundStyle(LineupStyle.text)
         .accessibilityElement(children: .combine)
     }
@@ -1271,7 +1557,7 @@ private struct AppSearchLiveArt: View {
     }
 
     private func crest(_ address: String) -> some View {
-        LineupArtView(url: URL(string: address), width: Metrics.crestSize) { image in
+        LineupArtView(url: LineupArt.resolvedURL(address), width: Metrics.crestSize) { image in
             if let image {
                 image.resizable().scaledToFit()
             } else {
@@ -1283,7 +1569,7 @@ private struct AppSearchLiveArt: View {
     }
 
     private func logo(_ channel: XtreamStream) -> some View {
-        LineupArtView(url: channel.streamIcon.flatMap { URL(string: $0) }, width: Metrics.artWidth) { image in
+        LineupArtView(url: LineupArt.resolvedURL(channel.streamIcon), width: Metrics.artWidth) { image in
             if let image {
                 image.resizable().scaledToFit()
             } else {
@@ -1302,13 +1588,37 @@ private struct AppSearchBadge: View {
     let badge: AppSearchFormat.Badge
 
     var body: some View {
-        Text(badge.text)
-            .font(.inter(AppSearchMetrics.badgeSize, .heavy)).tracking(1.2)
-            .foregroundStyle(badge.live ? LineupStyle.onLive : LineupStyle.text)
-            .padding(.horizontal, 10)
-            .frame(height: AppSearchMetrics.badgeHeight)
-            .background(Capsule().fill(badge.live ? LineupStyle.liveDot : LineupStyle.raised))
-            .fixedSize()
+        #if os(tvOS)
+        let isLiveNow = badge.live || badge.text == "NOW"
+        HStack(spacing: 7) {
+            if isLiveNow {
+                Circle().fill(LineupStyle.liveDot).frame(width: 8, height: 8)
+            }
+            Text(badge.text)
+                .font(.inter(AppSearchMetrics.badgeSize, .heavy)).tracking(1.1)
+        }
+        .foregroundStyle(isLiveNow ? LineupStyle.liveStatus : Color.white.opacity(0.86))
+        .padding(.horizontal, 12)
+        .frame(height: AppSearchMetrics.badgeHeight)
+        .background(Capsule().fill(isLiveNow ? LineupStyle.liveDot.opacity(0.18) : Color.white.opacity(0.10)))
+        .overlay(Capsule().strokeBorder(isLiveNow ? LineupStyle.liveDot.opacity(0.42) : Color.white.opacity(0.12), lineWidth: 1))
+        .fixedSize()
+        #else
+        let isLiveNow = badge.live || badge.text == "NOW"
+        HStack(spacing: 4) {
+            if isLiveNow {
+                MobileLiveDot()
+            }
+            Text(badge.text)
+                .font(.inter(9.5, .heavy)).tracking(0.8)
+        }
+        .foregroundStyle(isLiveNow ? LineupStyle.liveStatus : Color.white.opacity(0.82))
+        .padding(.horizontal, 8)
+        .frame(height: 19)
+        .background(Capsule().fill(isLiveNow ? LineupStyle.liveStatus.opacity(0.16) : Color.white.opacity(0.09)))
+        .overlay(Capsule().strokeBorder(isLiveNow ? LineupStyle.liveStatus.opacity(0.35) : Color.white.opacity(0.10), lineWidth: 0.7))
+        .fixedSize()
+        #endif
     }
 }
 
@@ -1629,19 +1939,51 @@ private struct AppSearchPanel: ViewModifier {
         #if os(tvOS)
         // Drawn behind, held in from the rows' own margin, so a focused
         // poster can still rise past the panel's edge.
+        let shape = RoundedRectangle(cornerRadius: LineupPanelStyle.radius, style: .continuous)
         content
             .padding(.top, 28).padding(.bottom, 30)
             .background {
-                RoundedRectangle(cornerRadius: LineupPanelStyle.radius, style: .continuous)
+                shape
                     .fill(LineupPanelStyle.fill)
+                    .overlay(shape.strokeBorder(Color.white.opacity(0.08), lineWidth: 1))
                     .padding(.horizontal, AppSearchMetrics.inset - LineupPanelStyle.inset)
             }
         #else
+        let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
         content
-            .padding(.bottom, 18)
+            .padding(.bottom, 16)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(LineupPanelStyle.fill, in: LineupPanelStyle.shape)
+            .background(Color(red: 0.082, green: 0.086, blue: 0.105), in: shape)
+            .overlay(shape.strokeBorder(Color.white.opacity(0.075), lineWidth: 1))
             .padding(.horizontal, LineupPanelStyle.margin)
         #endif
+    }
+}
+
+/// Bounded recent-search history persisted locally for quick one-tap recall.
+enum AppSearchHistory {
+    static let storageKey = "lineup.search.recentQueries.v1"
+    static let limit = 8
+
+    static func load(defaults: UserDefaults = .standard) -> [String] {
+        guard let data = defaults.data(forKey: storageKey),
+              let saved = try? JSONDecoder().decode([String].self, from: data) else { return [] }
+        return Array(saved.prefix(limit))
+    }
+
+    static func record(_ query: String, in existing: [String]) -> [String] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count >= 2 else { return existing }
+        let lower = trimmed.lowercased()
+        let filtered = existing.filter { $0.lowercased() != lower }
+        return Array(([trimmed] + filtered).prefix(limit))
+    }
+
+    static func save(_ terms: [String], defaults: UserDefaults = .standard) {
+        if terms.isEmpty {
+            defaults.removeObject(forKey: storageKey)
+        } else if let data = try? JSONEncoder().encode(Array(terms.prefix(limit))) {
+            defaults.set(data, forKey: storageKey)
+        }
     }
 }

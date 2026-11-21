@@ -186,7 +186,7 @@ final class TVVLCBackend: TVPlaybackBackend {
         let audio = player.currentAudioTrackIndex
         let video = player.currentVideoTrackIndex
         let size = player.videoSize
-        if let cachedMetadata, now - cachedMetadata.capturedAt < 2,
+        if let cachedMetadata, now - cachedMetadata.capturedAt < 10,
            cachedMetadata.audioTrack == audio, cachedMetadata.videoTrack == video,
            cachedMetadata.videoSize == size {
             return cachedMetadata.value
@@ -215,7 +215,7 @@ final class TVVLCBackend: TVPlaybackBackend {
     }
     var subtitles: [PlaybackSubtitleTrack] {
         let now = ProcessInfo.processInfo.systemUptime
-        if let cachedSubtitles, now - cachedSubtitles.at < 2, !cachedSubtitles.tracks.isEmpty {
+        if let cachedSubtitles, now - cachedSubtitles.at < 10, !cachedSubtitles.tracks.isEmpty {
             return cachedSubtitles.tracks
         }
         let tracks = PlaybackSubtitleTrack.vlcTracks(names: player.videoSubTitlesNames as? [String] ?? [],
@@ -229,7 +229,7 @@ final class TVVLCBackend: TVPlaybackBackend {
     }
     var audioTracks: [PlaybackStreamTrack] {
         let now = ProcessInfo.processInfo.systemUptime
-        if let cachedAudioTracks, now - cachedAudioTracks.at < 2, !cachedAudioTracks.tracks.isEmpty {
+        if let cachedAudioTracks, now - cachedAudioTracks.at < 10, !cachedAudioTracks.tracks.isEmpty {
             return cachedAudioTracks.tracks
         }
         let tracks = PlaybackStreamTrack.vlcTracks(names: player.audioTrackNames as? [String] ?? [],
@@ -240,7 +240,7 @@ final class TVVLCBackend: TVPlaybackBackend {
     var selectedAudioIndex: Int? { Int(player.currentAudioTrackIndex) }
     var videoTracks: [PlaybackStreamTrack] {
         let now = ProcessInfo.processInfo.systemUptime
-        if let cachedVideoTracks, now - cachedVideoTracks.at < 2, !cachedVideoTracks.tracks.isEmpty {
+        if let cachedVideoTracks, now - cachedVideoTracks.at < 10, !cachedVideoTracks.tracks.isEmpty {
             return cachedVideoTracks.tracks
         }
         let tracks = PlaybackStreamTrack.vlcTracks(names: player.videoTrackNames as? [String] ?? [],
@@ -262,11 +262,13 @@ final class TVVLCBackend: TVPlaybackBackend {
         if player.media != nil { player.stop() }
         let media = VLCMedia(url: url)
         if isLive {
-            // Balanced 2.5s live buffer: halves the previous 5s startup delay
-            // without starving bursty IPTV links or gluing disjoint live TCP
-            // reconnects onto a drifted PCR clock via http-reconnect.
-            media.addOption(":network-caching=2500")
-            media.addOption(":live-caching=2500")
+            // 4s live jitter buffer absorbs bursty IPTV GOP/HLS delivery without
+            // starving VLC's decoder, and clock-jitter/synchro smoothing prevents
+            // micro-stutters from noisy provider PCR timestamps.
+            media.addOption(":network-caching=4000")
+            media.addOption(":live-caching=4000")
+            media.addOption(":clock-jitter=0")
+            media.addOption(":clock-synchro=0")
             media.addOption(":audio-language=en")
         } else {
             media.addOption(":network-caching=2500")

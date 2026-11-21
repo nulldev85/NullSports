@@ -80,6 +80,7 @@ struct MultiviewView: View {
     @State private var pickedChannel: TVPickedChannel?
     @State private var scopingChannel: TVPickedChannel?
     @State private var chosenTitles: [Int: String] = [:]
+    @State private var liveSessionToken: UUID?
     let primary: XtreamStream
     let secondary: XtreamStream
     let primaryURLs: [URL]
@@ -114,8 +115,17 @@ struct MultiviewView: View {
             .frame(width: screen.width, height: screen.height)
         }
         .ignoresSafeArea()
-        .onAppear(perform: begin)
+        .onAppear {
+            if liveSessionToken == nil {
+                liveSessionToken = library.beginLivePlaybackSession()
+            }
+            begin()
+        }
         .onDisappear {
+            if let token = liveSessionToken {
+                liveSessionToken = nil
+                library.endLivePlaybackSession(token)
+            }
             chromeTask?.cancel()
             soundTask?.cancel()
             players.tiles.forEach { $0.stop() }

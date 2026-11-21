@@ -519,6 +519,7 @@ struct PlayerView: View {
     /// way of going -- the screens around it torn down -- is noted in the log
     /// as such, because that is the one nobody asked for.
     @State private var closing = false
+    @State private var liveSessionToken: UUID?
     /// The live stats beside the picture, for a game ESPN keeps an account
     /// of, and the scoreboard reading that keeps them in step.
     @StateObject private var gameStats = MobileGameStats()
@@ -617,7 +618,7 @@ struct PlayerView: View {
             // Narrowed by a value, never by a modifier that comes and goes:
             // the surface keeps its identity, and VLC its drawable.
             TVHostedSurface(controller: controller, fullScreen: true)
-                .overlay { TVAmbientGlow(controller: controller) }
+                .overlay { TVAmbientGlow(controller: controller, allowCapture: !isLive) }
                 .overlay { TVPlaybackStatus(controller: controller) }
                 .padding(.trailing, statsInset)
                 .background(Color.black).ignoresSafeArea()
@@ -764,6 +765,9 @@ struct PlayerView: View {
             }
         }
         .onAppear {
+            if isLive, liveSessionToken == nil {
+                liveSessionToken = library.beginLivePlaybackSession()
+            }
             if continuesPreview { previewFailover = controller.failover }
             controller.libraryTrackingEvent = onTrackingSample
             controller.configureSiloPlayback(nativeSiloPlayback)
@@ -794,6 +798,10 @@ struct PlayerView: View {
             revealControls(focus: true)
         }
         .onDisappear {
+            if let token = liveSessionToken {
+                liveSessionToken = nil
+                library.endLivePlaybackSession(token)
+            }
             if !closing {
                 PlaybackJournal.shared.note("Closed by the app, not by Back or the end of the title"
                     + (isLive ? "" : " (at \(PlaybackJournal.clock(controller.elapsed)))"))
@@ -867,14 +875,14 @@ struct PlayerView: View {
                 if controller.canStartOver { controller.startOver() } else { startLive(stream) }
             }
         }
-        // Scores kept fresh while a channel plays, wherever it was opened
-        // from, so an alert can say when one of the viewer's teams' games
-        // needs watching.
-        .task(id: isLive) {
-            guard isLive else { return }
+        // Keep lightweight score alerts fresh only when the viewer actually
+        // follows teams; sleep first so stream startup has full bandwidth and
+        // CPU, while `liveSessionToken` blocks heavy catalog/EPG downloads.
+        .task(id: isLive && !library.followedTeams.isEmpty) {
+            guard isLive, !library.followedTeams.isEmpty else { return }
             while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(90)) } catch { return }
                 library.refreshSchedule(includeTomorrow: false)
-                do { try await Task.sleep(for: .seconds(45)) } catch { return }
             }
         }
         .onReceive(controller.clock.$elapsed) { position in

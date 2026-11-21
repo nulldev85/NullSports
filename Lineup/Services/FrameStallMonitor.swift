@@ -77,6 +77,18 @@ final class FrameStallMonitor: ObservableObject {
 
     func clear() { stalls = [] }
 
+    /// Pauses the 20 Hz UI stall display link during full-screen video playback
+    /// so it never wakes the main run loop unnecessarily while video renders.
+    func setPlaybackPaused(_ paused: Bool) {
+        if paused {
+            link?.isPaused = true
+            last = 0
+        } else {
+            last = 0
+            link?.isPaused = false
+        }
+    }
+
     /// Newest first, one line each, then how they add up by tab.
     var report: String {
         guard !stalls.isEmpty else {

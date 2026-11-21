@@ -10,6 +10,7 @@ struct TVChoice: Identifiable {
     /// as a subtitle track or a season.
     var symbol: String?
     var imageName: String?
+    var league: SportsLeague?
     /// The title names playback engines, each led by its logo.
     var namesEngine = false
     /// Small version text shown beside a playback engine in Settings.
@@ -22,8 +23,8 @@ struct TVChoice: Identifiable {
     var section: String?
     let action: () -> Void
 
-    init(_ title: String, symbol: String? = nil, imageName: String? = nil, namesEngine: Bool = false,
-         version: String? = nil,
+    init(_ title: String, symbol: String? = nil, imageName: String? = nil, league: SportsLeague? = nil,
+         namesEngine: Bool = false, version: String? = nil,
          id: String? = nil, isSelected: Bool = false,
          isDestructive: Bool = false, isEnabled: Bool = true, section: String? = nil,
          action: @escaping () -> Void) {
@@ -32,6 +33,7 @@ struct TVChoice: Identifiable {
         self.title = title
         self.symbol = symbol
         self.imageName = imageName
+        self.league = league
         self.namesEngine = namesEngine
         self.version = version
         self.isSelected = isSelected
@@ -306,7 +308,15 @@ private struct TVChoiceSheet: View {
         TVSelectable(scale: 1.02, fillRadius: 18, action: { choose(item) },
                      requestInitialFocus: focusedFirst) {
             HStack(spacing: 18) {
-                if let imageName = item.imageName {
+                if let league = item.league {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(Color.white.opacity(0.08))
+                            .frame(width: 44, height: 44)
+                        LeagueLogo(league: league, size: 32)
+                    }
+                    .accessibilityHidden(true)
+                } else if let imageName = item.imageName {
                     Image(imageName)
                         .resizable()
                         .scaledToFit()
