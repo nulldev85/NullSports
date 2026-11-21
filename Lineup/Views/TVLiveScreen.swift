@@ -78,21 +78,21 @@ struct LiveLeagueFilter: View {
     @AppStorage(SportsVisibility.storageKey) private var hiddenLeaguesRaw = ""
 
     private var title: String {
-        selectedLeague.map(liveLeagueName) ?? "All sports"
+        selectedLeague.map(liveLeagueName) ?? "All Sports"
     }
 
     var body: some View {
         // TVSelectable over a confirmation dialog, the shape the rest of the
         // app uses: a menu would draw the television's own focus plate over a
         // chip that already draws its own.
-        TVSelectable(scale: LineupStyle.controlLift, drawsFocusChrome: false, action: { choosing = true }) {
-            LiveChipLabel(symbol: "line.3.horizontal.decrease", title: title,
+        TVSelectable(scale: LineupStyle.controlLift, fillRadius: 26, drawsFocusChrome: false, action: { choosing = true }) {
+            LiveChipLabel(symbol: "sportscourt.fill", title: title,
                           league: selectedLeague, trailing: "chevron.down")
         }
         .tvChoices("Show which sport?", symbol: "sportscourt", isPresented: $choosing) {
-            [TVChoice("All Sports", id: "all", isSelected: selectedLeague == nil) { selectedLeague = nil }]
+            [TVChoice("All Sports", symbol: "sportscourt.fill", id: "all", isSelected: selectedLeague == nil) { selectedLeague = nil }]
                 + SportsLeague.allCases.filter { !SportsVisibility.hidden(hiddenLeaguesRaw).contains($0) }.map { league in
-                    TVChoice(liveLeagueName(league), id: league.rawValue, isSelected: selectedLeague == league) {
+                    TVChoice(liveLeagueName(league), league: league, id: league.rawValue, isSelected: selectedLeague == league) {
                         selectedLeague = league
                     }
                 }
@@ -101,8 +101,8 @@ struct LiveLeagueFilter: View {
     }
 }
 
-/// A chip's face. Focus fills it, the way the app's other action pills mark
-/// focus, rather than drawing a second frame around it.
+/// A chip's face. Focus fills it cleanly with a bright rim matching the rest
+/// of tvOS's frosted controls.
 struct LiveChipLabel: View {
     @Environment(\.lineupTVSelectableFocused) private var focused
     let symbol: String
@@ -111,22 +111,30 @@ struct LiveChipLabel: View {
     var trailing: String?
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 11) {
             if let league {
-                LeagueLogo(league: league, size: 24)
+                LeagueLogo(league: league, size: 26)
             } else {
-                LineupIconTile(symbol: symbol, size: 30)
+                Image(systemName: symbol)
+                    .font(.system(size: 16, weight: .bold, design: .rounded))
+                    .foregroundStyle(focused ? Color.black : LineupStyle.highlight)
+                    .frame(width: 32, height: 32)
+                    .background(focused ? Color.black.opacity(0.10) : LineupStyle.highlight.opacity(0.18),
+                                in: Circle())
             }
-            Text(title).font(.inter(17, .semibold)).lineLimit(1)
+            Text(title)
+                .font(.inter(20, .bold))
+                .foregroundStyle(focused ? Color.black : Color.white.opacity(0.92))
+                .lineLimit(1)
             if let trailing {
-                Image(systemName: trailing).font(.system(size: 13, weight: .bold, design: .rounded)).opacity(0.7)
+                Image(systemName: trailing)
+                    .font(.system(size: 14, weight: .bold, design: .rounded))
+                    .foregroundStyle(focused ? Color.black.opacity(0.70) : Color.white.opacity(0.60))
             }
         }
-        .foregroundStyle(LivePalette.text)
-        .padding(.leading, league == nil ? 8 : 20).padding(.trailing, 20).frame(height: 46)
-        // The phone's pill: the panels' fill, no outline.
-        .background(LivePalette.card, in: Capsule())
-        .lineupFocusLayer(focused, in: Capsule())
+        .padding(.leading, league == nil ? 10 : 18).padding(.trailing, 20).frame(height: 52)
+        .background(focused ? Color.white : LineupPanelStyle.fill, in: Capsule())
+        .overlay(Capsule().strokeBorder(focused ? Color.clear : Color.white.opacity(0.12), lineWidth: 1))
         .lineupShadow(.lifted, on: focused)
         .animation(.spring(response: 0.22, dampingFraction: 0.8), value: focused)
     }
