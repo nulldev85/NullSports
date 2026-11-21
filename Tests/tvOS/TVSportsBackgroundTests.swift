@@ -70,15 +70,13 @@ final class TVSportsBackgroundTests: XCTestCase {
         XCTAssertFalse(card == marked)
     }
 
-    func testFinishedGamesSurfaceSeparatelyAndFeaturedPrefersFollowedAndOvertime() {
+    func testFinishedGamesSurfaceSeparatelyFromLiveAndUpcoming() {
         let over = game("over", start: Date().addingTimeInterval(-7200), state: "post", status: "Final")
         let regular = game("reg", start: Date().addingTimeInterval(-1800), state: "in", status: "Q2")
-        let overtime = game("ot", start: Date().addingTimeInterval(-3600), state: "in", status: "OT")
-        let slate = TVSportsBoard.Slate([over, regular, overtime])
+        let slate = TVSportsBoard.Slate([over, regular])
 
+        XCTAssertEqual(slate.live.map(\.id), ["reg"])
         XCTAssertEqual(slate.finished.map(\.id), ["over"])
-        XCTAssertEqual(slate.featured(isFollowing: { _ in false })?.id, "ot")
-        XCTAssertEqual(slate.featured(isFollowing: { $0.id == "reg" })?.id, "reg")
     }
 
     func testManageCategoriesBulkVisibilityUpdatesAndSmartCategoryStyles() {

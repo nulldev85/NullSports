@@ -237,11 +237,6 @@ private struct TVTabStrip: View {
             .padding(.horizontal, 10).padding(.vertical, 6)
             .background(Color.white.opacity(0.055), in: Capsule())
             .overlay(Capsule().strokeBorder(Color.white.opacity(0.09), lineWidth: 1))
-            .focusSection()
-            // Up into the tabs lands on the tab already chosen, not the one
-            // nearest the card the remote left: that was often Library, and
-            // landing on a tab opens it.
-            .defaultFocus(focus, selection, priority: .userInitiated)
         }
         .frame(maxWidth: .infinity)
         .overlay(alignment: .leading) {
@@ -260,6 +255,13 @@ private struct TVTabStrip: View {
             .accessibilityHidden(true)
         }
         .padding(.top, 22).padding(.bottom, 12)
+        // Full-width focus section so pressing Up from left-aligned controls
+        // (such as Sports' "All Sports" filter pill) always reaches the tabs.
+        .focusSection()
+        // Up into the tabs lands on the tab already chosen, not the one
+        // nearest the card the remote left: that was often Library, and
+        // landing on a tab opens it.
+        .defaultFocus(focus, selection, priority: .userInitiated)
     }
 }
 

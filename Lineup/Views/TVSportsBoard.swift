@@ -36,11 +36,11 @@ struct TVSportsBoard: View {
 
     static let columns = 3
     static let margin: CGFloat = 80
-    static let gap: CGFloat = 36
+    static let gap: CGFloat = 34
     /// Between the head of the screen and each section, and between a
     /// section's heading and its first line of cards.
-    static let sectionGap: CGFloat = 44
-    static let headingGap: CGFloat = 22
+    static let sectionGap: CGFloat = 34
+    static let headingGap: CGFloat = 20
 
     /// The games, sorted once per render into what the screen draws.
     struct Slate {
@@ -67,23 +67,6 @@ struct TVSportsBoard: View {
 
         /// Every card in the order it is drawn, for its place on screen.
         var ordered: [SportsGame] { live + days.flatMap(\.games) }
-
-        /// Best live game to spotlight at the top of the Sports tab.
-        func featured(isFollowing: (SportsGame) -> Bool) -> SportsGame? {
-            guard !live.isEmpty else { return nil }
-            return live.max { lhs, rhs in
-                featureScore(lhs, followed: isFollowing(lhs)) < featureScore(rhs, followed: isFollowing(rhs))
-            }
-        }
-
-        private func featureScore(_ game: SportsGame, followed: Bool) -> Int {
-            var score = 0
-            if followed { score += 100 }
-            if GameAlertRules.isOvertime(game) { score += 60 }
-            if GameAlertRules.isCloseLate(game) { score += 45 }
-            if !game.isEvent { score += 10 }
-            return score
-        }
     }
 
     /// One line of cards.
@@ -122,13 +105,8 @@ struct TVSportsBoard: View {
                     controls
                         .prefersDefaultFocus(in: scope)
                         .focusSection()
-                        .padding(.top, Self.sectionGap)
+                        .padding(.top, 22)
                     if let multiviewTitle { multiviewBanner(multiviewTitle).padding(.top, Self.sectionGap) }
-                    if multiviewTitle == nil, let hero = slate.featured(isFollowing: { library.isFollowing($0) }) {
-                        featuredHero(hero)
-                            .focusSection()
-                            .padding(.top, Self.sectionGap)
-                    }
                     if let scheduleErrorMessage, slate.all.isEmpty {
                         Label(scheduleErrorMessage, systemImage: "exclamationmark.arrow.triangle.2.circlepath")
                             .font(.inter(22, .medium)).foregroundStyle(LineupStyle.secondary)
@@ -170,13 +148,13 @@ struct TVSportsBoard: View {
 
     private func masthead(_ slate: Slate) -> some View {
         let isLive = !slate.live.isEmpty
-        return HStack(alignment: .center) {
-            VStack(alignment: .leading, spacing: 6) {
+        return HStack(alignment: .bottom) {
+            VStack(alignment: .leading, spacing: 4) {
                 Text(Date(), format: .dateTime.weekday(.wide).month(.wide).day())
-                    .font(.inter(22, .semibold)).tracking(0.3)
+                    .font(.inter(21, .semibold)).tracking(0.3)
                     .foregroundStyle(LineupStyle.secondary)
                 Text(selectedLeague.map(liveLeagueName) ?? "All Sports")
-                    .font(.inter(52, .heavy)).tracking(-0.5).foregroundStyle(LineupStyle.text)
+                    .font(.inter(48, .heavy)).tracking(-0.5).foregroundStyle(LineupStyle.text)
             }
             Spacer()
             HStack(spacing: 11) {
@@ -189,25 +167,11 @@ struct TVSportsBoard: View {
                     .font(.interDigits(19, .heavy)).tracking(1.1)
             }
             .foregroundStyle(isLive ? Color.white : LineupStyle.secondary)
-            .padding(.horizontal, 22).padding(.vertical, 12)
+            .padding(.horizontal, 22).padding(.vertical, 11)
             .background(isLive ? LineupStyle.liveDot.opacity(0.18) : Color.white.opacity(0.06), in: Capsule())
             .overlay(Capsule().strokeBorder(isLive ? LineupStyle.liveDot.opacity(0.45) : Color.white.opacity(0.10), lineWidth: 1.2))
         }
         .accessibilityElement(children: .combine)
-    }
-
-    private func featuredHero(_ game: SportsGame) -> some View {
-        let isPrimary = multiviewPrimaryID != nil && library.stream(for: game)?.id == multiviewPrimaryID
-        let isFollowed = !onlyFollowed && library.isFollowing(game)
-        return TVSelectable(scale: 1.02, fillRadius: 28, drawsFocusChrome: false,
-                            action: { onPlay(game) },
-                            onFocusChange: { focused in
-                                if focused { cardFocus.position = 0 }
-                            }) {
-            TVFeaturedGameHero(game: game, isFollowed: isFollowed)
-        }
-        .modifier(LiveGameMenu(game: game, isPrimary: isPrimary,
-                               onStartMultiview: { onStartMultiview(game) }))
     }
 
     @ViewBuilder
@@ -418,140 +382,6 @@ private struct TVGameCrunchBadge: View {
                 .background(badge.tint.opacity(0.18), in: Capsule())
                 .overlay(Capsule().strokeBorder(badge.tint.opacity(0.45), lineWidth: 1))
                 .fixedSize()
-        }
-    }
-}
-
-/// Spotlight banner for the top live game on Apple TV.
-private struct TVFeaturedGameHero: View {
-    @Environment(\.lineupTVSelectableFocused) private var focused
-    let game: SportsGame
-    let isFollowed: Bool
-
-    private var scoreLead: (away: Double, home: Double) {
-        guard let away = Int(game.awayScore.trimmingCharacters(in: .whitespaces)),
-              let home = Int(game.homeScore.trimmingCharacters(in: .whitespaces)),
-              away != home else { return (1, 1) }
-        return away > home ? (1, 0.56) : (0.56, 1)
-    }
-
-    var body: some View {
-        let awayColor = MobileTeamColor.readable(game.awayColor) ?? LineupStyle.leagueColor(game.league)
-        let homeColor = MobileTeamColor.readable(game.homeColor) ?? awayColor
-        let shape = RoundedRectangle(cornerRadius: 28, style: .continuous)
-
-        HStack(alignment: .center, spacing: 36) {
-            VStack(alignment: .leading, spacing: 18) {
-                HStack(spacing: 12) {
-                    HStack(spacing: 8) {
-                        Circle().fill(LineupStyle.liveDot).frame(width: 9, height: 9)
-                        Text("FEATURED LIVE")
-                            .font(.inter(14, .black)).tracking(1.1)
-                            .foregroundStyle(.white)
-                    }
-                    .padding(.horizontal, 14).padding(.vertical, 6)
-                    .background(LineupStyle.liveDot.opacity(0.24), in: Capsule())
-                    .overlay(Capsule().strokeBorder(LineupStyle.liveDot.opacity(0.5), lineWidth: 1))
-
-                    TVGameCrunchBadge(game: game)
-
-                    if isFollowed {
-                        HStack(spacing: 6) {
-                            Image(systemName: "star.fill").font(.system(size: 13, weight: .bold))
-                            Text("MY TEAM").font(.inter(13, .heavy)).tracking(0.8)
-                        }
-                        .foregroundStyle(Color(red: 1.0, green: 0.80, blue: 0.22))
-                        .padding(.horizontal, 12).padding(.vertical, 5)
-                        .background(Color(red: 1.0, green: 0.80, blue: 0.22).opacity(0.16), in: Capsule())
-                    }
-
-                    SportsMark(league: game.league, competition: game.competition, size: 30)
-
-                    if !game.broadcast.isEmpty {
-                        Text(game.broadcast.uppercased())
-                            .font(.inter(13, .heavy)).tracking(0.6)
-                            .foregroundStyle(Color.white.opacity(0.82))
-                            .padding(.horizontal, 12).padding(.vertical, 5)
-                            .background(Color.white.opacity(0.10), in: Capsule())
-                    }
-                }
-
-                if game.isEvent {
-                    HStack(spacing: 18) {
-                        LeagueLogo(league: game.isNFLRedZone ? .nfl : game.league, size: 58)
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text(game.eventName ?? game.matchupLine)
-                                .font(.inter(36, .heavy)).foregroundStyle(.white).lineLimit(1)
-                            if let place = game.placeLine {
-                                Text(place).font(.inter(19, .medium)).foregroundStyle(Color.white.opacity(0.68)).lineLimit(1)
-                            }
-                        }
-                    }
-                } else {
-                    HStack(spacing: 34) {
-                        heroTeam(name: game.awayTeam, logo: game.awayLogo, rank: game.awayRank,
-                                 record: game.awayRecord, score: game.awayScore, opacity: scoreLead.away)
-                        Text(game.sidesSymbol.uppercased())
-                            .font(.inter(18, .black))
-                            .foregroundStyle(Color.white.opacity(0.36))
-                        heroTeam(name: game.homeTeam, logo: game.homeLogo, rank: game.homeRank,
-                                 record: game.homeRecord, score: game.homeScore, opacity: scoreLead.home)
-                    }
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-
-            VStack(alignment: .trailing, spacing: 14) {
-                Text(game.status.isEmpty ? "Live Now" : game.status)
-                    .font(.interDigits(24, .bold))
-                    .foregroundStyle(LineupStyle.liveStatus)
-                    .lineLimit(1)
-                HStack(spacing: 10) {
-                    Image(systemName: "play.fill").font(.system(size: 16, weight: .bold))
-                    Text("Watch Live").font(.inter(20, .bold))
-                }
-                .foregroundStyle(focused ? Color.black : Color.white)
-                .padding(.horizontal, 26).frame(height: 52)
-                .background(focused ? Color.white : Color.white.opacity(0.16), in: Capsule())
-                .overlay(Capsule().strokeBorder(Color.white.opacity(focused ? 0 : 0.22), lineWidth: 1))
-            }
-        }
-        .padding(.horizontal, 36).padding(.vertical, 28)
-        .frame(maxWidth: .infinity)
-        .background(
-            LinearGradient(
-                colors: [awayColor.opacity(focused ? 0.42 : 0.28), homeColor.opacity(focused ? 0.42 : 0.28)],
-                startPoint: .leading, endPoint: .trailing
-            ),
-            in: shape
-        )
-        .background(LineupPanelStyle.fill, in: shape)
-        .overlay(shape.strokeBorder(Color.white.opacity(focused ? 0.62 : 0.12), lineWidth: focused ? 2.2 : 1))
-        .contentShape(shape)
-        .animation(.easeOut(duration: 0.14), value: focused)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("Featured live game, \(game.matchupLine), \(game.status)")
-    }
-
-    private func heroTeam(name: String, logo: String, rank: Int?, record: String?, score: String,
-                          opacity: Double) -> some View {
-        HStack(spacing: 14) {
-            TeamBadge(url: logo, fallback: String(name.prefix(3)).uppercased(), size: 54, tight: true)
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    if let rank { Text("\(rank)").font(.interDigits(17, .bold)).foregroundStyle(Color.white.opacity(0.55)) }
-                    Text(name).font(.inter(26, .bold)).foregroundStyle(Color.white.opacity(opacity)).lineLimit(1)
-                }
-                if let record = record?.trimmingCharacters(in: .whitespacesAndNewlines), !record.isEmpty {
-                    Text(record).font(.interDigits(16, .medium)).foregroundStyle(Color.white.opacity(0.54))
-                }
-            }
-            if !score.isEmpty {
-                Text(score)
-                    .font(.interDigits(40, .heavy))
-                    .foregroundStyle(Color.white.opacity(opacity))
-                    .padding(.leading, 8)
-            }
         }
     }
 }
