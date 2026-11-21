@@ -963,6 +963,10 @@ struct MobileAccountView: View {
         return online == count ? "\(count) Connected" : "\(online) of \(count)"
     }
 
+    private var shortVersion: String {
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "—"
+    }
+
     private var version: String {
         let info = Bundle.main.infoDictionary
         return "\(info?["CFBundleShortVersionString"] as? String ?? "—") (\(info?["CFBundleVersion"] as? String ?? "—"))"
@@ -975,202 +979,30 @@ struct MobileAccountView: View {
         return teams == 0 ? "None" : teams.formatted()
     }
 
+    /// Translucent card well so the top-left accent glow shines cleanly through
+    /// as cards scroll under the status bar (verified by `SettingsBackdropTests`).
+    private static let cardFill = Color.white.opacity(0.075)
+    private static let cardBorder = Color.white.opacity(0.09)
+    private static let bentoColumns = [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
+
     var body: some View {
         NavigationStack {
-            List {
-                Section {
-                    NavigationLink {
-                        MobileIPTVSettingsView(selectedTab: $selectedTab).environment(library)
-                    } label: {
-                        SettingsRow("IPTV", symbol: "antenna.radiowaves.left.and.right",
-                                    value: library.activeProfile?.name ?? "Add")
-                    }
-                    NavigationLink {
-                        MobileMediaServerSettingsView(selectedTab: $selectedTab).environment(media)
-                    } label: {
-                        SettingsRow("Media Servers", symbol: "play.square.stack", value: mediaValue)
-                    }
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 20) {
+                    settingsMasthead
+                    sourcesOverview
+                    librarySection
+                    sportsSection
+                    appearanceSection
+                    systemSection
+                    versionFooter
                 }
-                .lineupSettingsRows()
-                Section {
-                    Button { settingUpTV = true } label: {
-                        SettingsRow(title: "Set Up Apple TV", symbol: "appletv") { SettingsChevron() }
-                    }
-                } footer: {
-                    Text("Send your providers, servers, sign-ins and settings to Lineup on an Apple TV by scanning its code.")
-                        .lineupSettingsFooter()
-                }
-                .lineupSettingsRows()
-                // What the Library's dropdown used to hold. The dropdown now
-                // chooses which Library to show: Lineup's, or a server's own.
-                Section {
-                    Button {
-                        selectedTab = 2
-                        NotificationCenter.default.post(name: .lineupOpenLibrarySearch, object: nil)
-                    } label: {
-                        SettingsRow(title: "Search Library", symbol: "magnifyingglass") { SettingsChevron() }
-                    }
-                    NavigationLink { MobileLibraryCollectionsView().environment(media) } label: {
-                        SettingsRow("Collections", symbol: "folder.fill")
-                    }
-                    Button { choosingShelf = true } label: {
-                        SettingsRow(title: "Add Shelf", symbol: "plus.rectangle.on.rectangle") { SettingsChevron() }
-                    }
-                    .disabled(!media.hasAnySource)
-                    NavigationLink { MobileRemoveShelvesView().environment(media) } label: {
-                        SettingsRow("Remove Shelf", symbol: "minus.rectangle")
-                    }
-                    .disabled(media.removableShelves.isEmpty && !media.showsCollectionsRow)
-                    Button { reorderingShelves = true } label: {
-                        SettingsRow(title: "Edit Shelves", symbol: "arrow.up.arrow.down") { SettingsChevron() }
-                    }
-                    .disabled(media.libraryRows.count < 2)
-                    if !media.providerVODChoices.isEmpty {
-                        NavigationLink { MobileVODProviderView().environment(media) } label: {
-                            SettingsRow("VOD", symbol: "film.stack",
-                                        value: media.providerVODSelection.flatMap { id in
-                                            media.providerVODChoices.first { $0.id == id }?.name } ?? "All")
-                        }
-                    }
-                    Button { showingSeerr = true } label: {
-                        SettingsRow(title: "Seerr · Discover & Requests", symbol: "tray.and.arrow.down") { SettingsChevron() }
-                    }
-                    Button { Task { await media.reload() } } label: {
-                        SettingsRow(title: "Refresh Library", symbol: "arrow.clockwise") {
-                            if media.isLoading { ProgressView() }
-                        }
-                    }
-                    .disabled(media.isLoading || !media.hasAnySource)
-                    Button { addingServer = true } label: {
-                        SettingsRow(title: "Add Server", symbol: "externaldrive.badge.plus") { SettingsChevron() }
-                    }
-                    let jellyfin = media.profiles.filter { $0.brand == .jellyfin }
-                    ForEach(jellyfin) { source in
-                        Button { choosingProfile = source } label: {
-                            SettingsRow(title: jellyfin.count == 1 ? "Switch Profile" : "Switch Profile · " + source.name,
-                                        symbol: "person.2") { SettingsChevron() }
-                        }
-                    }
-                    if !media.continueWatching.isEmpty || !media.watchHistory.isEmpty {
-                        Button(role: .destructive) { clearingHistory = true } label: {
-                            SettingsRow("Clear Local Tracking", symbol: "trash", titleColor: LineupStyle.live)
-                        }
-                    }
-                } header: {
-                    Text("Library").lineupSettingsHeader()
-                } footer: {
-                    Text("Choose Lineup's Library or a server's own from the menu at the top of the Library tab.")
-                        .lineupSettingsFooter()
-                }
-                .lineupSettingsRows()
-                Section {
-                    NavigationLink {
-                        MobileLibrarySettingsView().environment(media)
-                    } label: {
-                        SettingsRow("Library", symbol: "rectangle.stack", value: media.heroCatalogTitle)
-                    }
-                    NavigationLink {
-                        LibraryMetadataSettingsView().environment(media)
-                    } label: {
-                        SettingsRow("Metadata", symbol: "text.book.closed", value: media.metadataSource.title)
-                    }
-                    NavigationLink {
-                        LibraryTrackingSettingsView().environment(media)
-                    } label: {
-                        SettingsRow("Tracking", symbol: "checkmark.circle", value: media.trackingSummary)
-                    }
-                    Toggle(isOn: $showsSearchGenres) {
-                        SettingsRow("Show Search Genres", symbol: "magnifyingglass")
-                    }
-                    .tint(LineupStyle.highlight)
-                    NavigationLink {
-                        MobilePreferredChannelsView(clearingPreferences: $clearingPreferences)
-                            .environment(library)
-                    } label: {
-                        SettingsRow("Preferred Channels", symbol: "star.square.on.square", value: preferencesValue)
-                    }
-                }
-                .lineupSettingsRows()
-                Section {
-                    NavigationLink {
-                        SportsTeamsSettingsView().environment(library)
-                    } label: {
-                        SettingsRow("My Teams", symbol: "star.fill", value: library.followedTeams.count.formatted())
-                    }
-                    NavigationLink {
-                        MobileSportsVisibilityView()
-                    } label: {
-                        let shown = SportsLeague.allCases.count - SportsVisibility.hidden(hiddenSports).count
-                        SettingsRow("Sports Shown", symbol: "sportscourt",
-                                    value: shown == SportsLeague.allCases.count ? "All" : "\(shown) of \(SportsLeague.allCases.count)")
-                    }
-                    NavigationLink {
-                        // Picked up straight away rather than at the next refresh.
-                        MobileCollegePollView { library.refreshSchedule() }
-                    } label: {
-                        SettingsRow("College Top 25", symbol: "list.number",
-                                    value: (CollegeFootballRankings.Poll(rawValue: collegePoll) ?? .ap).title)
-                    }
-                } header: {
-                    Text("Sports").lineupSettingsHeader()
-                } footer: {
-                    Text("Find and follow your teams at any time. Their games appear in Sports. Turn off the sports you don't watch to leave them out of the Sports tab.").lineupSettingsFooter()
-                }
-                .lineupSettingsRows()
-                Section {
-                    Button { choosingAccent = true } label: {
-                        let accent = LineupAccent.accent(forHex: accentHex)
-                        SettingsRow(title: "Accent Color", symbol: "paintpalette") {
-                            HStack(spacing: 8) {
-                                Circle().fill(accent.color).frame(width: 12, height: 12)
-                                Text(accent.name).font(.inter(17))
-                                    .foregroundStyle(LineupPanelStyle.listValue)
-                                SettingsChevron()
-                            }
-                        }
-                    }
-                    Toggle(isOn: Binding(
-                        get: { navigationGlass && MobileNavigationStyle.supportsGlass },
-                        set: { navigationGlass = $0 }
-                    )) {
-                        SettingsRow("Liquid Glass", symbol: "sparkles")
-                    }
-                    .tint(LineupStyle.highlight)
-                    .disabled(!MobileNavigationStyle.supportsGlass)
-                    NavigationLink { MobileNavigationOrderView() } label: {
-                        SettingsRow("Tab Order", symbol: "arrow.up.arrow.down")
-                    }
-                } footer: {
-                    Text(MobileNavigationStyle.supportsGlass
-                         ? "Off uses Lineup’s rectangular navigation bar. On uses Apple’s Liquid Glass."
-                         : "Lineup’s rectangular navigation bar is enabled. Liquid Glass requires iOS 26 or later.")
-                        .lineupSettingsFooter()
-                }
-                .lineupSettingsRows()
-                Section {
-                    SettingsRow("iCloud", symbol: "icloud", value: cloud.status)
-                    NavigationLink { MobilePlaybackSettingsView() } label: {
-                        SettingsRow(title: "Playback Engine", symbol: "play.rectangle") {
-                            PlaybackEngineText((MobilePlaybackPreference(rawValue: playbackEngine) ?? .aether).title, size: 17)
-                                .font(.inter(17))
-                                .foregroundStyle(LineupPanelStyle.listValue)
-                                .lineLimit(1)
-                        }
-                    }
-                    NavigationLink {
-                        MobileDiagnosticsView()
-                            .environment(library)
-                    } label: {
-                        SettingsRow("Diagnostics", symbol: "waveform.path.ecg")
-                    }
-                    SettingsRow("Version", symbol: "info.circle", value: version)
-                    NavigationLink { MobilePlaybackAcknowledgementsView() } label: {
-                        SettingsRow("Playback acknowledgements", symbol: "doc.text")
-                    }
-                }
-                .lineupSettingsRows()
+                .padding(.horizontal, LineupPanelStyle.margin)
+                .padding(.top, 8)
+                .padding(.bottom, 32)
             }
-            .lineupSettingsList()
+            .background { MobileSettingsBackdrop() }
+            .lineupPresentation()
             .navigationTitle("Settings")
             .modifier(MobileSettingsClearHeader())
             .task {
@@ -1211,6 +1043,568 @@ struct MobileAccountView: View {
         }
         .id(homeRevision)
         .mobileTabHome(.settings) { homeRevision &+= 1 }
+    }
+
+    // MARK: - Masthead & Sources Bento
+
+    private var settingsMasthead: some View {
+        HStack(alignment: .center, spacing: 10) {
+            HStack(spacing: 10) {
+                Image("LineupBrandMark")
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 28, height: 28)
+                    .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("SETTINGS")
+                        .font(.inter(20, .black)).tracking(-0.5)
+                        .foregroundStyle(LineupStyle.text.opacity(0.95))
+                    Text("SOURCES · LIBRARY · SYSTEM")
+                        .font(.inter(10, .bold)).tracking(0.75)
+                        .foregroundStyle(LineupStyle.secondary.opacity(0.76))
+                        .lineLimit(1)
+                }
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isHeader)
+
+            Spacer(minLength: 8)
+
+            Text("v\(shortVersion)")
+                .font(.interDigits(11, .heavy))
+                .foregroundStyle(Color.white.opacity(0.66))
+                .padding(.horizontal, 10).padding(.vertical, 5)
+                .background(Color.white.opacity(0.07), in: Capsule())
+                .overlay(Capsule().strokeBorder(Color.white.opacity(0.09), lineWidth: 0.7))
+        }
+        .padding(.horizontal, 4)
+    }
+
+    private var sourcesOverview: some View {
+        let enabledProviders = library.enabledProfiles.count
+        let iptvReady = enabledProviders > 0 && !library.streams.isEmpty
+        let iptvTitle = enabledProviders > 1
+            ? "\(enabledProviders) Providers"
+            : (library.activeProfile?.name ?? "Add Provider")
+        let iptvSubtitle = !library.streams.isEmpty
+            ? "\(library.streams.count.formatted()) channels"
+            : (enabledProviders > 0 ? "Syncing…" : "Not connected")
+
+        let connectedServers = media.profiles.filter { media.state(of: $0).isConnected }.count
+        var seenBrands: Set<MediaServerBrand> = []
+        let serverBrands = Array(media.profiles.map(\.brand).filter { seenBrands.insert($0).inserted }.prefix(3))
+
+        return VStack(spacing: 10) {
+            LazyVGrid(columns: Self.bentoColumns, spacing: 10) {
+                NavigationLink {
+                    MobileIPTVSettingsView(selectedTab: $selectedTab).environment(library)
+                } label: {
+                    sourceBentoCard(
+                        label: "IPTV",
+                        title: iptvTitle,
+                        subtitle: iptvSubtitle,
+                        connected: iptvReady,
+                        tint: LineupStyle.highlight
+                    ) {
+                        Image(systemName: "antenna.radiowaves.left.and.right")
+                            .font(.system(size: 14, weight: .bold, design: .rounded))
+                            .foregroundStyle(LineupStyle.highlight)
+                            .frame(width: 30, height: 30)
+                            .background(LineupStyle.highlight.opacity(0.18),
+                                        in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    }
+                }
+                .buttonStyle(MobileCardButtonStyle())
+
+                NavigationLink {
+                    MobileMediaServerSettingsView(selectedTab: $selectedTab).environment(media)
+                } label: {
+                    sourceBentoCard(
+                        label: "Media Servers",
+                        title: mediaValue,
+                        subtitle: media.profiles.isEmpty ? "Add Jellyfin, Emby, Silo" : media.profiles.map(\.name).joined(separator: " · "),
+                        connected: connectedServers > 0,
+                        tint: Color(red: 0.36, green: 0.62, blue: 1.0)
+                    ) {
+                        if serverBrands.isEmpty {
+                            Image(systemName: "play.square.stack.fill")
+                                .font(.system(size: 14, weight: .bold, design: .rounded))
+                                .foregroundStyle(Color(red: 0.36, green: 0.62, blue: 1.0))
+                                .frame(width: 30, height: 30)
+                                .background(Color(red: 0.36, green: 0.62, blue: 1.0).opacity(0.18),
+                                            in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                        } else {
+                            HStack(spacing: 5) {
+                                ForEach(serverBrands, id: \.self) { brand in
+                                    MediaServerLogo(brand: brand)
+                                        .frame(width: 18, height: 18)
+                                        .padding(5)
+                                        .background(Color.white.opacity(0.08),
+                                                    in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                                }
+                            }
+                            .frame(height: 30)
+                        }
+                    }
+                }
+                .buttonStyle(MobileCardButtonStyle())
+            }
+
+            let tvShape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+            Button { settingUpTV = true } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: "appletv.fill")
+                        .font(.system(size: 15, weight: .bold, design: .rounded))
+                        .foregroundStyle(.white)
+                        .frame(width: 36, height: 36)
+                        .background(
+                            LinearGradient(colors: [LineupStyle.highlight.opacity(0.85), LineupStyle.highlight.opacity(0.45)],
+                                           startPoint: .topLeading, endPoint: .bottomTrailing),
+                            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        )
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Set Up Apple TV")
+                            .font(.inter(15, .bold))
+                            .foregroundStyle(.white)
+                        Text("Transfer providers, servers & settings by code")
+                            .font(.inter(11.5, .medium))
+                            .foregroundStyle(Color.white.opacity(0.56))
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 6)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 12, weight: .bold, design: .rounded))
+                        .foregroundStyle(Color.white.opacity(0.32))
+                }
+                .padding(.horizontal, 13).padding(.vertical, 11)
+                .background {
+                    ZStack {
+                        tvShape.fill(Self.cardFill)
+                        tvShape.fill(
+                            LinearGradient(colors: [LineupStyle.highlight.opacity(0.14), Color.clear],
+                                           startPoint: .leading, endPoint: .trailing)
+                        )
+                    }
+                }
+                .overlay(tvShape.strokeBorder(LineupStyle.highlight.opacity(0.24), lineWidth: 1))
+                .contentShape(tvShape)
+            }
+            .buttonStyle(MobileCardButtonStyle())
+        }
+    }
+
+    private func sourceBentoCard<Icon: View>(label: String, title: String, subtitle: String,
+                                             connected: Bool, tint: Color,
+                                             @ViewBuilder icon: () -> Icon) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                icon()
+                Spacer(minLength: 4)
+                Circle()
+                    .fill(connected ? Color(red: 0.20, green: 0.84, blue: 0.46) : Color.white.opacity(0.25))
+                    .frame(width: 7, height: 7)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10.5, weight: .bold, design: .rounded))
+                    .foregroundStyle(Color.white.opacity(0.30))
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(label.uppercased())
+                    .font(.inter(9.5, .heavy)).tracking(0.6)
+                    .foregroundStyle(Color.white.opacity(0.52))
+                Text(title)
+                    .font(.inter(15, .bold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                Text(subtitle)
+                    .font(.interDigits(11, .medium))
+                    .foregroundStyle(Color.white.opacity(0.54))
+                    .lineLimit(1)
+            }
+        }
+        .padding(.horizontal, 13).padding(.vertical, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background {
+            ZStack {
+                shape.fill(Self.cardFill)
+                shape.fill(
+                    LinearGradient(colors: [tint.opacity(0.16), tint.opacity(0.03)],
+                                   startPoint: .topLeading, endPoint: .bottomTrailing)
+                )
+            }
+        }
+        .overlay(shape.strokeBorder(tint.opacity(0.22), lineWidth: 1))
+        .contentShape(shape)
+    }
+
+    // MARK: - Sections
+
+    private var librarySection: some View {
+        let jellyfin = media.profiles.filter { $0.brand == .jellyfin }
+        return settingsGroup("LIBRARY & SHELVES",
+                             footer: "Switch between Lineup's Library and each server's own from the pill at the top of the Library tab.") {
+            NavigationLink {
+                MobileLibrarySettingsView().environment(media)
+            } label: {
+                cardRow("Library Hero & Display", symbol: "rectangle.stack.fill",
+                        tint: Color(red: 0.96, green: 0.36, blue: 0.42),
+                        value: media.heroCatalogTitle)
+            }
+            .buttonStyle(.plain)
+
+            cardDivider
+            NavigationLink { MobileLibraryCollectionsView().environment(media) } label: {
+                cardRow("Collections", symbol: "folder.fill",
+                        tint: Color(red: 0.98, green: 0.68, blue: 0.22))
+            }
+            .buttonStyle(.plain)
+
+            cardDivider
+            Button { choosingShelf = true } label: {
+                cardRow("Add Shelf", symbol: "plus.rectangle.on.rectangle",
+                        tint: Color(red: 0.22, green: 0.78, blue: 0.56))
+            }
+            .buttonStyle(.plain)
+            .disabled(!media.hasAnySource)
+            .opacity(media.hasAnySource ? 1 : 0.42)
+
+            cardDivider
+            Button { reorderingShelves = true } label: {
+                cardRow("Edit Shelves", symbol: "arrow.up.arrow.down",
+                        tint: Color(red: 0.36, green: 0.64, blue: 1.0))
+            }
+            .buttonStyle(.plain)
+            .disabled(media.libraryRows.count < 2)
+            .opacity(media.libraryRows.count < 2 ? 0.42 : 1)
+
+            cardDivider
+            NavigationLink { MobileRemoveShelvesView().environment(media) } label: {
+                cardRow("Remove Shelf", symbol: "minus.rectangle",
+                        tint: Color(red: 0.95, green: 0.40, blue: 0.40))
+            }
+            .buttonStyle(.plain)
+            .disabled(media.removableShelves.isEmpty && !media.showsCollectionsRow)
+            .opacity(media.removableShelves.isEmpty && !media.showsCollectionsRow ? 0.42 : 1)
+
+            if !media.providerVODChoices.isEmpty {
+                cardDivider
+                NavigationLink { MobileVODProviderView().environment(media) } label: {
+                    cardRow("VOD Provider", symbol: "film.stack",
+                            tint: Color(red: 0.62, green: 0.48, blue: 0.98),
+                            value: media.providerVODSelection.flatMap { id in
+                                media.providerVODChoices.first { $0.id == id }?.name
+                            } ?? "All")
+                }
+                .buttonStyle(.plain)
+            }
+
+            cardDivider
+            NavigationLink {
+                LibraryMetadataSettingsView().environment(media)
+            } label: {
+                cardRow("Metadata", symbol: "text.book.closed.fill",
+                        tint: Color(red: 0.24, green: 0.74, blue: 0.90),
+                        value: media.metadataSource.title)
+            }
+            .buttonStyle(.plain)
+
+            cardDivider
+            NavigationLink {
+                LibraryTrackingSettingsView().environment(media)
+            } label: {
+                cardRow("Watch Tracking", symbol: "checkmark.circle.fill",
+                        tint: Color(red: 0.20, green: 0.80, blue: 0.48),
+                        value: media.trackingSummary)
+            }
+            .buttonStyle(.plain)
+
+            cardDivider
+            Button { showingSeerr = true } label: {
+                cardRow("Seerr · Discover & Requests", symbol: "tray.and.arrow.down.fill",
+                        tint: Color(red: 0.56, green: 0.50, blue: 0.96))
+            }
+            .buttonStyle(.plain)
+
+            cardDivider
+            Button { Task { await media.reload() } } label: {
+                cardRow(title: media.isLoading ? "Refreshing Library…" : "Refresh Library",
+                        symbol: "arrow.clockwise",
+                        tint: Color(red: 0.24, green: 0.78, blue: 0.68),
+                        showsChevron: false) {
+                    if media.isLoading { ProgressView().controlSize(.small) }
+                }
+            }
+            .buttonStyle(.plain)
+            .disabled(media.isLoading || !media.hasAnySource)
+            .opacity(media.hasAnySource ? 1 : 0.42)
+
+            ForEach(jellyfin) { source in
+                cardDivider
+                Button { choosingProfile = source } label: {
+                    cardRow(jellyfin.count == 1 ? "Switch Profile" : "Switch Profile · " + source.name,
+                            symbol: "person.2.fill",
+                            tint: Color(red: 0.67, green: 0.36, blue: 0.76))
+                }
+                .buttonStyle(.plain)
+            }
+
+            if !media.continueWatching.isEmpty || !media.watchHistory.isEmpty {
+                cardDivider
+                Button(role: .destructive) { clearingHistory = true } label: {
+                    cardRow(title: "Clear Local Tracking", symbol: "trash.fill",
+                            tint: LineupStyle.live, titleColor: LineupStyle.live,
+                            showsChevron: false) { EmptyView() }
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    private var sportsSection: some View {
+        let shown = SportsLeague.allCases.count - SportsVisibility.hidden(hiddenSports).count
+        return settingsGroup("SPORTS & LIVE TV",
+                             footer: "Follow your teams to spotlight their games, set preferred team channels, and hide leagues you don't watch.") {
+            NavigationLink {
+                SportsTeamsSettingsView().environment(library)
+            } label: {
+                cardRow("My Teams", symbol: "star.fill",
+                        tint: Color(red: 1.0, green: 0.76, blue: 0.18),
+                        value: library.followedTeams.count.formatted())
+            }
+            .buttonStyle(.plain)
+
+            cardDivider
+            NavigationLink {
+                MobileSportsVisibilityView()
+            } label: {
+                cardRow("Sports Shown", symbol: "sportscourt.fill",
+                        tint: Color(red: 0.18, green: 0.78, blue: 0.46),
+                        value: shown == SportsLeague.allCases.count ? "All" : "\(shown) of \(SportsLeague.allCases.count)")
+            }
+            .buttonStyle(.plain)
+
+            cardDivider
+            NavigationLink {
+                MobilePreferredChannelsView(clearingPreferences: $clearingPreferences)
+                    .environment(library)
+            } label: {
+                cardRow("Preferred Channels", symbol: "star.square.on.square.fill",
+                        tint: Color(red: 0.36, green: 0.64, blue: 1.0),
+                        value: preferencesValue)
+            }
+            .buttonStyle(.plain)
+
+            cardDivider
+            NavigationLink {
+                MobileCollegePollView { library.refreshSchedule() }
+            } label: {
+                cardRow("College Top 25", symbol: "list.number",
+                        tint: Color(red: 0.98, green: 0.52, blue: 0.22),
+                        value: (CollegeFootballRankings.Poll(rawValue: collegePoll) ?? .ap).title)
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private var appearanceSection: some View {
+        let accent = LineupAccent.accent(forHex: accentHex)
+        let footerText = MobileNavigationStyle.supportsGlass
+            ? "Off uses Lineup’s rectangular navigation bar. On uses Apple’s Liquid Glass."
+            : "Lineup’s rectangular navigation bar is enabled. Liquid Glass requires iOS 26 or later."
+        return settingsGroup("APPEARANCE & NAVIGATION", footer: footerText) {
+            Button { choosingAccent = true } label: {
+                cardRow(title: "Accent Color", symbol: "paintpalette.fill",
+                        tint: accent.color, showsChevron: true) {
+                    HStack(spacing: 6) {
+                        Circle().fill(accent.color).frame(width: 10, height: 10)
+                        Text(accent.name)
+                            .font(.inter(12.5, .semibold))
+                            .foregroundStyle(Color.white.opacity(0.66))
+                    }
+                    .padding(.horizontal, 9).padding(.vertical, 4)
+                    .background(Color.white.opacity(0.07), in: Capsule())
+                }
+            }
+            .buttonStyle(.plain)
+
+            cardDivider
+            cardToggleRow("Liquid Glass", symbol: "sparkles",
+                          tint: Color(red: 0.44, green: 0.74, blue: 1.0),
+                          isOn: Binding(
+                              get: { navigationGlass && MobileNavigationStyle.supportsGlass },
+                              set: { navigationGlass = $0 }
+                          ))
+            .disabled(!MobileNavigationStyle.supportsGlass)
+            .opacity(MobileNavigationStyle.supportsGlass ? 1 : 0.45)
+
+            cardDivider
+            NavigationLink { MobileNavigationOrderView() } label: {
+                cardRow("Tab Order", symbol: "arrow.up.arrow.down",
+                        tint: Color(red: 0.62, green: 0.52, blue: 0.96))
+            }
+            .buttonStyle(.plain)
+
+            cardDivider
+            cardToggleRow("Show Search Genres", symbol: "magnifyingglass",
+                          tint: Color(red: 0.24, green: 0.78, blue: 0.74),
+                          isOn: $showsSearchGenres)
+        }
+    }
+
+    private var systemSection: some View {
+        settingsGroup("PLAYBACK & SYSTEM") {
+            NavigationLink { MobilePlaybackSettingsView() } label: {
+                cardRow(title: "Playback Engine", symbol: "play.rectangle.fill",
+                        tint: LineupStyle.highlight, showsChevron: true) {
+                    PlaybackEngineText((MobilePlaybackPreference(rawValue: playbackEngine) ?? .aether).title, size: 12.5)
+                        .font(.inter(12.5, .semibold))
+                        .foregroundStyle(Color.white.opacity(0.68))
+                        .lineLimit(1)
+                        .padding(.horizontal, 9).padding(.vertical, 4)
+                        .background(Color.white.opacity(0.07), in: Capsule())
+                }
+            }
+            .buttonStyle(.plain)
+
+            cardDivider
+            cardRow(title: "iCloud Sync", symbol: "icloud.fill",
+                    tint: Color(red: 0.28, green: 0.66, blue: 1.0),
+                    showsChevron: false) {
+                Text(cloud.status)
+                    .font(.inter(12.5, .semibold))
+                    .foregroundStyle(Color.white.opacity(0.62))
+                    .padding(.horizontal, 9).padding(.vertical, 4)
+                    .background(Color.white.opacity(0.07), in: Capsule())
+            }
+
+            cardDivider
+            NavigationLink {
+                MobileDiagnosticsView()
+                    .environment(library)
+            } label: {
+                cardRow("Diagnostics", symbol: "waveform.path.ecg",
+                        tint: Color(red: 0.96, green: 0.56, blue: 0.22))
+            }
+            .buttonStyle(.plain)
+
+            cardDivider
+            NavigationLink { MobilePlaybackAcknowledgementsView() } label: {
+                cardRow("Playback Acknowledgements", symbol: "doc.text.fill",
+                        tint: Color(red: 0.58, green: 0.62, blue: 0.72))
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private var versionFooter: some View {
+        HStack(spacing: 8) {
+            Image("LineupBrandMark")
+                .resizable()
+                .scaledToFit()
+                .frame(width: 18, height: 18)
+                .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                .opacity(0.75)
+            Text("Lineup \(version)")
+                .font(.interDigits(12, .semibold))
+                .foregroundStyle(Color.white.opacity(0.42))
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 4)
+    }
+
+    // MARK: - Card Primitives
+
+    private func settingsGroup<Content: View>(_ title: String, footer: String? = nil,
+                                              @ViewBuilder content: () -> Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        return VStack(alignment: .leading, spacing: 8) {
+            Text(title)
+                .font(.inter(11.5, .heavy)).tracking(0.75)
+                .foregroundStyle(Color.white.opacity(0.62))
+                .padding(.horizontal, 4)
+
+            VStack(spacing: 0) { content() }
+                .background(Self.cardFill, in: shape)
+                .overlay(shape.strokeBorder(Self.cardBorder, lineWidth: 1))
+                .clipShape(shape)
+
+            if let footer {
+                Text(footer)
+                    .font(.inter(12, .medium))
+                    .foregroundStyle(Color.white.opacity(0.46))
+                    .padding(.horizontal, 6)
+            }
+        }
+    }
+
+    private var cardDivider: some View {
+        Rectangle()
+            .fill(Color.white.opacity(0.065))
+            .frame(height: 1)
+            .padding(.leading, 56)
+    }
+
+    private func cardRow(_ title: String, symbol: String, tint: Color,
+                         value: String? = nil) -> some View {
+        cardRow(title: title, symbol: symbol, tint: tint, showsChevron: true) {
+            if let value, !value.isEmpty {
+                Text(value)
+                    .font(.inter(12.5, .semibold))
+                    .foregroundStyle(Color.white.opacity(0.62))
+                    .lineLimit(1)
+                    .padding(.horizontal, 9).padding(.vertical, 4)
+                    .background(Color.white.opacity(0.07), in: Capsule())
+            }
+        }
+    }
+
+    private func cardRow<Trailing: View>(title: String, symbol: String, tint: Color,
+                                         titleColor: Color = Color.white.opacity(0.94),
+                                         showsChevron: Bool = true,
+                                         @ViewBuilder trailing: () -> Trailing) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: symbol)
+                .font(.system(size: 13.5, weight: .semibold, design: .rounded))
+                .foregroundStyle(tint)
+                .frame(width: 32, height: 32)
+                .background(tint.opacity(0.16), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                .accessibilityHidden(true)
+            Text(title)
+                .font(.inter(15, .semibold))
+                .foregroundStyle(titleColor)
+                .lineLimit(1)
+            Spacer(minLength: 8)
+            trailing()
+            if showsChevron {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 11.5, weight: .bold, design: .rounded))
+                    .foregroundStyle(Color.white.opacity(0.28))
+                    .accessibilityHidden(true)
+            }
+        }
+        .padding(.horizontal, 13).padding(.vertical, 11)
+        .contentShape(Rectangle())
+    }
+
+    private func cardToggleRow(_ title: String, symbol: String, tint: Color,
+                               isOn: Binding<Bool>) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: symbol)
+                .font(.system(size: 13.5, weight: .semibold, design: .rounded))
+                .foregroundStyle(tint)
+                .frame(width: 32, height: 32)
+                .background(tint.opacity(0.16), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                .accessibilityHidden(true)
+            Toggle(isOn: isOn) {
+                Text(title)
+                    .font(.inter(15, .semibold))
+                    .foregroundStyle(Color.white.opacity(0.94))
+                    .lineLimit(1)
+            }
+            .tint(LineupStyle.highlight)
+        }
+        .padding(.horizontal, 13).padding(.vertical, 9)
+        .contentShape(Rectangle())
     }
 }
 

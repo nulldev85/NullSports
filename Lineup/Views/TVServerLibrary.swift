@@ -12,7 +12,7 @@ struct TVServerLibrarySwitcher: View {
         if !servers.isEmpty {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 18) {
-                    TVServerLibraryChip(title: "Lineup", symbol: "square.stack.3d.up",
+                    TVServerLibraryChip(title: "Lineup", usesBrandMark: true,
                                         chosen: !servers.contains { $0.id.uuidString == serverLibrary }) {
                         serverLibrary = ""
                     }
@@ -38,6 +38,7 @@ struct TVServerLibrarySwitcher: View {
 struct TVServerLibraryChip: View {
     let title: String
     var symbol: String? = nil
+    var usesBrandMark = false
     /// A server's logo, ahead of its name.
     var logo: MediaServerBrand? = nil
     var detail: String? = nil
@@ -48,8 +49,8 @@ struct TVServerLibraryChip: View {
 
     var body: some View {
         TVSelectable(scale: LineupStyle.controlLift, fillRadius: 30, drawsFocusChrome: false, action: action) {
-            TVServerLibraryChipFace(title: title, symbol: symbol, logo: logo, detail: detail,
-                                    brand: brand, chosen: chosen)
+            TVServerLibraryChipFace(title: title, symbol: symbol, usesBrandMark: usesBrandMark,
+                                    logo: logo, detail: detail, brand: brand, chosen: chosen)
         }
     }
 }
@@ -58,22 +59,32 @@ private struct TVServerLibraryChipFace: View {
     @Environment(\.lineupTVSelectableFocused) private var focused
     let title: String
     let symbol: String?
+    let usesBrandMark: Bool
     let logo: MediaServerBrand?
     let detail: String?
     let brand: MediaServerBrand?
     let chosen: Bool
 
-    private var tints: [Color] { brand?.cardTints ?? [.white, .white] }
+    private var tints: [Color] { brand?.cardTints ?? [LineupStyle.highlight, .white] }
 
     var body: some View {
-        let strength = brand == nil ? (focused ? 0.2 : 0.13) : (focused ? 0.34 : 0.22)
-        HStack(spacing: 10) {
-            if let logo { MediaServerLogo(brand: logo).frame(width: 30, height: 30) }
-            else if let symbol { Image(systemName: symbol).font(.system(size: 22, weight: .bold)) }
+        let strength = brand == nil ? (focused ? 0.28 : 0.18) : (focused ? 0.40 : 0.26)
+        HStack(spacing: 11) {
+            if usesBrandMark {
+                Image("LineupBrandMark")
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 28, height: 28)
+                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            } else if let logo {
+                MediaServerLogo(brand: logo).frame(width: 30, height: 30)
+            } else if let symbol {
+                Image(systemName: symbol).font(.system(size: 22, weight: .bold))
+            }
             Text(title).font(.inter(24, chosen ? .bold : .semibold)).lineLimit(1)
             if let detail { Text(detail).font(.inter(19, .semibold)).opacity(0.6) }
         }
-        .foregroundStyle(chosen || focused ? LineupStyle.text.opacity(0.92) : LineupPanelStyle.quiet)
+        .foregroundStyle(chosen || focused ? LineupStyle.text.opacity(0.96) : LineupPanelStyle.quiet)
         .padding(.horizontal, 26).frame(height: 60)
         .background {
             if chosen {
@@ -82,7 +93,8 @@ private struct TVServerLibraryChipFace: View {
             }
         }
         .background(focused && !chosen ? LineupPanelStyle.well : LineupPanelStyle.fill, in: Capsule())
-        .overlay(Capsule().strokeBorder(Color.white.opacity(0.06), lineWidth: 1))
+        .overlay(Capsule().strokeBorder(focused ? Color.white.opacity(0.65) : Color.white.opacity(chosen ? 0.18 : 0.08),
+                                        lineWidth: focused ? 2 : 1))
         .animation(.easeOut(duration: 0.12), value: focused)
     }
 }

@@ -93,6 +93,7 @@ struct GuideView: View {
     /// Asks the grid to go back to its first row; see `backAction`.
     @State private var topRequest = 0
     @State private var reorderingFavorites = false
+    @State private var managingCategories = false
     /// Where the remote is taking focus, and which rows exist to take it.
     @State private var navigation = GuideNavigation()
     @State private var programWindow = TVGuideProgramWindow()
@@ -118,11 +119,16 @@ struct GuideView: View {
         }
     }
     private func showAllCategories() {
-        var raw = hiddenCategoriesRaw
-        for id in hiddenCategoryIDs {
-            raw = MobileGuideCategoryVisibility(raw).setting(false, category: id, provider: library.activeProfile?.id) ?? raw
+        if let raw = MobileGuideCategoryVisibility(hiddenCategoriesRaw)
+            .settingAll(false, categories: Array(hiddenCategoryIDs), provider: library.activeProfile?.id) {
+            hiddenCategoriesRaw = raw
         }
-        hiddenCategoriesRaw = raw
+    }
+    private func setAllCategories(_ ids: [String], hidden: Bool) {
+        if let raw = MobileGuideCategoryVisibility(hiddenCategoriesRaw)
+            .settingAll(hidden, categories: ids, provider: library.activeProfile?.id) {
+            hiddenCategoriesRaw = raw
+        }
     }
     private var channelRequest: ChannelRequest {
         ChannelRequest(library: ObjectIdentifier(library), revision: library.streamsRevision,
@@ -443,6 +449,15 @@ struct GuideView: View {
                 .lineupFullScreenCover(isPresented: $reorderingFavorites) {
                     TVFavoritesOrderView()
                 }
+                .lineupFullScreenCover(isPresented: $managingCategories) {
+                    TVGuideManageCategoriesView(
+                        categories: library.categories,
+                        categoryCounts: categoryCounts,
+                        hiddenIDs: hiddenCategoryIDs,
+                        onToggle: { id, hidden in setCategory(id, hidden: hidden) },
+                        onSetAll: { ids, hidden in setAllCategories(ids, hidden: hidden) }
+                    )
+                }
                 .task(id: channelRequest.active && !browsing) {
                     guard channelRequest.active, !browsing else { return }
                     if Date().timeIntervalSince(guideNow) >= 30 { guideNow = Date() }
@@ -562,17 +577,29 @@ struct GuideView: View {
         if previous != channelRequest.query { returnGridFocus = nil }
     }
 
+    private var categoryCounts: [String: Int] {
+        var counts: [String: Int] = [:]
+        for stream in library.streams {
+            if let cat = stream.categoryID { counts[cat, default: 0] += 1 }
+        }
+        return counts
+    }
+
     private var categoryList: some View {
         let hidden = hiddenCategoryIDs
+        let counts = categoryCounts
+        let visibleChannelCount = library.streams.reduce(into: 0) { total, stream in
+            if !hidden.contains(stream.categoryID ?? "") { total += 1 }
+        }
         return TVGuideCategoryList(
             categories: library.categories.filter { !hidden.contains($0.id) },
             hiddenCategories: library.categories.filter { hidden.contains($0.id) },
+            categoryCounts: counts,
             onHide: { setCategory($0.id, hidden: true) },
-            onShow: { setCategory($0.id, hidden: false) },
-            onShowAll: showAllCategories,
-            hasFavorites: !library.favoriteStreamOrder.isEmpty,
-            hasRecents: !library.recentStreamOrder.isEmpty,
-            channelCount: library.streams.count,
+            onManageCategories: { managingCategories = true },
+            favoritesCount: library.favoriteStreamOrder.count,
+            recentsCount: library.recentStreamOrder.count,
+            channelCount: visibleChannelCount,
             lastChosen: lastChosen,
             takesFocus: refocusCategories,
             onTookFocus: { refocusCategories = false }
@@ -828,9 +855,13 @@ private struct GuideHeader: View {
     var body: some View {
         VStack(spacing: 0) {
             if let previewItem {
+                let nextProgram = library.guidePrograms(for: previewItem.stream)
+                    .normalizedEPG()
+                    .first { $0.start >= previewItem.program.end }
                 GuidePreviewPanel(
                     controls: controls,
                     item: previewItem,
+                    nextProgram: nextProgram,
                     categoryName: library.categories.first(where: { $0.id == previewItem.stream.categoryID })?.categoryName ?? "Live TV",
                     quality: guideQuality(previewItem.stream),
                     now: now
@@ -953,15 +984,13 @@ enum TVGuideCategoryChoice: Equatable {
 /// hid the categories behind a button and a long list of them in a sheet.
 private struct TVGuideCategoryList: View {
     let categories: [XtreamCategory]
-    /// Categories the viewer took out, to be put back from the foot of the
-    /// list.
+    /// Categories the viewer took out, manageable in bulk via Manage Categories.
     let hiddenCategories: [XtreamCategory]
+    let categoryCounts: [String: Int]
     let onHide: (XtreamCategory) -> Void
-    let onShow: (XtreamCategory) -> Void
-    let onShowAll: () -> Void
-    @State private var showingHidden = false
-    let hasFavorites: Bool
-    let hasRecents: Bool
+    let onManageCategories: () -> Void
+    let favoritesCount: Int
+    let recentsCount: Int
     let channelCount: Int
     /// The row chosen last, where the remote lands coming back.
     let lastChosen: String
@@ -971,41 +1000,88 @@ private struct TVGuideCategoryList: View {
     let onTookFocus: () -> Void
     let choose: (TVGuideCategoryChoice) -> Void
 
+    private var hasFavorites: Bool { favoritesCount > 0 }
+    private var hasRecents: Bool { recentsCount > 0 }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 26) {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("TV GUIDE")
-                    .font(.inter(15, .heavy)).tracking(LineupPanelStyle.headerTracking)
-                    .foregroundStyle(LineupPanelStyle.caption)
-                Text("Categories")
-                    .font(.inter(46, .heavy))
-                    .foregroundStyle(GuidePalette.text)
-                Text(channelCount == 1 ? "1 channel" : "\(channelCount) channels")
-                    .font(.inter(20, .medium))
-                    .foregroundStyle(GuidePalette.secondary)
+            HStack(alignment: .center, spacing: 24) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("TV GUIDE")
+                        .font(.inter(15, .heavy)).tracking(LineupPanelStyle.headerTracking)
+                        .foregroundStyle(LineupPanelStyle.caption)
+                    Text("Categories")
+                        .font(.inter(46, .heavy))
+                        .foregroundStyle(GuidePalette.text)
+                    Text(subtitleLine)
+                        .font(.inter(20, .medium))
+                        .foregroundStyle(GuidePalette.secondary)
+                }
+                Spacer(minLength: 20)
+                if !categories.isEmpty || !hiddenCategories.isEmpty {
+                    TVSelectable(scale: LineupStyle.controlLift, fillRadius: 28, drawsFocusChrome: false,
+                                 action: onManageCategories) {
+                        TVGuideManageButtonFace(hiddenCount: hiddenCategories.count)
+                    }
+                    .accessibilityLabel("Manage Categories")
+                    .accessibilityHint("Show or hide multiple TV Guide categories at once")
+                }
             }
+            .padding(.horizontal, 30)
+
             ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 10) {
-                        row(.favorites, "Favorites", symbol: "star.fill", detail: hasFavorites ? nil : "None yet")
-                        if hasRecents { row(.recents, "Recently Watched", symbol: "clock.arrow.circlepath") }
-                        row(.all, "All Channels", symbol: "tv")
+                    LazyVStack(alignment: .leading, spacing: 12) {
+                        quickAccessRow
+                            .focusSection()
+                            .padding(.bottom, 10)
+
                         if !categories.isEmpty {
-                            Text("CATEGORIES")
-                                .font(.inter(15, .heavy)).tracking(1.2)
-                                .foregroundStyle(GuidePalette.secondary)
-                                .padding(.top, 22).padding(.bottom, 4).padding(.leading, 6)
-                                .accessibilityAddTraits(.isHeader)
+                            HStack(spacing: 12) {
+                                Text("CATEGORIES")
+                                    .font(.inter(15, .heavy)).tracking(1.2)
+                                    .foregroundStyle(GuidePalette.secondary)
+                                Text("\(categories.count)")
+                                    .font(.interDigits(14, .heavy))
+                                    .foregroundStyle(GuidePalette.secondary)
+                                    .padding(.horizontal, 10).padding(.vertical, 3)
+                                    .background(Color.white.opacity(0.08), in: Capsule())
+                                Spacer()
+                                Text("Hold Select on a category to hide it")
+                                    .font(.inter(16, .medium))
+                                    .foregroundStyle(GuidePalette.secondary.opacity(0.75))
+                            }
+                            .padding(.top, 10).padding(.bottom, 4).padding(.horizontal, 6)
+                            .accessibilityAddTraits(.isHeader)
                         }
+
                         ForEach(categories) { category in
-                            row(.category(category.id), category.categoryName, symbol: "folder.fill")
-                                // Hold Select on a category to take it out of
-                                // the Guide, as on iPhone.
-                                .tvHoldMenu(category.categoryName, symbol: "folder") {
-                                    [TVChoice("Hide Category", symbol: "eye.slash") { onHide(category) }]
+                            let style = GuideCategoryStyle.appearance(for: category.categoryName)
+                            let count = categoryCounts[category.id]
+                            row(.category(category.id), category.categoryName,
+                                symbol: style.symbol, tint: style.tint,
+                                count: count)
+                                // Hold Select on a category to quickly hide it,
+                                // or open Manage Categories for bulk toggling.
+                                .tvHoldMenu(category.categoryName, symbol: style.symbol) {
+                                    [TVChoice("Hide Category", symbol: "eye.slash") { onHide(category) },
+                                     TVChoice("Manage Categories", symbol: "slider.horizontal.3", action: onManageCategories)]
                                 }
                         }
-                        if !hiddenCategories.isEmpty { hiddenRow }
+
+                        if !hiddenCategories.isEmpty {
+                            TVSelectable(scale: 1.015, fillRadius: 18, drawsFocusChrome: false,
+                                         action: onManageCategories) {
+                                TVGuideCategoryRow(
+                                    title: "Manage Hidden Categories",
+                                    symbol: "slider.horizontal.3",
+                                    tint: Color(red: 0.56, green: 0.54, blue: 0.94),
+                                    detail: hiddenCategories.count == 1 ? "1 hidden" : "\(hiddenCategories.count) hidden"
+                                )
+                            }
+                            .padding(.top, 18)
+                            .accessibilityLabel("Manage Hidden Categories, \(hiddenCategories.count) hidden")
+                        }
                     }
                     .padding(.vertical, 20).padding(.horizontal, 30)
                 }
@@ -1020,40 +1096,139 @@ private struct TVGuideCategoryList: View {
                 }
             }
         }
-        .frame(width: 1240, alignment: .leading)
-        .padding(.top, 50)
+        .frame(width: 1320, alignment: .leading)
+        .padding(.top, 38)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(GuidePalette.background.ignoresSafeArea())
     }
 
-    /// Where hidden categories are put back: one at a time, or all at once.
-    private var hiddenRow: some View {
-        let count = hiddenCategories.count
-        let detail = count == 1 ? "1 hidden" : "\(count) hidden"
-        return TVSelectable(scale: 1.015, drawsFocusChrome: false, action: { showingHidden = true }) {
-            TVGuideCategoryRow(title: "Hidden Categories", symbol: "eye.slash", detail: detail)
+    private var subtitleLine: String {
+        let channels = channelCount == 1 ? "1 channel" : "\(channelCount.formatted()) channels"
+        if hiddenCategories.isEmpty { return channels }
+        return "\(channels) · \(hiddenCategories.count) hidden"
+    }
+
+    private var quickAccessRow: some View {
+        HStack(spacing: 22) {
+            quickCard(.favorites, title: "Favorites",
+                      subtitle: hasFavorites ? "\(favoritesCount) \(favoritesCount == 1 ? "channel" : "channels")" : "None yet",
+                      symbol: "star.fill",
+                      tint: Color(red: 1.0, green: 0.76, blue: 0.18))
+            if hasRecents {
+                quickCard(.recents, title: "Recently Watched",
+                          subtitle: "\(recentsCount) \(recentsCount == 1 ? "channel" : "channels")",
+                          symbol: "clock.arrow.circlepath",
+                          tint: Color(red: 0.36, green: 0.62, blue: 1.0))
+            }
+            quickCard(.all, title: "All Channels",
+                      subtitle: channelCount == 1 ? "1 channel" : "\(channelCount.formatted()) channels",
+                      symbol: "tv.fill",
+                      tint: LineupStyle.highlight)
         }
-        .padding(.top, 22)
-        .tvChoices("Hidden Categories", symbol: "eye.slash", isPresented: $showingHidden,
-                   message: "Choose a category to show it in the TV Guide again.") {
-            [TVChoice("Show All Categories", symbol: "eye", id: "show-all", action: onShowAll)]
-                + hiddenCategories.map { category in
-                    TVChoice(category.categoryName, symbol: "folder", id: "show-" + category.id) { onShow(category) }
-                }
+    }
+
+    private func quickCard(_ choice: TVGuideCategoryChoice, title: String, subtitle: String,
+                           symbol: String, tint: Color) -> some View {
+        TVSelectable(scale: 1.03, fillRadius: 22, drawsFocusChrome: false,
+                     action: { choose(choice) },
+                     requestInitialFocus: takesFocus && choice.id == lastChosen) {
+            TVGuideQuickCardFace(title: title, subtitle: subtitle, symbol: symbol, tint: tint)
         }
-        .accessibilityLabel("Hidden Categories, \(detail)")
-        .accessibilityHint("Shows the categories you have hidden")
+        .id(choice.id)
+        .frame(maxWidth: .infinity)
+        .accessibilityLabel("\(title), \(subtitle)")
+        .accessibilityHint("Opens the TV Guide on this")
     }
 
     private func row(_ choice: TVGuideCategoryChoice, _ title: String, symbol: String,
-                     detail: String? = nil) -> some View {
-        TVSelectable(scale: 1.015, drawsFocusChrome: false, action: { choose(choice) },
-                     requestInitialFocus: takesFocus && choice.id == lastChosen) {
-            TVGuideCategoryRow(title: title, symbol: symbol, detail: detail)
+                     tint: Color, count: Int? = nil, detail: String? = nil) -> some View {
+        let shownDetail = detail ?? count.map { $0 == 1 ? "1 channel" : "\($0.formatted())" }
+        return TVSelectable(scale: 1.015, fillRadius: 18, drawsFocusChrome: false, action: { choose(choice) },
+                            requestInitialFocus: takesFocus && choice.id == lastChosen) {
+            TVGuideCategoryRow(title: title, symbol: symbol, tint: tint, detail: shownDetail)
         }
         .id(choice.id)
-        .accessibilityLabel(detail.map { "\(title), \($0)" } ?? title)
+        .accessibilityLabel(shownDetail.map { "\(title), \($0)" } ?? title)
         .accessibilityHint("Opens the TV Guide on this")
+    }
+}
+
+private struct TVGuideManageButtonFace: View {
+    @Environment(\.lineupTVSelectableFocused) private var focused
+    let hiddenCount: Int
+
+    var body: some View {
+        let shape = Capsule()
+        HStack(spacing: 12) {
+            Image(systemName: "slider.horizontal.3")
+                .font(.system(size: 20, weight: .bold, design: .rounded))
+                .foregroundStyle(focused ? Color.black : LineupStyle.highlight)
+            Text("Manage Categories")
+                .font(.inter(21, .bold))
+                .foregroundStyle(focused ? Color.black : GuidePalette.text)
+            if hiddenCount > 0 {
+                Text("\(hiddenCount) hidden")
+                    .font(.interDigits(16, .heavy))
+                    .foregroundStyle(focused ? Color.black.opacity(0.75) : GuidePalette.secondary)
+                    .padding(.horizontal, 10).padding(.vertical, 3)
+                    .background(focused ? Color.black.opacity(0.12) : Color.white.opacity(0.10), in: Capsule())
+            }
+        }
+        .padding(.horizontal, 24).frame(height: 56)
+        .background(focused ? Color.white : GuidePalette.surface, in: shape)
+        .overlay(shape.strokeBorder(focused ? Color.clear : Color.white.opacity(0.12), lineWidth: 1))
+        .animation(.easeOut(duration: 0.14), value: focused)
+    }
+}
+
+private struct TVGuideQuickCardFace: View {
+    @Environment(\.lineupTVSelectableFocused) private var focused
+    let title: String
+    let subtitle: String
+    let symbol: String
+    let tint: Color
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
+        VStack(alignment: .leading, spacing: 18) {
+            HStack {
+                Image(systemName: symbol)
+                    .font(.system(size: 24, weight: .bold, design: .rounded))
+                    .foregroundStyle(tint)
+                    .frame(width: 50, height: 50)
+                    .background(tint.opacity(0.22), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 18, weight: .bold, design: .rounded))
+                    .foregroundStyle(Color.white.opacity(focused ? 0.85 : 0.35))
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title)
+                    .font(.inter(26, .bold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                Text(subtitle)
+                    .font(.interDigits(18, .medium))
+                    .foregroundStyle(Color.white.opacity(0.64))
+                    .lineLimit(1)
+            }
+        }
+        .padding(.horizontal, 24).padding(.vertical, 20)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background {
+            ZStack {
+                shape.fill(GuidePalette.surface)
+                shape.fill(
+                    LinearGradient(
+                        colors: [tint.opacity(focused ? 0.30 : 0.18), tint.opacity(focused ? 0.08 : 0.03)],
+                        startPoint: .topLeading, endPoint: .bottomTrailing
+                    )
+                )
+            }
+        }
+        .overlay(shape.strokeBorder(focused ? Color.white.opacity(0.65) : Color.white.opacity(0.09),
+                                    lineWidth: focused ? 2 : 1))
+        .animation(.easeOut(duration: 0.14), value: focused)
     }
 }
 
@@ -1061,29 +1236,243 @@ private struct TVGuideCategoryRow: View {
     @Environment(\.lineupTVSelectableFocused) private var focused
     let title: String
     let symbol: String
+    var tint: Color = Color(red: 0.58, green: 0.62, blue: 0.72)
     let detail: String?
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
         HStack(spacing: 20) {
-            LineupIconTile(symbol: symbol, size: 44)
+            Image(systemName: symbol)
+                .font(.system(size: 21, weight: .bold, design: .rounded))
+                .foregroundStyle(tint)
+                .frame(width: 46, height: 46)
+                .background(tint.opacity(focused ? 0.28 : 0.18), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             Text(title)
-                .font(.inter(26, .semibold))
+                .font(.inter(25, .semibold))
                 .lineLimit(1)
             Spacer(minLength: 20)
             if let detail {
-                Text(detail).font(.inter(21)).foregroundStyle(GuidePalette.secondary).lineLimit(1)
+                Text(detail)
+                    .font(.interDigits(18, .bold))
+                    .foregroundStyle(focused ? Color.white.opacity(0.88) : GuidePalette.secondary)
+                    .padding(.horizontal, 14).padding(.vertical, 5)
+                    .background(Color.white.opacity(focused ? 0.14 : 0.07), in: Capsule())
+                    .lineLimit(1)
             }
             Image(systemName: "chevron.right")
                 .font(.system(size: 18, weight: .semibold, design: .rounded))
-                .foregroundStyle(GuidePalette.secondary)
+                .foregroundStyle(focused ? Color.white : GuidePalette.secondary)
         }
         .foregroundStyle(GuidePalette.text)
         .padding(.horizontal, 22)
-        .frame(height: 84)
-        .background(GuidePalette.surface, in: shape)
-        .lineupFocusLayer(focused, in: shape)
-        .animation(.easeOut(duration: 0.16), value: focused)
+        .frame(height: 82)
+        .background(focused ? GuidePalette.raised : GuidePalette.surface, in: shape)
+        .overlay(shape.strokeBorder(focused ? Color.white.opacity(0.55) : Color.white.opacity(0.06),
+                                    lineWidth: focused ? 2 : 1))
+        .animation(.easeOut(duration: 0.14), value: focused)
+    }
+}
+
+/// Multi-toggle Manage Categories modal for Apple TV: press Select on any row
+/// to toggle its visibility immediately without closing the screen.
+private struct TVGuideManageCategoriesView: View {
+    @Environment(\.dismiss) private var dismiss
+    let categories: [XtreamCategory]
+    let categoryCounts: [String: Int]
+    let hiddenIDs: Set<String>
+    let onToggle: (String, Bool) -> Void
+    let onSetAll: ([String], Bool) -> Void
+
+    @State private var filterQuery = ""
+
+    private var filteredCategories: [XtreamCategory] {
+        let trimmed = filterQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return categories }
+        return categories.filter { $0.categoryName.localizedStandardContains(trimmed) }
+    }
+
+    private var visibleCount: Int {
+        categories.filter { !hiddenIDs.contains($0.id) }.count
+    }
+
+    private var hiddenCount: Int {
+        categories.count - visibleCount
+    }
+
+    var body: some View {
+        ZStack {
+            LineupPresentationStyle.ground.ignoresSafeArea()
+
+            VStack(alignment: .leading, spacing: 24) {
+                HStack(alignment: .center, spacing: 24) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("TV GUIDE")
+                            .font(.inter(14, .heavy)).tracking(0.8)
+                            .foregroundStyle(LineupPresentationStyle.secondary)
+                        Text("Manage Categories")
+                            .font(.inter(44, .bold))
+                            .foregroundStyle(.white)
+                        Text("Select any category to show or hide it. Favorites and Recently Watched always stay available.")
+                            .font(.inter(20, .medium))
+                            .foregroundStyle(LineupPresentationStyle.secondary)
+                    }
+                    Spacer()
+                    HStack(spacing: 12) {
+                        Text("\(visibleCount) SHOWN · \(hiddenCount) HIDDEN")
+                            .font(.interDigits(14, .heavy)).tracking(0.8)
+                            .foregroundStyle(Color.white.opacity(0.86))
+                            .padding(.horizontal, 18).frame(height: 48)
+                            .background(Color.white.opacity(0.08), in: Capsule())
+                            .overlay(Capsule().strokeBorder(Color.white.opacity(0.12), lineWidth: 1))
+
+                        let targetIDs = filteredCategories.map(\.id)
+                        let allTargetShown = !targetIDs.isEmpty && targetIDs.allSatisfy { !hiddenIDs.contains($0) }
+                        let allTargetHidden = !targetIDs.isEmpty && targetIDs.allSatisfy { hiddenIDs.contains($0) }
+
+                        TVManageActionPill(title: filterQuery.isEmpty ? "Show All" : "Show Matching",
+                                           symbol: "eye", disabled: allTargetShown) {
+                            onSetAll(targetIDs, false)
+                        }
+                        TVManageActionPill(title: filterQuery.isEmpty ? "Hide All" : "Hide Matching",
+                                           symbol: "eye.slash", disabled: allTargetHidden) {
+                            onSetAll(targetIDs, true)
+                        }
+                        TVReorderDoneButton { dismiss() }
+                    }
+                }
+                .focusSection()
+
+                HStack(spacing: 14) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 20, weight: .semibold, design: .rounded))
+                        .foregroundStyle(GuidePalette.secondary)
+                    TextField("Filter categories…", text: $filterQuery)
+                        .textFieldStyle(.plain)
+                        .font(.inter(22, .medium))
+                }
+                .padding(.horizontal, 22).frame(height: 58)
+                .background(GuidePalette.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.10), lineWidth: 1))
+                .focusSection()
+
+                Group {
+                    if filteredCategories.isEmpty {
+                        LineupUnavailableView("No Matching Categories", systemImage: "magnifyingglass",
+                                              description: Text("Try a different filter or clear the search text."))
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else {
+                        ScrollView {
+                            LazyVStack(spacing: 12) {
+                                ForEach(filteredCategories) { category in
+                                    let isShown = !hiddenIDs.contains(category.id)
+                                    let style = GuideCategoryStyle.appearance(for: category.categoryName)
+                                    let count = categoryCounts[category.id]
+                                    TVSelectable(scale: 1.015, fillRadius: 16, drawsFocusChrome: false,
+                                                 action: { onToggle(category.id, isShown) },
+                                                 requestInitialFocus: category.id == filteredCategories.first?.id) {
+                                        TVManageCategoryRow(
+                                            title: category.categoryName,
+                                            symbol: style.symbol,
+                                            tint: style.tint,
+                                            count: count,
+                                            isShown: isShown
+                                        )
+                                    }
+                                    .accessibilityLabel("\(category.categoryName), \(isShown ? "shown" : "hidden")")
+                                    .accessibilityHint("Press Select to \(isShown ? "hide" : "show") this category")
+                                }
+                            }
+                            .padding(.horizontal, 26).padding(.vertical, 24)
+                        }
+                        .scrollClipDisabled()
+                    }
+                }
+                .background(GuidePalette.rail, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous)
+                    .strokeBorder(GuidePalette.line, lineWidth: 1))
+            }
+            .padding(.horizontal, 80).padding(.vertical, 52)
+        }
+        .foregroundStyle(LineupStyle.text)
+        .onExitCommand { dismiss() }
+    }
+}
+
+private struct TVManageActionPill: View {
+    @FocusState private var focused: Bool
+    let title: String
+    let symbol: String
+    let disabled: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Label(title, systemImage: symbol)
+            .font(.inter(18, .semibold))
+            .padding(.horizontal, 20).frame(height: 48)
+            .background(focused ? Color.white : LineupPresentationStyle.card, in: Capsule())
+            .foregroundStyle(focused ? Color.black : LineupPresentationStyle.text)
+            .overlay(Capsule().strokeBorder(focused ? Color.clear : LineupStyle.line, lineWidth: 1))
+            .opacity(disabled ? 0.38 : 1)
+            .contentShape(Capsule())
+            .focusable(!disabled).focused($focused).focusEffectDisabled()
+            .tvSelectAction { if !disabled { action() } }
+            .focusLift(focused, scale: LineupStyle.controlLift)
+            .animation(.easeOut(duration: 0.14), value: focused)
+    }
+}
+
+private struct TVManageCategoryRow: View {
+    @Environment(\.lineupTVSelectableFocused) private var focused
+    let title: String
+    let symbol: String
+    let tint: Color
+    let count: Int?
+    let isShown: Bool
+
+    private static let shownGreen = Color(red: 0.18, green: 0.82, blue: 0.46)
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        HStack(spacing: 20) {
+            Image(systemName: symbol)
+                .font(.system(size: 20, weight: .bold, design: .rounded))
+                .foregroundStyle(isShown ? tint : GuidePalette.secondary)
+                .frame(width: 44, height: 44)
+                .background((isShown ? tint : Color.white).opacity(isShown ? 0.18 : 0.06),
+                            in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                    .font(.inter(24, .semibold))
+                    .foregroundStyle(isShown ? Color.white : Color.white.opacity(0.48))
+                    .lineLimit(1)
+                if let count {
+                    Text(count == 1 ? "1 channel" : "\(count.formatted()) channels")
+                        .font(.interDigits(16, .medium))
+                        .foregroundStyle(GuidePalette.secondary.opacity(isShown ? 0.9 : 0.55))
+                }
+            }
+
+            Spacer(minLength: 20)
+
+            HStack(spacing: 10) {
+                Image(systemName: isShown ? "checkmark.circle.fill" : "eye.slash")
+                    .font(.system(size: 18, weight: .bold))
+                Text(isShown ? "SHOWN" : "HIDDEN")
+                    .font(.inter(15, .heavy)).tracking(0.9)
+            }
+            .foregroundStyle(isShown ? Self.shownGreen : Color.white.opacity(0.45))
+            .padding(.horizontal, 18).frame(height: 40)
+            .background(isShown ? Self.shownGreen.opacity(0.16) : Color.white.opacity(0.07), in: Capsule())
+            .overlay(Capsule().strokeBorder(isShown ? Self.shownGreen.opacity(0.42) : Color.white.opacity(0.10), lineWidth: 1))
+        }
+        .padding(.horizontal, 22)
+        .frame(height: 80)
+        .background(focused ? GuidePalette.raised : GuidePalette.surface.opacity(isShown ? 1 : 0.65), in: shape)
+        .overlay(shape.strokeBorder(focused ? Color.white.opacity(0.62) : Color.white.opacity(0.06),
+                                    lineWidth: focused ? 2 : 1))
+        .animation(.easeOut(duration: 0.14), value: focused)
     }
 }
 
@@ -1148,6 +1537,7 @@ private struct GuidePreviewPanel: View {
 
     let controls: GuideControlBar
     let item: GuideFocusItem
+    let nextProgram: CurrentProgram?
     let categoryName: String
     let quality: String?
     let now: Date
@@ -1219,8 +1609,24 @@ private struct GuidePreviewPanel: View {
             Text(item.program.detail.isEmpty ? "No description for this program." : item.program.detail)
                 .font(.inter(19))
                 .foregroundStyle(GuidePalette.secondary)
-                .lineLimit(2)
+                .lineLimit(nextProgram != nil ? 1 : 2)
                 .frame(maxWidth: 980, alignment: .leading)
+            if let nextProgram {
+                HStack(spacing: 10) {
+                    Text("UP NEXT")
+                        .font(.inter(12, .heavy)).tracking(0.9)
+                        .foregroundStyle(LineupStyle.highlight)
+                        .padding(.horizontal, 9).padding(.vertical, 3)
+                        .background(LineupStyle.highlight.opacity(0.16), in: Capsule())
+                    Text(nextProgram.start.formatted(date: .omitted, time: .shortened))
+                        .font(.interDigits(16, .semibold))
+                        .foregroundStyle(GuidePalette.secondary)
+                    Text(nextProgram.title.isEmpty ? "Untitled" : nextProgram.title)
+                        .font(.inter(17, .semibold))
+                        .foregroundStyle(Color.white.opacity(0.84))
+                        .lineLimit(1)
+                }
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -1241,7 +1647,7 @@ private struct GuidePreviewArtwork: View {
     var body: some View {
         ZStack {
             GuidePalette.surface
-            LineupArtView(url: stream.streamIcon.flatMap(URL.init(string:)), width: 420) { loaded in
+            LineupArtView(url: LineupArt.resolvedURL(stream.streamIcon), width: 420) { loaded in
                 if let image = loaded {
                     image.resizable().scaledToFit().padding(40)
                 } else {
@@ -1259,17 +1665,30 @@ private struct GuidePreviewArtwork: View {
     }
 }
 
-/// HD, NEW and the like: a small outlined tag, never a coloured one.
+/// Quality and NEW pills: crisp color accents for NEW and UHD/4K so they scan
+/// instantly across the living room.
 private struct GuideTinyBadge: View {
     let title: String
 
+    private var tint: Color? {
+        switch title.uppercased() {
+        case "NEW": Color(red: 0.28, green: 0.64, blue: 1.0)
+        case "UHD", "4K": Color(red: 0.98, green: 0.76, blue: 0.22)
+        default: nil
+        }
+    }
+
     var body: some View {
         Text(title)
-            .font(.inter(13, .bold)).tracking(1.2)
-            .foregroundStyle(GuidePalette.secondary)
-            .padding(.horizontal, 7).frame(height: 24)
-            .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous)
-                .strokeBorder(GuidePalette.secondary.opacity(0.5), lineWidth: 1))
+            .font(.inter(12.5, .heavy)).tracking(1.0)
+            .foregroundStyle(tint ?? Color.white.opacity(0.76))
+            .padding(.horizontal, 8).frame(height: 24)
+            .background(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill((tint ?? Color.white).opacity(tint == nil ? 0.08 : 0.16))
+            )
+            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .strokeBorder((tint ?? Color.white).opacity(tint == nil ? 0.18 : 0.42), lineWidth: 1))
             .fixedSize()
     }
 }
@@ -1318,7 +1737,10 @@ private struct GuideSidebar: View {
             ScrollView {
                 LazyVStack(spacing: 4) {
                     ForEach(library.categories.filter { !hidden.contains($0.id) }) { category in
-                        GuideSidebarButton(title: category.categoryName, symbol: "rectangle.grid.1x2", selected: selectedCategoryID == category.id && !favoritesOnly, focus: focus, focusID: "category-" + category.id) {
+                        GuideSidebarButton(title: category.categoryName,
+                                           symbol: GuideCategoryStyle.symbol(for: category.categoryName),
+                                           selected: selectedCategoryID == category.id && !favoritesOnly,
+                                           focus: focus, focusID: "category-" + category.id) {
                             choose(.category(category.id))
                         }
                     }
@@ -1669,7 +2091,7 @@ private struct GuideChannelRow: View, Equatable {
         let quality = guideQuality(stream)
         HStack(spacing: 0) {
             // On the guide's own ground, as on the phone: no plate behind it.
-            GuideChannelArtwork(stream: stream, isFavorite: library.isFavorite(stream))
+            GuideChannelArtwork(stream: stream, isFavorite: !favoritesMode && library.isFavorite(stream))
             .frame(width: layout.channelWidth - 8, height: layout.rowHeight - 8)
             .padding(.vertical, 4)
             .padding(.trailing, 8)
@@ -1697,7 +2119,7 @@ private struct GuideChannelRow: View, Equatable {
         .padding(.horizontal, GuideLayout.inset)
         .frame(width: layout.width, height: layout.rowHeight, alignment: .leading)
         .background {
-            LineupChannelArtworkTint(url: stream.streamIcon.flatMap(URL.init(string:)),
+            LineupChannelArtworkTint(url: LineupArt.resolvedURL(stream.streamIcon),
                                      width: 150, fallback: GuidePalette.rail)
                 .frame(width: layout.width, height: layout.rowHeight)
                 .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
@@ -1785,9 +2207,9 @@ private struct GuideChannelListRow: View, Equatable {
         let programTitle = program.map { $0.title.isEmpty ? "Untitled" : $0.title } ?? "Program guide not available"
         HStack(spacing: 0) {
             ZStack {
-                LineupChannelArtworkTint(url: stream.streamIcon.flatMap(URL.init(string:)),
+                LineupChannelArtworkTint(url: LineupArt.resolvedURL(stream.streamIcon),
                                          width: 150, fallback: GuidePalette.rail)
-                GuideChannelArtwork(stream: stream, isFavorite: library.isFavorite(stream))
+                GuideChannelArtwork(stream: stream, isFavorite: !favoritesMode && library.isFavorite(stream))
             }
             .frame(width: logoWidth, height: rowHeight)
             .clipShape(shape)
@@ -1897,7 +2319,7 @@ private struct GuideChannelArtwork: View {
 
     var body: some View {
         VStack(spacing: 6) {
-            LineupArtView(url: stream.streamIcon.flatMap(URL.init(string:)), width: 120) { loaded in
+            LineupArtView(url: LineupArt.resolvedURL(stream.streamIcon), width: 120) { loaded in
                 if let image = loaded {
                     image.resizable().scaledToFit()
                 } else {
@@ -1921,7 +2343,7 @@ private struct GuideChannelArtwork: View {
             if isFavorite {
                 Image(systemName: "star.fill")
                     .font(.system(size: 11, weight: .bold, design: .rounded))
-                    .foregroundStyle(GuidePalette.text)
+                    .foregroundStyle(Color(red: 1.0, green: 0.80, blue: 0.22))
                     .padding(9)
             }
         }
@@ -2030,7 +2452,7 @@ private struct TVFavoritesOrderView: View {
             ZStack {
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .fill(LineupPresentationStyle.row.opacity(0.82))
-                LineupArtView(url: stream.streamIcon.flatMap(URL.init(string:)), width: 100) { loaded in
+                LineupArtView(url: LineupArt.resolvedURL(stream.streamIcon), width: 100) { loaded in
                     if let image = loaded {
                         image.resizable().scaledToFit().padding(10)
                     } else {
@@ -2182,6 +2604,11 @@ private struct GuideProgramCell: View {
             if isFocused {
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
                     .fill(GuidePalette.raised)
+            }
+        }
+        .overlay {
+            if isFocused {
+                shape.strokeBorder(Color.white.opacity(0.65), lineWidth: 2)
             }
         }
         .scaleEffect(isFocused ? 1.06 : 1)

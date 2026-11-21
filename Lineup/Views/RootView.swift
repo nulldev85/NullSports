@@ -192,34 +192,71 @@ private struct TVTabStrip: View {
     let choose: (Int) -> Void
 
     var body: some View {
-        HStack(spacing: 18) {
-            ForEach(tabs) { tab in
-                let chosen = selection == tab.tag
-                let focused = focus.wrappedValue == tab.tag
-                HStack(spacing: 12) {
-                    Image(systemName: chosen ? tab.chosenSymbol : tab.symbol)
-                        .font(.system(size: 26, weight: .semibold))
-                    Text(tab.title).font(.inter(27, chosen || focused ? .bold : .semibold))
+        ZStack {
+            HStack(spacing: 14) {
+                ForEach(tabs) { tab in
+                    let chosen = selection == tab.tag
+                    let focused = focus.wrappedValue == tab.tag
+                    HStack(spacing: 12) {
+                        Image(systemName: chosen ? tab.chosenSymbol : tab.symbol)
+                            .font(.system(size: 25, weight: .semibold))
+                            .foregroundStyle(chosen ? LineupStyle.highlight : (focused ? Color.white : Color.white.opacity(0.55)))
+                        Text(tab.title).font(.inter(26, chosen || focused ? .bold : .semibold))
+                    }
+                    .foregroundStyle(chosen || focused ? Color.white : Color.white.opacity(0.58))
+                    .padding(.horizontal, 26).padding(.vertical, 13)
+                    .background {
+                        if focused {
+                            Capsule().fill(Color.white.opacity(0.20))
+                        } else if chosen {
+                            Capsule().fill(Color.white.opacity(0.11))
+                        }
+                    }
+                    .overlay {
+                        if focused {
+                            Capsule().strokeBorder(Color.white.opacity(0.50), lineWidth: 1.5)
+                        } else if chosen {
+                            Capsule().strokeBorder(Color.white.opacity(0.14), lineWidth: 1)
+                        }
+                    }
+                    .contentShape(Capsule())
+                    .focusable()
+                    .focused(focus, equals: tab.tag)
+                    .focusEffectDisabled()
+                    .tvSelectAction { choose(tab.tag) }
+                    .scaleEffect(focused ? 1.10 : 1)
+                    .offset(y: focused ? -5 : 0)
+                    .lineupShadow(.lifted, on: focused)
+                    .zIndex(focused ? 1 : 0)
+                    .animation(.spring(response: 0.3, dampingFraction: 0.78), value: focused)
+                    .animation(.spring(response: 0.38, dampingFraction: 0.86), value: chosen)
+                    .accessibilityLabel(tab.title)
+                    .accessibilityAddTraits(chosen ? [.isSelected, .isButton] : .isButton)
                 }
-                .foregroundStyle(chosen || focused ? Color.white : Color.white.opacity(0.55))
-                .padding(.horizontal, 24).padding(.vertical, 14)
-                .contentShape(Rectangle())
-                .focusable()
-                .focused(focus, equals: tab.tag)
-                .focusEffectDisabled()
-                .tvSelectAction { choose(tab.tag) }
-                .scaleEffect(focused ? 1.14 : 1)
-                .offset(y: focused ? -7 : 0)
-                .lineupShadow(.lifted, on: focused)
-                .zIndex(focused ? 1 : 0)
-                .animation(.spring(response: 0.3, dampingFraction: 0.78), value: focused)
-                .animation(.spring(response: 0.38, dampingFraction: 0.86), value: chosen)
-                .accessibilityLabel(tab.title)
-                .accessibilityAddTraits(chosen ? [.isSelected, .isButton] : .isButton)
             }
+            .padding(.horizontal, 10).padding(.vertical, 6)
+            .background(Color.white.opacity(0.055), in: Capsule())
+            .overlay(Capsule().strokeBorder(Color.white.opacity(0.09), lineWidth: 1))
         }
-        .padding(.top, 24).padding(.bottom, 12)
         .frame(maxWidth: .infinity)
+        .overlay(alignment: .leading) {
+            HStack(spacing: 12) {
+                Image("LineupBrandMark")
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 38, height: 38)
+                    .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                Text("LINEUP")
+                    .font(.inter(22, .black)).tracking(0.6)
+                    .foregroundStyle(Color.white.opacity(0.92))
+            }
+            .padding(.leading, 80)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
+        .padding(.top, 22).padding(.bottom, 12)
+        // Full-width focus section so pressing Up from left-aligned controls
+        // (such as Sports' "All Sports" filter pill) always reaches the tabs.
         .focusSection()
         // Up into the tabs lands on the tab already chosen, not the one
         // nearest the card the remote left: that was often Library, and

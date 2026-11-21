@@ -160,4 +160,31 @@ final class AppSearchTests: XCTestCase {
             id: "4", kind: .game(game("g3", away: "A", home: "B", state: "in", start: now), channel: nil)))?.text,
                        "LIVE 54–60")
     }
+
+    func testRecentSearchHistoryDeduplicatesBoundsAndPersistsCleanly() throws {
+        let suite = "AppSearchTests.recent.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        var history: [String] = []
+        history = AppSearchHistory.record(" ", in: history)
+        history = AppSearchHistory.record("a", in: history)
+        XCTAssertTrue(history.isEmpty, "Blank and single-character queries should not pollute recent searches")
+
+        for term in ["Lakers", "ESPN", "The Bear", "49ers", "News", "HBO", "Dune", "Seinfeld", "NBA"] {
+            history = AppSearchHistory.record(term, in: history)
+        }
+        XCTAssertEqual(history.count, AppSearchHistory.limit)
+        XCTAssertEqual(history.first, "NBA")
+        XCTAssertFalse(history.contains("Lakers"))
+
+        history = AppSearchHistory.record("  espn  ", in: history)
+        XCTAssertEqual(history.first, "espn")
+        XCTAssertEqual(history.filter { $0.lowercased() == "espn" }.count, 1)
+
+        AppSearchHistory.save(history, defaults: defaults)
+        XCTAssertEqual(AppSearchHistory.load(defaults: defaults), history)
+        AppSearchHistory.save([], defaults: defaults)
+        XCTAssertTrue(AppSearchHistory.load(defaults: defaults).isEmpty)
+    }
 }

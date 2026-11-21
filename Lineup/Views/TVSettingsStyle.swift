@@ -39,6 +39,18 @@ enum TVSettingsCategory: String, CaseIterable, Identifiable, Hashable, Sendable 
         case .about: "At home on your Apple TV."
         }
     }
+    var tint: Color {
+        switch self {
+        case .sources: Color(red: 0.24, green: 0.78, blue: 0.56)
+        case .playback: LineupStyle.highlight
+        case .library: Color(red: 0.58, green: 0.48, blue: 0.98)
+        case .sports: Color(red: 0.18, green: 0.78, blue: 0.44)
+        case .appearance: Color(red: 0.98, green: 0.56, blue: 0.24)
+        case .cloud: Color(red: 0.30, green: 0.66, blue: 1.0)
+        case .diagnostics: Color(red: 0.98, green: 0.74, blue: 0.22)
+        case .about: Color(red: 0.64, green: 0.68, blue: 0.78)
+        }
+    }
 }
 
 /// The category sidebar stays visible while the settings use the remaining width.
@@ -89,11 +101,16 @@ struct TVSettingsSection: View {
     let title: String
     init(_ title: String) { self.title = title }
     var body: some View {
-        Text(title.uppercased())
-            .font(.inter(17, .medium)).tracking(1.4)
-            .foregroundStyle(TVSettingsPalette.secondary)
-            .padding(.top, 24).padding(.bottom, 8).padding(.horizontal, 18)
-            .accessibilityAddTraits(.isHeader)
+        HStack(spacing: 14) {
+            Text(title.uppercased())
+                .font(.inter(16, .heavy)).tracking(1.3)
+                .foregroundStyle(TVSettingsPalette.secondary)
+            Rectangle()
+                .fill(Color.white.opacity(0.08))
+                .frame(height: 1)
+        }
+        .padding(.top, 26).padding(.bottom, 8).padding(.horizontal, 18)
+        .accessibilityAddTraits(.isHeader)
     }
 }
 
@@ -101,39 +118,65 @@ private struct TVSettingsRowFace: View {
     @Environment(\.lineupTVSelectableFocused) private var focused
     @Environment(\.isEnabled) private var enabled
     let symbol: String
+    var brand: MediaServerBrand? = nil
     let title: String
     var value: String? = nil
     var chevron = true
     var destructive = false
+
+    private var iconTint: Color {
+        if destructive { return LineupPresentationStyle.destructive }
+        return focused ? .white : Color.white.opacity(0.86)
+    }
+
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
         HStack(spacing: 18) {
-            Image(systemName: symbol).font(.system(size: 25, weight: .regular))
-                .frame(width: 32)
+            ZStack {
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .fill(destructive
+                          ? LineupPresentationStyle.destructive.opacity(focused ? 0.28 : 0.16)
+                          : Color.white.opacity(focused ? 0.16 : 0.08))
+                    .frame(width: 42, height: 42)
+                if let brand {
+                    MediaServerLogo(brand: brand).frame(width: 24, height: 24)
+                } else {
+                    Image(systemName: symbol)
+                        .font(.system(size: 20, weight: .semibold, design: .rounded))
+                        .foregroundStyle(iconTint)
+                }
+            }
             Text(title).font(.inter(24, .medium)).lineLimit(1).minimumScaleFactor(0.8)
             Spacer(minLength: 20)
             if let value {
-                Text(value).font(.inter(21)).lineLimit(2).multilineTextAlignment(.trailing)
-                    .foregroundStyle(TVSettingsPalette.secondary)
-                    .frame(maxWidth: 260, alignment: .trailing)
+                Text(value)
+                    .font(.inter(19, .semibold))
+                    .lineLimit(1)
+                    .multilineTextAlignment(.trailing)
+                    .foregroundStyle(focused ? Color.white.opacity(0.92) : TVSettingsPalette.secondary)
+                    .padding(.horizontal, 14).padding(.vertical, 6)
+                    .background(Color.white.opacity(focused ? 0.14 : 0.06), in: Capsule())
+                    .frame(maxWidth: 300, alignment: .trailing)
             }
             if chevron {
-                Image(systemName: "chevron.right").font(.system(size: 16, weight: .medium))
-                    .opacity(0.65)
+                Image(systemName: "chevron.right").font(.system(size: 16, weight: .semibold))
+                    .opacity(focused ? 0.95 : 0.55)
             }
         }
         .foregroundStyle(destructive ? LineupPresentationStyle.destructive : TVSettingsPalette.text)
-        .padding(.horizontal, 18).padding(.vertical, 18)
-        .frame(minHeight: 76)
-        .background(focused ? TVSettingsPalette.focus : .clear,
-                    in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .lineupFocusLayer(focused, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .padding(.horizontal, 18).padding(.vertical, 14)
+        .frame(minHeight: 74)
+        .background(focused ? TVSettingsPalette.focus : Color.white.opacity(0.03), in: shape)
+        .overlay(shape.strokeBorder(focused ? Color.white.opacity(0.55) : Color.white.opacity(0.06),
+                                    lineWidth: focused ? 2 : 1))
         .opacity(enabled ? 1 : 0.36)
-        .animation(.easeOut(duration: 0.16), value: focused)
+        .animation(.easeOut(duration: 0.15), value: focused)
     }
 }
 
 struct TVSettingsAction: View {
     let symbol: String
+    var brand: MediaServerBrand? = nil
     let title: String
     let detail: String
     var value: String? = nil
@@ -141,7 +184,7 @@ struct TVSettingsAction: View {
     let action: () -> Void
     var body: some View {
         TVSelectable(scale: 1, drawsFocusChrome: false, action: action) {
-            TVSettingsRowFace(symbol: symbol, title: title, value: value, destructive: destructive)
+            TVSettingsRowFace(symbol: symbol, brand: brand, title: title, value: value, destructive: destructive)
         }
         .accessibilityLabel(value.map { "\(title), \($0)" } ?? title)
         .accessibilityHint(detail)
@@ -170,10 +213,11 @@ struct TVSettingsLink<Destination: View>: View {
 
 struct TVSettingsInfo: View {
     let symbol: String
+    var brand: MediaServerBrand? = nil
     let title: String
     let value: String
     var body: some View {
-        TVSettingsRowFace(symbol: symbol, title: title, value: value, chevron: false)
+        TVSettingsRowFace(symbol: symbol, brand: brand, title: title, value: value, chevron: false)
             .accessibilityElement(children: .combine)
     }
 }
