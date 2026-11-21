@@ -69,4 +69,32 @@ final class TVSportsBackgroundTests: XCTestCase {
         XCTAssertFalse(card == moved)
         XCTAssertFalse(card == marked)
     }
+
+    func testFinishedGamesSurfaceSeparatelyAndFeaturedPrefersFollowedAndOvertime() {
+        let over = game("over", start: Date().addingTimeInterval(-7200), state: "post", status: "Final")
+        let regular = game("reg", start: Date().addingTimeInterval(-1800), state: "in", status: "Q2")
+        let overtime = game("ot", start: Date().addingTimeInterval(-3600), state: "in", status: "OT")
+        let slate = TVSportsBoard.Slate([over, regular, overtime])
+
+        XCTAssertEqual(slate.finished.map(\.id), ["over"])
+        XCTAssertEqual(slate.featured(isFollowing: { _ in false })?.id, "ot")
+        XCTAssertEqual(slate.featured(isFollowing: { $0.id == "reg" })?.id, "reg")
+    }
+
+    func testManageCategoriesBulkVisibilityUpdatesAndSmartCategoryStyles() {
+        let provider = UUID()
+        let empty = MobileGuideCategoryVisibility("{}")
+        let hiddenAll = empty.settingAll(true, categories: ["c1", "c2", "c3"], provider: provider)
+        XCTAssertNotNil(hiddenAll)
+        let afterHide = MobileGuideCategoryVisibility(hiddenAll ?? "{}")
+        XCTAssertEqual(afterHide.hiddenIDs(provider: provider), Set(["c1", "c2", "c3"]))
+
+        let shownTwo = afterHide.settingAll(false, categories: ["c1", "c3"], provider: provider)
+        let afterShow = MobileGuideCategoryVisibility(shownTwo ?? "{}")
+        XCTAssertEqual(afterShow.hiddenIDs(provider: provider), Set(["c2"]))
+
+        XCTAssertEqual(GuideCategoryStyle.symbol(for: "US Sports HD"), "sportscourt.fill")
+        XCTAssertEqual(GuideCategoryStyle.symbol(for: "4K UHD VIP"), "sparkles.tv.fill")
+        XCTAssertEqual(GuideCategoryStyle.symbol(for: "World News"), "newspaper.fill")
+    }
 }

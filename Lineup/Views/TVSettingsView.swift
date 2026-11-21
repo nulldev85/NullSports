@@ -187,29 +187,42 @@ struct AccountView: View {
 
     private func sidebar(layout: TVSettingsLayout) -> some View {
         VStack(alignment: .leading, spacing: layout.sidebarSpacing) {
-            Text("Settings").font(.inter(layout.sidebarTitleSize, .bold))
-                .padding(.horizontal, 18).padding(.bottom, layout.compactHeight ? 20 : 30)
-                .accessibilityAddTraits(.isHeader)
+            HStack(spacing: 14) {
+                Image("LineupBrandMark")
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: layout.compactHeight ? 30 : 36, height: layout.compactHeight ? 30 : 36)
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                Text("Settings").font(.inter(layout.sidebarTitleSize, .bold))
+            }
+            .padding(.horizontal, 18).padding(.bottom, layout.compactHeight ? 20 : 30)
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isHeader)
             ForEach(TVSettingsCategory.allCases) { item in
                 let focused = sidebarFocus == item
                 let selected = category == item
                 Button {
                     category = item
                 } label: {
-                    HStack(spacing: 18) {
-                        Image(systemName: item.symbol).font(.system(size: 27, weight: .regular))
-                            .frame(width: 34)
-                        Text(item.title).font(.inter(layout.compactHeight ? 22 : 24, .medium))
+                    HStack(spacing: 16) {
+                        Image(systemName: item.symbol)
+                            .font(.system(size: layout.compactHeight ? 19 : 21, weight: .bold, design: .rounded))
+                            .foregroundStyle(focused || selected ? item.tint : item.tint.opacity(0.75))
+                            .frame(width: layout.compactHeight ? 34 : 38, height: layout.compactHeight ? 34 : 38)
+                            .background(item.tint.opacity(focused || selected ? 0.22 : 0.12),
+                                        in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        Text(item.title).font(.inter(layout.compactHeight ? 22 : 24, selected || focused ? .semibold : .medium))
                             .lineLimit(1).minimumScaleFactor(0.8)
                         Spacer(minLength: 8)
-                        Circle().fill(selected ? LineupStyle.highlight : .clear)
-                            .frame(width: 6, height: 6)
+                        Circle().fill(selected ? item.tint : .clear)
+                            .frame(width: 7, height: 7)
                     }
-                    .foregroundStyle(TVSettingsPalette.text)
-                    .padding(.horizontal, 18).frame(height: layout.sidebarRowHeight)
+                    .foregroundStyle(selected || focused ? TVSettingsPalette.text : TVSettingsPalette.text.opacity(0.82))
+                    .padding(.horizontal, 16).frame(height: layout.sidebarRowHeight)
                     .background(focused ? TVSettingsPalette.focus : (selected ? LineupStyle.selected : .clear),
                                 in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    .lineupFocusLayer(focused, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .strokeBorder(focused ? Color.white.opacity(0.55) : Color.clear, lineWidth: 2))
                 }
                 .lineupFlatButton()
                 .focused($sidebarFocus, equals: item)
@@ -227,20 +240,25 @@ struct AccountView: View {
 
     private func settingsDetail(layout: TVSettingsLayout) -> some View {
         VStack(alignment: .leading, spacing: layout.compactHeight ? 16 : 26) {
-            HStack(alignment: .top, spacing: 20) {
-                Image(systemName: category.symbol).font(.system(size: 38, weight: .regular))
-                    .frame(width: 44).padding(.top, 5)
-                VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .center, spacing: 20) {
+                Image(systemName: category.symbol)
+                    .font(.system(size: layout.compactHeight ? 26 : 30, weight: .bold, design: .rounded))
+                    .foregroundStyle(category.tint)
+                    .frame(width: layout.compactHeight ? 54 : 62, height: layout.compactHeight ? 54 : 62)
+                    .background(category.tint.opacity(0.18), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .strokeBorder(category.tint.opacity(0.32), lineWidth: 1))
+                VStack(alignment: .leading, spacing: 6) {
                     Text(category.title).font(.inter(layout.compactHeight ? 36 : 44, .bold)).lineLimit(1).minimumScaleFactor(0.8)
                         .accessibilityAddTraits(.isHeader)
-                    Text(category.subtitle).font(.inter(layout.compactHeight ? 20 : 23))
+                    Text(category.subtitle).font(.inter(layout.compactHeight ? 20 : 22))
                         .foregroundStyle(TVSettingsPalette.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
             .padding(.horizontal, 18)
             ScrollView {
-                VStack(alignment: .leading, spacing: 6) { categoryRows }
+                VStack(alignment: .leading, spacing: 8) { categoryRows }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.bottom, 24)
             }
@@ -267,24 +285,16 @@ struct AccountView: View {
 
     private var sourceRows: some View {
         Group {
+            sourcesSummaryBento
+                .padding(.horizontal, 18)
+                .padding(.top, 4)
+
             TVSettingsSection("Setup")
             TVSettingsAction(symbol: "iphone", title: "Set Up with iPhone",
                              detail: "Bring providers, servers, sign-ins and settings from Lineup on your iPhone.") {
                 settingUpFromPhone = true
             }
             TVSettingsSection("Live TV")
-            if let profile = library.activeProfile {
-                TVSettingsInfo(symbol: "antenna.radiowaves.left.and.right", title: profile.name,
-                               value: library.channelsAreSyncing ? "Updating" : (library.streams.isEmpty ? "Offline" : "Connected"))
-                TVSettingsInfo(symbol: "person.crop.circle", title: profile.username,
-                               value: URL(string: profile.serverURL)?.host ?? profile.serverURL)
-                TVSettingsInfo(symbol: "tv", title: "Channels", value: library.streams.count.formatted())
-                TVSettingsInfo(symbol: "star", title: "Favorites", value: library.favoriteStreamOrder.count.formatted())
-                TVSettingsInfo(symbol: "sportscourt", title: "Saved Team Channels", value: library.teamPreferences.count.formatted())
-                if let date = library.lastRefreshedAt {
-                    TVSettingsInfo(symbol: "clock", title: "Last Refreshed", value: date.formatted(date: .abbreviated, time: .shortened))
-                }
-            }
             if library.activeProfile == nil {
                 TVSettingsAction(symbol: "plus", title: "Add TV Source",
                                  detail: "Connect your provider or add an EPGenius / M3U playlist.") { addingProvider = true }
@@ -296,23 +306,22 @@ struct AccountView: View {
             }
             if library.activeProfile != nil {
                 TVSettingsAction(symbol: "arrow.clockwise", title: "Refresh Live TV",
-                                 detail: "Update the current provider’s channels and TV listings.") { Task { await library.reload() } }
-                    .disabled(library.channelsAreSyncing || library.isSwitchingProfile)
+                                 detail: "Update the current provider’s channels and TV listings.",
+                                 value: library.lastRefreshedAt.map { $0.formatted(date: .omitted, time: .shortened) }) {
+                    Task { await library.reload() }
+                }
+                .disabled(library.channelsAreSyncing || library.isSwitchingProfile)
                 TVSettingsAction(symbol: "list.bullet.rectangle", title: "Open TV Guide",
                                  detail: "Browse channels and listings from your connected TV source.") { selectedTab = 1 }
                 TVSettingsAction(symbol: "trash", title: "Remove TV Source",
                                  detail: "Remove the active provider from this Apple TV.", destructive: true) { library.removeActiveProfile() }
             }
             TVSettingsSection("Media Servers")
-            if media.profiles.isEmpty {
-                TVSettingsInfo(symbol: "server.rack", title: "Media Server", value: "Not connected")
-            }
             ForEach(media.savedProfiles) { profile in
-                TVSettingsInfo(symbol: "server.rack", title: profile.name, value: profile.displayHost)
-                if media.profiles.contains(profile) {
-                    TVSettingsInfo(symbol: "checkmark.circle", title: "Connection", value: serverStatus(profile))
-                    if profile.brand == .jellyfin { TVSettingsInfo(symbol: "person", title: "Profile", value: profile.username) }
-                } else {
+                TVSettingsInfo(symbol: "server.rack", brand: profile.brand,
+                               title: profile.name,
+                               value: media.profiles.contains(profile) ? serverStatus(profile) : profile.displayHost)
+                if !media.profiles.contains(profile) {
                     TVSettingsAction(symbol: "person", title: "Use " + profile.username,
                                      detail: profile.displayHost) { media.selectJellyfinAccount(profile) }
                 }
@@ -320,21 +329,126 @@ struct AccountView: View {
                                  detail: "Remove this connection. Your server and its media are not deleted.", destructive: true) { media.remove(profile) }
             }
             if !media.profiles.isEmpty {
-                TVSettingsInfo(symbol: "film", title: "Movies", value: media.libraryCounts.map { $0.movies.formatted() } ?? "—")
-                TVSettingsInfo(symbol: "tv", title: "Shows", value: media.libraryCounts.map { $0.shows.formatted() } ?? "—")
-                TVSettingsInfo(symbol: "play.rectangle", title: "Episodes", value: media.libraryCounts.map { $0.episodes.formatted() } ?? "—")
-                if let date = media.lastRefreshedAt {
-                    TVSettingsInfo(symbol: "clock", title: "Last Refreshed", value: date.formatted(date: .abbreviated, time: .shortened))
-                }
                 TVSettingsAction(symbol: "arrow.clockwise", title: "Reload Media Servers",
-                                 detail: "Fetch your servers’ libraries again.") { Task { await media.reload() } }
-                    .disabled(media.isLoading)
+                                 detail: "Fetch your servers’ libraries again.",
+                                 value: media.lastRefreshedAt.map { $0.formatted(date: .omitted, time: .shortened) }) {
+                    Task { await media.reload() }
+                }
+                .disabled(media.isLoading)
                 TVSettingsAction(symbol: "square.grid.2x2", title: "Browse Library",
                                  detail: "Open the Library tab with all your connected sources.") { selectedTab = 2 }
             }
             TVSettingsAction(symbol: "plus", title: "Add Media Server",
                              detail: "Connect your Jellyfin, Emby or Silo server.") { addingMediaServer = true }
         }
+    }
+
+    private var sourcesSummaryBento: some View {
+        let iptvStatus: (text: String, color: Color) = {
+            guard library.activeProfile != nil else { return ("Not Connected", TVSettingsPalette.secondary) }
+            if library.channelsAreSyncing { return ("Updating", Color(red: 1.0, green: 0.74, blue: 0.22)) }
+            return library.streams.isEmpty
+                ? ("Offline", Color(red: 0.96, green: 0.36, blue: 0.36))
+                : ("Connected", Color(red: 0.18, green: 0.82, blue: 0.46))
+        }()
+        let connectedMedia = media.profiles.filter { media.state(of: $0).isConnected }.count
+        let mediaStatus: (text: String, color: Color) = {
+            if media.profiles.isEmpty { return ("Not Connected", TVSettingsPalette.secondary) }
+            if media.isLoading { return ("Updating", Color(red: 1.0, green: 0.74, blue: 0.22)) }
+            return connectedMedia > 0
+                ? ("\(connectedMedia) Online", Color(red: 0.18, green: 0.82, blue: 0.46))
+                : ("Offline", Color(red: 0.96, green: 0.36, blue: 0.36))
+        }()
+
+        return HStack(spacing: 18) {
+            sourceStatusCard(
+                eyebrow: "LIVE TV",
+                title: library.activeProfile?.name ?? "No TV Provider",
+                subtitle: library.activeProfile.map { URL(string: $0.serverURL)?.host ?? $0.serverURL } ?? "Connect an Xtream or M3U source",
+                status: iptvStatus.text,
+                statusColor: iptvStatus.color,
+                stats: [
+                    ("Channels", library.streams.count.formatted()),
+                    ("Favorites", library.favoriteStreamOrder.count.formatted()),
+                    ("Team Picks", library.teamPreferences.count.formatted())
+                ],
+                brands: []
+            )
+            sourceStatusCard(
+                eyebrow: "MEDIA SERVERS",
+                title: media.profiles.isEmpty ? "No Media Server" : (media.profiles.count == 1 ? media.profiles[0].name : "\(media.profiles.count) Servers Connected"),
+                subtitle: media.profiles.isEmpty ? "Connect Silo, Emby or Jellyfin" : media.profiles.map(\.name).joined(separator: " · "),
+                status: mediaStatus.text,
+                statusColor: mediaStatus.color,
+                stats: [
+                    ("Movies", media.libraryCounts.map { $0.movies.formatted() } ?? "—"),
+                    ("Shows", media.libraryCounts.map { $0.shows.formatted() } ?? "—"),
+                    ("Episodes", media.libraryCounts.map { $0.episodes.formatted() } ?? "—")
+                ],
+                brands: Array(media.profiles.map(\.brand).prefix(3))
+            )
+        }
+    }
+
+    private func sourceStatusCard(eyebrow: String, title: String, subtitle: String,
+                                  status: String, statusColor: Color,
+                                  stats: [(String, String)], brands: [MediaServerBrand]) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
+        return VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 10) {
+                Text(eyebrow)
+                    .font(.inter(13, .heavy)).tracking(1.1)
+                    .foregroundStyle(TVSettingsPalette.secondary)
+                Spacer()
+                HStack(spacing: 7) {
+                    Circle().fill(statusColor).frame(width: 8, height: 8)
+                    Text(status)
+                        .font(.inter(14, .bold))
+                        .foregroundStyle(statusColor)
+                }
+                .padding(.horizontal, 12).padding(.vertical, 4)
+                .background(statusColor.opacity(0.16), in: Capsule())
+            }
+
+            HStack(spacing: 12) {
+                if !brands.isEmpty {
+                    HStack(spacing: 6) {
+                        ForEach(Array(brands.enumerated()), id: \.offset) { _, brand in
+                            MediaServerLogo(brand: brand).frame(width: 28, height: 28)
+                        }
+                    }
+                }
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title)
+                        .font(.inter(24, .bold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                    Text(subtitle)
+                        .font(.inter(16, .medium))
+                        .foregroundStyle(TVSettingsPalette.secondary)
+                        .lineLimit(1)
+                }
+            }
+
+            HStack(spacing: 16) {
+                ForEach(stats, id: \.0) { label, value in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(value)
+                            .font(.interDigits(21, .heavy))
+                            .foregroundStyle(.white)
+                        Text(label)
+                            .font(.inter(13, .semibold))
+                            .foregroundStyle(TVSettingsPalette.secondary)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            .padding(.top, 2)
+        }
+        .padding(22)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.white.opacity(0.055), in: shape)
+        .overlay(shape.strokeBorder(Color.white.opacity(0.09), lineWidth: 1))
     }
 
     private var playbackRows: some View {
