@@ -181,21 +181,167 @@ private struct TVAnimatedImageView: UIViewRepresentable {
 }
 
 /// BetterPosters' rated poster, drawn over the ordinary one, as the phone's
-/// `MobileRatedPoster` does: both through the same artwork cache, and the
-/// ordinary poster shown while the rated one loads and wherever it fails.
+/// `MobileRatedPoster` does: keeps a stable outer view identity so an arriving
+/// rated URL never tears down an in-flight poster load, and automatically
+/// falls back to TMDB artwork (`secondaryFallback`) if the primary server
+/// image fails.
 struct TVRatedPoster<Content: View>: View {
     let url: URL?
     let fallback: URL?
+    let secondaryFallback: URL?
     let width: CGFloat
-    @ViewBuilder var content: (Image?) -> Content
+    private let content: (Image?, Bool) -> Content
+
+    @State private var ordinaryImage: UIImage?
+    @State private var ratedImage: UIImage?
+    @State private var hasSettled = false
+    @Environment(\.lineupArtDeferred) private var deferred
+
+    init(url: URL?, fallback: URL?, secondaryFallback: URL? = nil, width: CGFloat,
+         @ViewBuilder content: @escaping (Image?, Bool) -> Content) {
+        self.url = url
+        self.fallback = fallback
+        self.secondaryFallback = secondaryFallback
+        self.width = width
+        self.content = content
+        let pixels = LineupArt.pixels(for: width)
+        _ordinaryImage = State(initialValue: LineupArt.ready(fallback, pixels: pixels)
+            ?? LineupArt.ready(secondaryFallback, pixels: pixels))
+        let ratedURL = (url != nil && url != fallback) ? url : nil
+        _ratedImage = State(initialValue: LineupArt.ready(ratedURL, pixels: pixels))
+    }
+
+    init(url: URL?, fallback: URL?, secondaryFallback: URL? = nil, width: CGFloat,
+         @ViewBuilder content: @escaping (Image?) -> Content) {
+        self.init(url: url, fallback: fallback, secondaryFallback: secondaryFallback, width: width) { image, _ in
+            content(image)
+        }
+    }
+
+    private struct OrdinaryKey: Equatable {
+        let fallback: URL?
+        let secondary: URL?
+        let deferred: Bool
+    }
+
+    private struct RatedKey: Equatable {
+        let url: URL?
+        let deferred: Bool
+    }
 
     var body: some View {
-        if let url, url != fallback {
-            LineupArtView(url: fallback, width: width) { ordinary in
-                LineupArtView(url: url, width: width) { rated in content(rated ?? ordinary) }
+        let pixels = LineupArt.pixels(for: width)
+        let effectiveRatedURL = (url != nil && url != fallback) ? url : nil
+        let resolvedRated = ratedImage ?? LineupArt.ready(effectiveRatedURL, pixels: pixels)
+        let resolvedOrdinary = ordinaryImage
+            ?? LineupArt.ready(fallback, pixels: pixels)
+            ?? LineupArt.ready(secondaryFallback, pixels: pixels)
+        let finalImage = (resolvedRated ?? resolvedOrdinary).map { Image(uiImage: $0) }
+        let hasCandidate = fallback != nil || secondaryFallback != nil || effectiveRatedURL != nil
+        let isLoading = finalImage == nil && hasCandidate && !hasSettled && !deferred
+
+        ZStack {
+            Color.clear
+                .frame(width: 0, height: 0)
+                .task(id: OrdinaryKey(fallback: fallback, secondary: secondaryFallback, deferred: deferred)) {
+                    await loadOrdinary(pixels: pixels)
+                }
+            Color.clear
+                .frame(width: 0, height: 0)
+                .task(id: RatedKey(url: effectiveRatedURL, deferred: deferred)) {
+                    await loadRated(effectiveRatedURL, pixels: pixels)
+                }
+            content(finalImage, isLoading)
+        }
+    }
+
+    private func loadOrdinary(pixels: Int) async {
+        let candidates = [fallback, secondaryFallback].compactMap { $0 }
+        guard !candidates.isEmpty else {
+            if ordinaryImage != nil { ordinaryImage = nil }
+            hasSettled = true
+            return
+        }
+        if deferred {
+            let held = candidates.lazy.compactMap { LineupArt.ready($0, pixels: pixels) }.first
+            if ordinaryImage !== held { ordinaryImage = held }
+            return
+        }
+        if let held = candidates.lazy.compactMap({ LineupArt.ready($0, pixels: pixels) }).first {
+            if ordinaryImage !== held { ordinaryImage = held }
+            hasSettled = true
+            return
+        }
+        hasSettled = false
+        if ordinaryImage != nil { ordinaryImage = nil }
+        var seen: Set<URL> = []
+        for candidate in candidates where seen.insert(candidate).inserted {
+            if let loaded = await LineupArt.load(candidate, pixels: pixels) {
+                guard !Task.isCancelled else { return }
+                ordinaryImage = loaded
+                hasSettled = true
+                return
             }
-        } else {
-            LineupArtView(url: fallback, width: width, content: content)
+            guard !Task.isCancelled else { return }
+        }
+        hasSettled = true
+    }
+
+    private func loadRated(_ ratedURL: URL?, pixels: Int) async {
+        guard let ratedURL else {
+            if ratedImage != nil { ratedImage = nil }
+            return
+        }
+        if deferred {
+            let held = LineupArt.ready(ratedURL, pixels: pixels)
+            if ratedImage !== held { ratedImage = held }
+            return
+        }
+        if let held = LineupArt.ready(ratedURL, pixels: pixels) {
+            if ratedImage !== held { ratedImage = held }
+            return
+        }
+        if ratedImage != nil { ratedImage = nil }
+        let loaded = await LineupArt.load(ratedURL, pixels: pixels)
+        guard !Task.isCancelled else { return }
+        ratedImage = loaded
+    }
+}
+
+/// Clean living-room poster placeholder shown while artwork loads or when a
+/// title has no poster available.
+private struct TVPosterPlaceholder: View {
+    let title: String
+    let isFolder: Bool
+    let isLoading: Bool
+
+    var body: some View {
+        ZStack {
+            LinearGradient(
+                colors: [
+                    Color(red: 0.14, green: 0.145, blue: 0.175),
+                    Color(red: 0.085, green: 0.09, blue: 0.115)
+                ],
+                startPoint: .topLeading, endPoint: .bottomTrailing
+            )
+            if isLoading {
+                VStack(spacing: 12) {
+                    ProgressView()
+                        .tint(Color.white.opacity(0.45))
+                }
+            } else {
+                VStack(spacing: 12) {
+                    Image(systemName: isFolder ? "rectangle.stack.fill" : "film")
+                        .font(.system(size: 34, weight: .semibold, design: .rounded))
+                        .foregroundStyle(Color.white.opacity(0.28))
+                    Text(title)
+                        .font(.inter(18, .bold))
+                        .foregroundStyle(Color.white.opacity(0.55))
+                        .multilineTextAlignment(.center)
+                        .lineLimit(3)
+                        .padding(.horizontal, 18)
+                }
+            }
         }
     }
 }
@@ -298,11 +444,12 @@ struct MediaItemCard: View {
                     if playback?.watched == true {
                         #if os(tvOS)
                         Image(systemName: "checkmark")
-                            .font(.system(size: 11, weight: .heavy, design: .rounded))
-                            .foregroundStyle(LineupStyle.background)
-                            .frame(width: 25, height: 25)
-                            .background(LineupStyle.lightPurple, in: Circle())
-                            .padding(9)
+                            .font(.system(size: 13, weight: .black, design: .rounded))
+                            .foregroundStyle(Color(red: 0.20, green: 0.86, blue: 0.48))
+                            .frame(width: 32, height: 32)
+                            .background(Color.black.opacity(0.76), in: Circle())
+                            .overlay(Circle().strokeBorder(Color(red: 0.20, green: 0.86, blue: 0.48).opacity(0.6), lineWidth: 1.4))
+                            .padding(10)
                         #else
                         Image(systemName: "checkmark")
                             .font(.system(size: 10, weight: .black, design: .rounded))
@@ -408,12 +555,19 @@ struct MediaItemCard: View {
                 LinearGradient(colors: [LineupStyle.raised, LineupStyle.surface],
                     startPoint: .topLeading, endPoint: .bottomTrailing)
                 #if os(tvOS)
-                // BetterPosters' rated poster over the ordinary one, which
-                // stays while it loads and wherever it fails.
+                // BetterPosters' rated poster over the ordinary one, with
+                // TMDB secondary fallback when the primary server image fails.
                 TVRatedPoster(url: shape.isPoster ? media.betterPosterURL(for: item) : nil,
-                              fallback: artworkURL, width: artWidth) { loaded in
-                    if let image = loaded { image.resizable().scaledToFill() }
-                    else { Image(systemName: item.isFolder ? "rectangle.stack.fill" : "film.fill").font(.inter(.largeTitle)) }
+                              fallback: artworkURL,
+                              secondaryFallback: media.fallbackPosterURL(for: item),
+                              width: artWidth) { loaded, isLoading in
+                    if let image = loaded {
+                        image.resizable().scaledToFill()
+                    } else {
+                        TVPosterPlaceholder(title: shape.showTitle(for: item) ?? item.name,
+                                            isFolder: item.isFolder,
+                                            isLoading: isLoading)
+                    }
                 }
                 // An animated cover plays on the card in focus, and only
                 // there: a row of them all moving at once is noise.
@@ -498,6 +652,7 @@ struct MediaItemCard: View {
         let width = Int(artWidth(shape))
         if shape.isPoster, item.type == "Episode" {
             return media.seriesPosterURL(for: item, width: width)
+                ?? media.series(of: item).flatMap { media.imageURL(for: $0, width: width) }
                 ?? media.imageURL(for: item, width: width)
         }
         return media.imageURL(for: item, width: width)

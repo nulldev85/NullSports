@@ -2045,20 +2045,24 @@ struct PhoneShelfHeader<Accessory: View>: View {
 #endif
 
 #if os(tvOS)
-/// A shelf's title on the television: the panels' icon and heavy caption in
-/// light grey, at the size it is read at across a room.
+/// A shelf's title on the television: crisp white title with an accent-tinted
+/// icon tile so shelves pop over the cinematic backdrop across the room.
 struct TVShelfTitle: View {
     let title: String
     let symbol: String
 
     var body: some View {
-        HStack(spacing: 12) {
-            LineupIconTile(symbol: symbol, size: LineupPanelStyle.headerSize * 1.6)
-            Text(title.uppercased())
-                .font(.inter(LineupPanelStyle.headerSize + 2, .heavy))
-                .tracking(LineupPanelStyle.headerTracking)
+        HStack(spacing: 14) {
+            Image(systemName: symbol)
+                .font(.system(size: 18, weight: .bold, design: .rounded))
+                .foregroundStyle(LineupStyle.highlight)
+                .frame(width: 36, height: 36)
+                .background(LineupStyle.highlight.opacity(0.18),
+                            in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            Text(title)
+                .font(.inter(LineupPanelStyle.headerSize + 6, .heavy))
+                .foregroundStyle(Color.white.opacity(0.95))
         }
-        .foregroundStyle(LineupPanelStyle.caption)
         .lineLimit(1)
         .accessibilityAddTraits(.isHeader)
     }
