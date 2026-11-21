@@ -243,6 +243,11 @@ private final class MPVPlaybackCore: @unchecked Sendable {
             _ = mpv_set_option_string(mpv, "sub-auto", "all")
             _ = mpv_set_option_string(mpv, "subs-match-os-language", "yes")
             _ = mpv_set_option_string(mpv, "subs-fallback", "yes")
+            _ = mpv_set_option_string(mpv, "cache", "yes")
+            _ = mpv_set_option_string(mpv, "demuxer-max-bytes", "64MiB")
+            _ = mpv_set_option_string(mpv, "demuxer-max-back-bytes", "16MiB")
+            _ = mpv_set_option_string(mpv, "cache-pause", "yes")
+            _ = mpv_set_option_string(mpv, "cache-pause-wait", "2")
             // libmpv's `wid` is a signed 64-bit native handle. The MPVKit
             // Apple renderer expects the CAMetalLayer object's address here.
             var drawable = Int64(bitPattern: UInt64(UInt(bitPattern: Unmanaged.passUnretained(layer).toOpaque())))
@@ -260,7 +265,7 @@ private final class MPVPlaybackCore: @unchecked Sendable {
             }
             context = mpv
             let timer = DispatchSource.makeTimerSource(queue: queue)
-            timer.schedule(deadline: .now(), repeating: .milliseconds(250), leeway: .milliseconds(30))
+            timer.schedule(deadline: .now(), repeating: .milliseconds(500), leeway: .milliseconds(50))
             timer.setEventHandler { [weak self] in self?.poll() }
             self.timer = timer
             timer.resume()
@@ -279,9 +284,22 @@ private final class MPVPlaybackCore: @unchecked Sendable {
             self.pendingStart = isLive ? nil : startPosition.flatMap { $0 > 0 && $0.isFinite ? $0 : nil }
             self.lastKnownPosition = self.pendingStart ?? 0
             self.lastKnownDuration = 0
+            self.resetTrackCache()
             var snapshot = MPVPlaybackSnapshot(phase: .loading, isOpen: true)
             snapshot.position = self.pendingStart ?? 0
             self.onSnapshot?(snapshot)
+            _ = mpv_set_property_string(context, "demuxer-readahead-secs", isLive ? "8" : "20")
+            _ = mpv_set_property_string(context, "cache-secs", isLive ? "8" : "20")
+            if url.scheme?.lowercased().hasPrefix("http") == true {
+                _ = mpv_set_property_string(
+                    context,
+                    "stream-lavf-o",
+                    isLive ? "reconnect=1,reconnect_streamed=1,reconnect_delay_max=5"
+                           : "reconnect=1,reconnect_delay_max=5"
+                )
+            } else {
+                _ = mpv_set_property_string(context, "stream-lavf-o", "")
+            }
             _ = mpv_set_property_string(context, "slang", preferredSubtitleLanguage ?? "")
             _ = mpv_set_property_string(context, "alang", preferredAudioLanguage ?? "")
             let result = self.command(context, ["loadfile", url.absoluteString, "replace"])
@@ -307,6 +325,7 @@ private final class MPVPlaybackCore: @unchecked Sendable {
             self.lastKnownPosition = 0
             self.lastKnownDuration = 0
             self.terminalPhase = .idle
+            self.resetTrackCache()
             self.command(context, ["stop"])
         }
     }
@@ -338,12 +357,14 @@ private final class MPVPlaybackCore: @unchecked Sendable {
             let property = type == "sub" ? "sid" : type == "audio" ? "aid" : "vid"
             let value = id.map(String.init) ?? "no"
             _ = mpv_set_property_string(context, property, value)
+            self.resetTrackCache()
         }
     }
     func addSubtitle(url: URL, title: String, language: String) {
         queue.async { [weak self] in
             guard let self, let context = self.context else { return }
             self.command(context, ["sub-add", url.path, "select", title, language])
+            self.resetTrackCache()
         }
     }
     func configureSubtitles(scale: Double, background: Bool, delay: Double, language: String) {
@@ -365,6 +386,25 @@ private final class MPVPlaybackCore: @unchecked Sendable {
     }
 
     private var loadedChapters: [MPVPlaybackChapter] = []
+    private struct TrackSnapshot {
+        var count: Int = -1
+        var sid: Int?
+        var aid: Int?
+        var vid: Int?
+        var videoCodec: String?
+        var audioCodec: String?
+        var subtitleTracks: [MPVPlaybackTrack] = []
+        var audioTracks: [MPVPlaybackTrack] = []
+        var videoTracks: [MPVPlaybackTrack] = []
+        var selectedSubtitleIndex: Int?
+        var selectedAudioIndex: Int?
+        var selectedVideoIndex: Int?
+    }
+    private var cachedTracks: TrackSnapshot?
+
+    private func resetTrackCache() {
+        cachedTracks = nil
+    }
 
     private func poll() {
         guard let context else { return }
@@ -372,10 +412,12 @@ private final class MPVPlaybackCore: @unchecked Sendable {
             switch event.pointee.event_id {
             case MPV_EVENT_START_FILE:
                 loadedChapters = []
+                resetTrackCache()
                 isOpen = true
                 terminalPhase = nil
                 failureMessage = nil
             case MPV_EVENT_FILE_LOADED:
+                resetTrackCache()
                 let count = min(max(integer(context, "chapter-list/count") ?? 0, 0), 2048)
                 loadedChapters = (0..<count).compactMap { index in
                     let path = "chapter-list/\(index)"
@@ -389,6 +431,7 @@ private final class MPVPlaybackCore: @unchecked Sendable {
                 _ = mpv_set_property_string(context, "pause", wantsToPlay ? "no" : "yes")
             case MPV_EVENT_END_FILE:
                 isOpen = false
+                resetTrackCache()
                 if let data = event.pointee.data {
                     let end = data.assumingMemoryBound(to: mpv_event_end_file.self).pointee
                     if end.reason == MPV_END_FILE_REASON_ERROR {
@@ -427,25 +470,51 @@ private final class MPVPlaybackCore: @unchecked Sendable {
         let height = number(context, "video-params/h") ?? 0
         snapshot.size = CGSize(width: max(0, width), height: max(0, height))
         snapshot.hasVideoOut = width > 0 && height > 0
-        // Read codec identity from the selected source tracks first. These are
-        // the same per-track values used in the track picker and remain tied
-        // to the stream the user is actually watching.
-        snapshot.videoCodec = selectedTrackText(context, type: "video", property: "codec")
-            ?? text(context, "video-codec-name")
-        snapshot.audioCodec = selectedTrackText(context, type: "audio", property: "codec")
-            ?? text(context, "audio-codec-name")
+        // Re-scan track-list only when track count or selected track IDs change
+        // instead of querying libmpv across every track six times per poll.
+        let trackCount = integer(context, "track-list/count") ?? 0
+        let currentSID = integer(context, "sid")
+        let currentAID = integer(context, "aid")
+        let currentVID = integer(context, "vid")
+        let trackSnapshot: TrackSnapshot
+        if let cached = cachedTracks, cached.count == trackCount,
+           cached.sid == currentSID, cached.aid == currentAID, cached.vid == currentVID,
+           cached.videoCodec != nil || !snapshot.hasVideoOut {
+            trackSnapshot = cached
+        } else {
+            let built = TrackSnapshot(
+                count: trackCount,
+                sid: currentSID,
+                aid: currentAID,
+                vid: currentVID,
+                videoCodec: selectedTrackText(context, type: "video", property: "codec")
+                    ?? text(context, "video-codec-name"),
+                audioCodec: selectedTrackText(context, type: "audio", property: "codec")
+                    ?? text(context, "audio-codec-name"),
+                subtitleTracks: tracks(context, type: "sub"),
+                audioTracks: tracks(context, type: "audio"),
+                videoTracks: tracks(context, type: "video"),
+                selectedSubtitleIndex: selectedTrack(context, type: "sub"),
+                selectedAudioIndex: selectedTrack(context, type: "audio"),
+                selectedVideoIndex: selectedTrack(context, type: "video")
+            )
+            cachedTracks = built
+            trackSnapshot = built
+        }
+        snapshot.videoCodec = trackSnapshot.videoCodec
+        snapshot.audioCodec = trackSnapshot.audioCodec
         snapshot.audioChannels = integer(context, "audio-params/channel-count")
         snapshot.audioLayout = text(context, "audio-params/hr-channels")
         snapshot.frameRate = number(context, "container-fps")
         let gamma = text(context, "video-params/gamma")?.lowercased()
         if gamma == "pq" { snapshot.dynamicRange = "HDR" }
         else if gamma == "hlg" { snapshot.dynamicRange = "HLG" }
-        snapshot.subtitleTracks = tracks(context, type: "sub")
-        snapshot.audioTracks = tracks(context, type: "audio")
-        snapshot.videoTracks = tracks(context, type: "video")
-        snapshot.selectedSubtitleIndex = selectedTrack(context, type: "sub")
-        snapshot.selectedAudioIndex = selectedTrack(context, type: "audio")
-        snapshot.selectedVideoIndex = selectedTrack(context, type: "video")
+        snapshot.subtitleTracks = trackSnapshot.subtitleTracks
+        snapshot.audioTracks = trackSnapshot.audioTracks
+        snapshot.videoTracks = trackSnapshot.videoTracks
+        snapshot.selectedSubtitleIndex = trackSnapshot.selectedSubtitleIndex
+        snapshot.selectedAudioIndex = trackSnapshot.selectedAudioIndex
+        snapshot.selectedVideoIndex = trackSnapshot.selectedVideoIndex
         let paused = bool(context, "pause")
         let buffering = bool(context, "paused-for-cache")
         snapshot.isPlaying = isOpen && wantsToPlay && !paused

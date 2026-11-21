@@ -1082,10 +1082,31 @@ final class SportsLibrary {
     func refreshProviderIfNeeded() {
         #if os(iOS)
         guard !preparationSuspended else { return }
+        #else
+        guard !isLivePlaybackActive else { return }
         #endif
         guard !bootstrapInFlight, didRestoreProviderCache else { return }
         refreshInBackground()
     }
+
+    #if os(tvOS)
+    @ObservationIgnored private var livePlaybackSessions: Set<UUID> = []
+    var isLivePlaybackActive: Bool { !livePlaybackSessions.isEmpty }
+
+    /// Pauses heavy provider catalog/EPG downloads and full-catalog channel
+    /// matching while full-screen live video is playing so the player keeps
+    /// full network and CPU headroom on Apple TV.
+    @discardableResult
+    func beginLivePlaybackSession() -> UUID {
+        let token = UUID()
+        livePlaybackSessions.insert(token)
+        return token
+    }
+
+    func endLivePlaybackSession(_ token: UUID) {
+        livePlaybackSessions.remove(token)
+    }
+    #endif
 
     #if os(iOS)
     /// Leaving the app stops disposable CPU work without retiring saved feeds
@@ -1722,12 +1743,16 @@ final class SportsLibrary {
                           self.activeProfile?.id == profileID else { return }
                     #if os(iOS)
                     guard !self.preparationSuspended else { return }
+                    #else
+                    guard !self.isLivePlaybackActive else { return }
                     #endif
                     if needsMatching { await self.rebuildGameStreamCache() }
                     guard !Task.isCancelled, self.providerGeneration == requestGeneration,
                           self.activeProfile?.id == profileID else { return }
                     #if os(iOS)
                     guard !self.preparationSuspended else { return }
+                    #else
+                    guard !self.isLivePlaybackActive else { return }
                     #endif
                     if !self.bootstrapInFlight, self.hasUnmatchedGameNeedingProviderData,
                        Date().timeIntervalSince(self.lastUnmatchedProviderRefresh ?? .distantPast) > 120 {

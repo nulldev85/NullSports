@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import AVFoundation
 import CryptoKit
 import LineupAetherPlayback
 import LineupMPVPlayback
@@ -421,7 +422,18 @@ struct PlaybackClockReader<Content: View>: View {
         }
         monitor = Task { [weak self] in
             while !Task.isCancelled {
-                let intervalMs = (self?.sawPicture == true) ? 500 : 200
+                let intervalMs: Int
+                if let self {
+                    if !self.sawPicture {
+                        intervalMs = 200
+                    } else if self.isLive && self.catchUp == nil && self.isPlaying && !self.loading && !self.reconnecting {
+                        intervalMs = 1_000
+                    } else {
+                        intervalMs = 500
+                    }
+                } else {
+                    return
+                }
                 do { try await Task.sleep(for: .milliseconds(intervalMs)) } catch { return }
                 guard let self else { return }
                 self.checkPlayback()
@@ -447,6 +459,7 @@ struct PlaybackClockReader<Content: View>: View {
             + (place.map { " at " + PlaybackJournal.clock($0) } ?? ""))
         let fullscreen: Bool
         if case .fullScreen? = watched { fullscreen = true } else { fullscreen = false }
+        if watched != nil { TVPlaybackAudioSession.activate() }
         backend.setOpeningLanguages(isLive ? PlaybackLanguages() : openingLanguages)
         backend.styleSubtitles(isLive ? PlaybackSubtitleStyle() : subtitleStyle)
         onlineSubtitlesToAdd = onlineSubtitles
@@ -455,8 +468,6 @@ struct PlaybackClockReader<Content: View>: View {
                      primary: fullscreen || (watched != nil && primaryOutput), matchContent: fullscreen)
         health = freshHealth()
         retryAt = nil
-        setMuted(muted)
-        backend.volume = targetVolume
         backend.play()
         backend.setPlaybackSpeed(isLive ? 1 : playbackSpeed)
         backend.setVideoFill(videoFills)
@@ -489,6 +500,9 @@ struct PlaybackClockReader<Content: View>: View {
     /// correctly after a seek that the viewer makes without resuming.
     private func updateProgress(time: TimeInterval, playing: Bool) {
         guard !isScrubbing else { return }
+        // Live TV outside catch-up has no seek bar, resume point, or segments;
+        // skip publishing `clock.elapsed` on every poll tick.
+        if isLive && catchUp == nil { return }
         if let native = nativeSiloPlayback, let asset = native.asset {
             guard let time = native.sourcePosition(playerTime: time) else { return }
             if let length = asset.duration, duration != length { duration = length }
@@ -1640,9 +1654,27 @@ struct PlaybackClockReader<Content: View>: View {
 
     private static func apply() {
         let awake = !holders.isEmpty
+        FrameStallMonitor.shared.setPlaybackPaused(awake)
         guard UIApplication.shared.isIdleTimerDisabled != awake else { return }
         UIApplication.shared.isIdleTimerDisabled = awake
         PlaybackJournal.shared.note(awake ? "Screen saver held off while playing" : "Screen saver allowed again")
+    }
+}
+
+/// Ensures tvOS audio output uses dedicated `.playback` / `.moviePlayback`
+/// mode off the main thread so live TV and movies are never mixed in ambient
+/// UI mode.
+private enum TVPlaybackAudioSession {
+    private static let queue = DispatchQueue(label: "com.lineup.tv.audio-session", qos: .userInitiated)
+
+    static func activate() {
+        queue.async {
+            let session = AVAudioSession.sharedInstance()
+            if session.category != .playback || session.mode != .moviePlayback {
+                try? session.setCategory(.playback, mode: .moviePlayback)
+            }
+            try? session.setActive(true)
+        }
     }
 }
 

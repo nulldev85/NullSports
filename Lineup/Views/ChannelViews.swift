@@ -176,8 +176,8 @@ struct LiveView: View {
                     secondaryGame: session.secondaryGame
                 )
             }
-            .task(id: isActive && scenePhase == .active) {
-                guard isActive, scenePhase == .active else { return }
+            .task(id: isActive && scenePhase == .active && fullScreen == nil && multiviewSession == nil) {
+                guard isActive, scenePhase == .active, fullScreen == nil, multiviewSession == nil else { return }
                 while !Task.isCancelled {
                     // Refresh on entry too, so returning to Sports does not
                     // leave an old score visible for another polling interval.
