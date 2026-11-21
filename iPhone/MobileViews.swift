@@ -979,8 +979,10 @@ struct MobileAccountView: View {
         return teams == 0 ? "None" : teams.formatted()
     }
 
-    private static let cardFill = Color(red: 0.088, green: 0.092, blue: 0.112).opacity(0.92)
-    private static let cardBorder = Color.white.opacity(0.075)
+    /// Translucent card well so the top-left accent glow shines cleanly through
+    /// as cards scroll under the status bar (verified by `SettingsBackdropTests`).
+    private static let cardFill = Color.white.opacity(0.075)
+    private static let cardBorder = Color.white.opacity(0.09)
     private static let bentoColumns = [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
 
     var body: some View {
