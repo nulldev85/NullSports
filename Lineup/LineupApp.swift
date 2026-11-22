@@ -48,8 +48,20 @@ struct LineupApp: App {
 
     var body: some Scene {
         WindowGroup {
-            RootView()
-                .environment(library)
+            #if os(tvOS)
+            TVRemoteFocusRoot {
+                rootContent
+            }
+            .ignoresSafeArea()
+            #else
+            rootContent
+            #endif
+        }
+    }
+
+    private var rootContent: some View {
+        RootView()
+            .environment(library)
                 .environment(media)
                 .environmentObject(reminders)
                 .environmentObject(cloud)
@@ -112,7 +124,6 @@ struct LineupApp: App {
                     }
                 }
                 #endif
-        }
     }
 }
 
