@@ -6,6 +6,7 @@ import Network
 enum TVRemoteProtocol {
     static let serviceType = "_lineup-remote._tcp"
     static let maxFrameBytes = 256 * 1024
+    static let currentVersion = 2
 
     /// Only allow HTTP/HTTPS playback URLs from the local network remote.
     static func allowedStreamURL(from raw: String) -> URL? {
@@ -156,6 +157,7 @@ struct TVRemoteState: Codable, Equatable, Sendable {
     var statsShown: Bool
     var lastChannelName: String?
     var searchQuery: String
+    var protocolVersion: Int?
 
     init(
         tvName: String = "Apple TV",
@@ -174,7 +176,8 @@ struct TVRemoteState: Codable, Equatable, Sendable {
         statsAvailable: Bool = false,
         statsShown: Bool = false,
         lastChannelName: String? = nil,
-        searchQuery: String = ""
+        searchQuery: String = "",
+        protocolVersion: Int? = TVRemoteProtocol.currentVersion
     ) {
         self.tvName = tvName
         self.activeTab = activeTab
@@ -193,6 +196,7 @@ struct TVRemoteState: Codable, Equatable, Sendable {
         self.statsShown = statsShown
         self.lastChannelName = lastChannelName
         self.searchQuery = searchQuery
+        self.protocolVersion = protocolVersion
     }
 }
 
@@ -217,6 +221,7 @@ enum TVRemoteWireError: Error, Equatable {
     case frameTooLarge
     case closed
     case malformedHeader
+    case decodeFailed
 }
 
 /// Length-prefixed (4-byte big-endian UInt32) JSON framing over a local TCP NWConnection.
@@ -292,7 +297,7 @@ enum TVRemoteWire {
                     let decoded = try JSONDecoder().decode(T.self, from: body)
                     handler(.success(decoded))
                 } catch {
-                    handler(.failure(error))
+                    handler(.failure(TVRemoteWireError.decodeFailed))
                 }
             }
         }

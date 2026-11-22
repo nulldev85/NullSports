@@ -43,6 +43,7 @@ struct TVRemotePlayerBridge {
     let closePlayer: @MainActor () -> Void
     let back: @MainActor () -> Void
     let revealControls: @MainActor () -> Void
+    let toggleOptions: @MainActor () -> Void
     let hasVisibleOverlay: @MainActor () -> Bool
 }
 
@@ -246,7 +247,12 @@ final class TVRemoteHost {
                 case .success(let command):
                     self.handle(command)
                     self.receiveLoop(id: id, connection: connection)
-                case .failure:
+                case .failure(let error):
+                    // Ignore unknown/unrecognized commands cleanly without killing a live session.
+                    if let wireError = error as? TVRemoteWireError, wireError == .decodeFailed {
+                        self.receiveLoop(id: id, connection: connection)
+                        return
+                    }
                     connection.cancel()
                     self.connections.removeValue(forKey: id)
                 }
@@ -353,7 +359,8 @@ final class TVRemoteHost {
                     return
                 }
             case .holdSelect:
-                break
+                bridge.toggleOptions()
+                return
             }
         }
 

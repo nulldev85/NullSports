@@ -42,8 +42,8 @@ struct MobileTVRemoteButton: View {
     }
 }
 
-/// Sculpted obsidian Apple TV remote sheet with interactive touchpad/D-pad navigation,
-/// hardware-style transport buttons, live playback controls, keyboard search, and handoff.
+/// Sleek obsidian Apple TV remote sheet with a precision circular Siri-style clickpad wheel,
+/// sculpted hardware buttons, live playback controls, keyboard search, and one-tap handoff.
 struct MobileTVRemoteSheet: View {
     @Environment(SportsLibrary.self) private var library
     @Environment(\.dismiss) private var dismiss
@@ -71,6 +71,11 @@ struct MobileTVRemoteSheet: View {
         remote.selectedTV?.name ?? remote.tvState?.tvName ?? "Apple TV"
     }
 
+    private var tvSupportsNavigation: Bool {
+        guard let state = remote.tvState else { return true }
+        return (state.protocolVersion ?? 1) >= TVRemoteProtocol.currentVersion
+    }
+
     private var headerSubtitle: String {
         if let note = remote.statusNote, !remote.isConnected { return note }
         if let state = remote.tvState, state.isPlayerOpen {
@@ -85,12 +90,16 @@ struct MobileTVRemoteSheet: View {
             remoteBackdrop
 
             ScrollView(showsIndicators: false) {
-                VStack(spacing: 14) {
+                VStack(spacing: 16) {
                     headerBar
 
                     if showingSearch {
                         inlineSearchBar
                             .transition(.move(edge: .top).combined(with: .opacity))
+                    }
+
+                    if remote.isConnected && !tvSupportsNavigation {
+                        updateTVBanner
                     }
 
                     if let session = activePlayback.current {
@@ -101,7 +110,7 @@ struct MobileTVRemoteSheet: View {
                         nowPlayingStrip(state)
                     }
 
-                    RemoteTouchpadView(enabled: remote.isConnected) { navAction in
+                    RemoteClickpadWheel(enabled: remote.isConnected && tvSupportsNavigation) { navAction in
                         let style: UIImpactFeedbackGenerator.FeedbackStyle = {
                             switch navAction {
                             case .select: .medium
@@ -111,7 +120,7 @@ struct MobileTVRemoteSheet: View {
                         }()
                         remote.send(.navigate(navAction), haptic: style)
                     }
-                    .frame(height: 244)
+                    .padding(.vertical, 4)
 
                     hardwareButtonCluster
 
@@ -152,18 +161,18 @@ struct MobileTVRemoteSheet: View {
             RadialGradient(
                 colors: [
                     (remote.tvState?.isPlayerOpen == true ? LineupStyle.highlight : Color.white)
-                        .opacity(remote.tvState?.isPlayerOpen == true ? 0.11 : 0.045),
+                        .opacity(remote.tvState?.isPlayerOpen == true ? 0.09 : 0.04),
                     Color.clear
                 ],
                 center: .top,
                 startRadius: 10,
-                endRadius: 340
+                endRadius: 320
             )
             .ignoresSafeArea()
         }
     }
 
-    // MARK: - Custom Header (Never Truncated)
+    // MARK: - Header
 
     private var headerBar: some View {
         HStack(spacing: 12) {
@@ -184,11 +193,11 @@ struct MobileTVRemoteSheet: View {
                 }
             } label: {
                 Image(systemName: showingSearch ? "keyboard.chevron.compact.down" : "magnifyingglass")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(showingSearch ? LineupStyle.onHighlight : .white.opacity(0.86))
-                    .frame(width: 36, height: 36)
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .foregroundStyle(showingSearch ? LineupStyle.onHighlight : .white.opacity(0.84))
+                    .frame(width: 34, height: 34)
                     .background(
-                        showingSearch ? LineupStyle.highlight : Color.white.opacity(0.08),
+                        showingSearch ? LineupStyle.highlight : Color.white.opacity(0.075),
                         in: Circle()
                     )
                     .overlay(Circle().strokeBorder(Color.white.opacity(showingSearch ? 0 : 0.10), lineWidth: 0.8))
@@ -200,10 +209,10 @@ struct MobileTVRemoteSheet: View {
                 dismiss()
             } label: {
                 Image(systemName: "xmark")
-                    .font(.system(size: 13, weight: .bold))
-                    .foregroundStyle(.white.opacity(0.82))
-                    .frame(width: 36, height: 36)
-                    .background(Color.white.opacity(0.08), in: Circle())
+                    .font(.system(size: 12.5, weight: .bold))
+                    .foregroundStyle(.white.opacity(0.80))
+                    .frame(width: 34, height: 34)
+                    .background(Color.white.opacity(0.075), in: Circle())
                     .overlay(Circle().strokeBorder(Color.white.opacity(0.10), lineWidth: 0.8))
             }
             .buttonStyle(.plain)
@@ -264,6 +273,24 @@ struct MobileTVRemoteSheet: View {
         }
     }
 
+    private var updateTVBanner: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "arrow.down.circle.fill")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(Color.orange)
+            Text("Install the latest Apple TV build to enable clickpad navigation and Options.")
+                .font(.inter(11.5, .medium))
+                .foregroundStyle(Color.white.opacity(0.78))
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 12).padding(.vertical, 9)
+        .background(Color.orange.opacity(0.11), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(Color.orange.opacity(0.24), lineWidth: 0.8)
+        )
+    }
+
     // MARK: - Inline Apple TV Keyboard Search
 
     private var inlineSearchBar: some View {
@@ -303,9 +330,9 @@ struct MobileTVRemoteSheet: View {
             }
         }
         .padding(.horizontal, 14).padding(.vertical, 11)
-        .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+        .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 15, style: .continuous)
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .strokeBorder(Color.white.opacity(0.12), lineWidth: 0.8)
         )
     }
@@ -343,10 +370,10 @@ struct MobileTVRemoteSheet: View {
             .opacity(remote.isConnected ? 1 : 0.45)
         }
         .padding(.horizontal, 14).padding(.vertical, 11)
-        .background(LineupStyle.highlight.opacity(0.10), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .background(LineupStyle.highlight.opacity(0.10), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .strokeBorder(LineupStyle.highlight.opacity(0.28), lineWidth: 0.9)
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(LineupStyle.highlight.opacity(0.26), lineWidth: 0.9)
         )
     }
 
@@ -365,17 +392,17 @@ struct MobileTVRemoteSheet: View {
                         } else {
                             Text(state.isPlaying ? "PLAYING" : "PAUSED")
                                 .font(.inter(9.5, .heavy)).tracking(0.8)
-                                .foregroundStyle(Color.white.opacity(0.55))
+                                .foregroundStyle(Color.white.opacity(0.54))
                         }
                         if let subtitle = state.subtitle, !subtitle.isEmpty {
                             Text("· \(subtitle)")
                                 .font(.inter(11, .medium))
-                                .foregroundStyle(Color.white.opacity(0.54))
+                                .foregroundStyle(Color.white.opacity(0.50))
                                 .lineLimit(1)
                         }
                     }
                     Text(state.title ?? "Playing")
-                        .font(.inter(15.5, .bold))
+                        .font(.inter(15, .bold))
                         .foregroundStyle(.white)
                         .lineLimit(1)
                 }
@@ -393,14 +420,14 @@ struct MobileTVRemoteSheet: View {
                     } label: {
                         HStack(spacing: 4) {
                             Text(state.engineTitle ?? "Engine")
-                                .font(.inter(11.5, .bold))
+                                .font(.inter(11, .bold))
                             Image(systemName: "chevron.up.chevron.down")
-                                .font(.system(size: 9, weight: .bold))
+                                .font(.system(size: 8.5, weight: .bold))
                                 .opacity(0.65)
                         }
-                        .foregroundStyle(.white.opacity(0.88))
-                        .padding(.horizontal, 10).padding(.vertical, 6)
-                        .background(Color.white.opacity(0.09), in: Capsule())
+                        .foregroundStyle(.white.opacity(0.86))
+                        .padding(.horizontal, 9).padding(.vertical, 5.5)
+                        .background(Color.white.opacity(0.08), in: Capsule())
                         .overlay(Capsule().strokeBorder(Color.white.opacity(0.10), lineWidth: 0.7))
                     }
                 }
@@ -409,10 +436,10 @@ struct MobileTVRemoteSheet: View {
                     remote.send(.closePlayer, haptic: .medium)
                 } label: {
                     Image(systemName: "stop.fill")
-                        .font(.system(size: 10.5, weight: .bold))
-                        .foregroundStyle(.white.opacity(0.80))
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(.white.opacity(0.78))
                         .frame(width: 28, height: 28)
-                        .background(Color.white.opacity(0.09), in: Circle())
+                        .background(Color.white.opacity(0.08), in: Circle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Close Apple TV Player")
@@ -423,48 +450,50 @@ struct MobileTVRemoteSheet: View {
                     GeometryReader { geo in
                         let fraction = min(max(state.elapsed / max(state.duration, 1), 0), 1)
                         ZStack(alignment: .leading) {
-                            Capsule().fill(Color.white.opacity(0.12))
-                            Capsule().fill(.white.opacity(0.86))
+                            Capsule().fill(Color.white.opacity(0.11))
+                            Capsule().fill(.white.opacity(0.84))
                                 .frame(width: max(4, geo.size.width * fraction))
                         }
                     }
-                    .frame(height: 3)
+                    .frame(height: 2.5)
                     HStack {
                         Text(Self.clock(state.elapsed))
                         Spacer()
                         Text(Self.clock(state.duration))
                     }
                     .font(.interDigits(10.5, .semibold))
-                    .foregroundStyle(Color.white.opacity(0.48))
+                    .foregroundStyle(Color.white.opacity(0.46))
                 }
             }
         }
-        .padding(.horizontal, 14).padding(.vertical, 12)
-        .background(Color.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .padding(.horizontal, 14).padding(.vertical, 11)
+        .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.09), lineWidth: 0.8)
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.085), lineWidth: 0.8)
         )
     }
 
-    // MARK: - Siri Remote Circular Hardware Cluster
+    // MARK: - Circular Hardware Control Row
 
     private var hardwareButtonCluster: some View {
         let isPlaying = remote.tvState?.isPlaying == true
         let isPlayerOpen = remote.tvState?.isPlayerOpen == true
         let isMuted = remote.tvState?.isMuted == true
 
-        return HStack(spacing: 16) {
-            hardwareCircleButton(symbol: "chevron.left", label: "Back", active: false) {
+        return HStack(spacing: 20) {
+            hardwareCircleButton(symbol: "chevron.left", label: "Back", highlighted: false) {
                 remote.send(.navigate(.back), haptic: .light)
             }
+            .disabled(!remote.isConnected || !tvSupportsNavigation)
+            .opacity(remote.isConnected && tvSupportsNavigation ? 1 : 0.48)
 
             hardwareCircleButton(
                 symbol: isPlayerOpen ? (isPlaying ? "pause.fill" : "play.fill") : "playpause.fill",
                 label: isPlayerOpen ? (isPlaying ? "Pause" : "Play") : "Play",
-                active: isPlayerOpen && isPlaying,
-                size: 62,
-                iconSize: 20
+                highlighted: isPlayerOpen && isPlaying,
+                size: 56,
+                iconSize: 18
             ) {
                 if isPlayerOpen {
                     remote.send(.playPause, haptic: .medium)
@@ -472,45 +501,54 @@ struct MobileTVRemoteSheet: View {
                     remote.send(.navigate(.select), haptic: .medium)
                 }
             }
+            .disabled(!remote.isConnected)
+            .opacity(remote.isConnected ? 1 : 0.48)
 
             hardwareCircleButton(
                 symbol: isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill",
                 label: isMuted ? "Muted" : "Mute",
-                active: isMuted
+                highlighted: isMuted
             ) {
                 remote.send(.toggleMute, haptic: .light)
             }
+            .disabled(!remote.isConnected)
+            .opacity(remote.isConnected ? 1 : 0.48)
 
-            hardwareCircleButton(symbol: "ellipsis", label: "Options", active: false) {
-                remote.send(.navigate(.holdSelect), haptic: .heavy)
+            hardwareCircleButton(symbol: "ellipsis", label: "Options", highlighted: false) {
+                remote.send(.navigate(.holdSelect), haptic: .medium)
             }
+            .disabled(!remote.isConnected || !tvSupportsNavigation)
+            .opacity(remote.isConnected && tvSupportsNavigation ? 1 : 0.48)
         }
-        .padding(.vertical, 4)
-        .opacity(remote.isConnected ? 1 : 0.45)
-        .disabled(!remote.isConnected)
     }
 
     private func hardwareCircleButton(
         symbol: String,
         label: String,
-        active: Bool,
-        size: CGFloat = 56,
-        iconSize: CGFloat = 17,
+        highlighted: Bool,
+        size: CGFloat = 50,
+        iconSize: CGFloat = 15.5,
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
             VStack(spacing: 6) {
                 Image(systemName: symbol)
                     .font(.system(size: iconSize, weight: .semibold))
-                    .foregroundStyle(active ? LineupStyle.onHighlight : .white.opacity(0.92))
+                    .foregroundStyle(highlighted ? .white : .white.opacity(0.88))
                     .frame(width: size, height: size)
                     .background {
-                        if active {
-                            Circle().fill(LineupStyle.highlight)
+                        if highlighted {
+                            Circle().fill(
+                                LinearGradient(
+                                    colors: [LineupStyle.highlight.opacity(0.92), LineupStyle.highlight.opacity(0.72)],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                )
+                            )
                         } else {
                             Circle().fill(
                                 LinearGradient(
-                                    colors: [Color.white.opacity(0.11), Color.white.opacity(0.055)],
+                                    colors: [Color.white.opacity(0.105), Color.white.opacity(0.05)],
                                     startPoint: .top,
                                     endPoint: .bottom
                                 )
@@ -519,22 +557,22 @@ struct MobileTVRemoteSheet: View {
                     }
                     .overlay(
                         Circle().strokeBorder(
-                            Color.white.opacity(active ? 0.18 : 0.12),
+                            highlighted ? Color.white.opacity(0.24) : Color.white.opacity(0.11),
                             lineWidth: 0.8
                         )
                     )
-                    .shadow(color: active ? LineupStyle.highlight.opacity(0.28) : Color.black.opacity(0.35),
-                            radius: active ? 10 : 6, y: 3)
+                    .shadow(color: highlighted ? LineupStyle.highlight.opacity(0.25) : Color.black.opacity(0.32),
+                            radius: highlighted ? 10 : 5, y: 3)
 
                 Text(label)
-                    .font(.inter(10.5, .semibold))
-                    .foregroundStyle(Color.white.opacity(0.56))
+                    .font(.inter(10.5, .medium))
+                    .foregroundStyle(Color.white.opacity(0.52))
             }
         }
         .buttonStyle(RemoteHardwareButtonStyle())
     }
 
-    // MARK: - Contextual Media Row (When Playing)
+    // MARK: - Compact Media Action Row (When Playing)
 
     private func playbackQuickRow(_ state: TVRemoteState) -> some View {
         HStack(spacing: 8) {
@@ -560,7 +598,7 @@ struct MobileTVRemoteSheet: View {
                 remote.send(.seekBy(15))
             }
         }
-        .opacity(remote.isConnected ? 1 : 0.45)
+        .opacity(remote.isConnected ? 1 : 0.48)
         .disabled(!remote.isConnected)
     }
 
@@ -568,19 +606,18 @@ struct MobileTVRemoteSheet: View {
         Button(action: action) {
             HStack(spacing: 5) {
                 Image(systemName: symbol)
-                    .font(.system(size: 11.5, weight: .bold))
+                    .font(.system(size: 11, weight: .bold))
                 Text(title)
-                    .font(.inter(11.5, .bold))
+                    .font(.inter(11.5, .semibold))
                     .lineLimit(1)
             }
-            .foregroundStyle(active ? LineupStyle.onHighlight : .white.opacity(0.86))
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 10)
+            .foregroundStyle(active ? LineupStyle.onHighlight : .white.opacity(0.82))
+            .padding(.horizontal, 14).padding(.vertical, 8.5)
             .background(
-                active ? LineupStyle.highlight : Color.white.opacity(0.065),
+                active ? LineupStyle.highlight : Color.white.opacity(0.06),
                 in: Capsule()
             )
-            .overlay(Capsule().strokeBorder(Color.white.opacity(active ? 0 : 0.09), lineWidth: 0.7))
+            .overlay(Capsule().strokeBorder(Color.white.opacity(active ? 0 : 0.085), lineWidth: 0.7))
         }
         .buttonStyle(RemoteHardwareButtonStyle())
     }
@@ -596,15 +633,15 @@ struct MobileTVRemoteSheet: View {
                 } label: {
                     VStack(spacing: 4) {
                         Image(systemName: active ? item.chosenSymbol : item.symbol)
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(active ? LineupStyle.highlight : Color.white.opacity(0.56))
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .foregroundStyle(active ? LineupStyle.highlight : Color.white.opacity(0.54))
                         Text(item.title)
                             .font(.inter(9.5, active ? .bold : .semibold))
-                            .foregroundStyle(active ? .white : Color.white.opacity(0.56))
+                            .foregroundStyle(active ? .white : Color.white.opacity(0.54))
                             .lineLimit(1)
                     }
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 9)
+                    .padding(.vertical, 8.5)
                     .background {
                         if active {
                             Capsule()
@@ -616,20 +653,20 @@ struct MobileTVRemoteSheet: View {
                 .buttonStyle(.plain)
             }
         }
-        .padding(5)
-        .background(Color.white.opacity(0.045), in: Capsule())
+        .padding(4.5)
+        .background(Color.white.opacity(0.042), in: Capsule())
         .overlay(Capsule().strokeBorder(Color.white.opacity(0.08), lineWidth: 0.8))
-        .opacity(remote.isConnected ? 1 : 0.45)
+        .opacity(remote.isConnected ? 1 : 0.48)
         .disabled(!remote.isConnected)
     }
 
-    // MARK: - Quick Favorites Strip (Borderless)
+    // MARK: - Quick Favorites Strip
 
     private var favoritesStrip: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("FAVORITES")
                 .font(.inter(9.5, .heavy)).tracking(0.9)
-                .foregroundStyle(Color.white.opacity(0.42))
+                .foregroundStyle(Color.white.opacity(0.40))
                 .padding(.leading, 4)
 
             ScrollView(.horizontal, showsIndicators: false) {
@@ -643,23 +680,23 @@ struct MobileTVRemoteSheet: View {
                                 url: url.absoluteString
                             ), haptic: .medium)
                         } label: {
-                            HStack(spacing: 8) {
-                                TeamBadge(url: stream.streamIcon ?? "", fallback: "TV", size: 24, tight: true)
+                            HStack(spacing: 7) {
+                                TeamBadge(url: stream.streamIcon ?? "", fallback: "TV", size: 22, tight: true)
                                 Text(stream.name)
                                     .font(.inter(12, .semibold))
-                                    .foregroundStyle(.white.opacity(0.90))
+                                    .foregroundStyle(.white.opacity(0.88))
                                     .lineLimit(1)
                             }
-                            .padding(.leading, 8).padding(.trailing, 12).padding(.vertical, 7)
-                            .background(Color.white.opacity(0.065), in: Capsule())
-                            .overlay(Capsule().strokeBorder(Color.white.opacity(0.09), lineWidth: 0.7))
+                            .padding(.leading, 7).padding(.trailing, 11).padding(.vertical, 6.5)
+                            .background(Color.white.opacity(0.06), in: Capsule())
+                            .overlay(Capsule().strokeBorder(Color.white.opacity(0.085), lineWidth: 0.7))
                         }
                         .buttonStyle(RemoteHardwareButtonStyle())
                     }
                 }
             }
         }
-        .opacity(remote.isConnected ? 1 : 0.45)
+        .opacity(remote.isConnected ? 1 : 0.48)
         .disabled(!remote.isConnected)
     }
 
@@ -673,14 +710,16 @@ struct MobileTVRemoteSheet: View {
     }
 }
 
-// MARK: - Sculpted Obsidian Touchpad + D-Pad
+// MARK: - Sculpted Circular Siri-Remote Clickpad Wheel
 
-private struct RemoteTouchpadView: View {
+private struct RemoteClickpadWheel: View {
     let enabled: Bool
     let onAction: (TVRemoteNavAction) -> Void
 
+    private static let outerSize: CGFloat = 196
+    private static let centerSize: CGFloat = 78
+
     @State private var activeHighlight: TVRemoteNavAction?
-    @State private var pulsePoint: CGPoint?
     @State private var highlightResetTask: Task<Void, Never>?
     @State private var longPressTask: Task<Void, Never>?
     @State private var didFireLongPress = false
@@ -688,164 +727,185 @@ private struct RemoteTouchpadView: View {
     @State private var dragStart: CGPoint?
 
     var body: some View {
-        GeometryReader { geo in
-            let size = geo.size
-            let shape = RoundedRectangle(cornerRadius: 34, style: .continuous)
-
-            ZStack {
-                // Sculpted satin charcoal hardware surface
-                shape.fill(
+        ZStack {
+            // Outer sculpted clickpad ring
+            Circle()
+                .fill(
                     LinearGradient(
                         colors: [
-                            Color(red: 0.115, green: 0.125, blue: 0.148),
+                            Color(red: 0.125, green: 0.135, blue: 0.158),
                             Color(red: 0.068, green: 0.074, blue: 0.088)
                         ],
                         startPoint: .top,
                         endPoint: .bottom
                     )
                 )
-
-                // Subtle center click ring
-                Circle()
-                    .strokeBorder(
-                        Color.white.opacity(activeHighlight == .select || activeHighlight == .holdSelect ? 0.24 : 0.065),
+                .overlay(
+                    Circle().strokeBorder(
+                        LinearGradient(
+                            colors: [
+                                Color.white.opacity(0.22),
+                                Color.white.opacity(0.07),
+                                Color.white.opacity(0.04)
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        ),
                         lineWidth: 1
                     )
-                    .frame(width: 78, height: 78)
-                    .scaleEffect(activeHighlight == .select ? 0.92 : (activeHighlight == .holdSelect ? 1.12 : 1.0))
+                )
+                .shadow(color: Color.black.opacity(0.48), radius: 20, y: 10)
 
-                // Soft tap/select radial feedback
-                if let point = pulsePoint {
-                    Circle()
-                        .fill(Color.white.opacity(0.14))
-                        .frame(width: 84, height: 84)
-                        .position(point)
-                        .blur(radius: 10)
-                        .allowsHitTesting(false)
-                }
+            // Directional glow arcs on active press/swipe
+            if let highlight = activeHighlight, highlight != .select && highlight != .holdSelect {
+                Circle()
+                    .fill(
+                        RadialGradient(
+                            colors: [Color.white.opacity(0.14), Color.clear],
+                            center: glowCenter(for: highlight),
+                            startRadius: 4,
+                            endRadius: 68
+                        )
+                    )
+                    .allowsHitTesting(false)
+            }
 
-                // 4 subtle directional chevrons
-                directionalIndicator(.up, symbol: "chevron.up")
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                    .padding(.top, 16)
+            // Cardinal chevrons nestled into the ring
+            directionalChevron(.up, symbol: "chevron.up")
+                .offset(y: -67)
+            directionalChevron(.down, symbol: "chevron.down")
+                .offset(y: 67)
+            directionalChevron(.left, symbol: "chevron.left")
+                .offset(x: -67)
+            directionalChevron(.right, symbol: "chevron.right")
+                .offset(x: 67)
 
-                directionalIndicator(.down, symbol: "chevron.down")
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-                    .padding(.bottom, 16)
-
-                directionalIndicator(.left, symbol: "chevron.left")
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-                    .padding(.leading, 18)
-
-                directionalIndicator(.right, symbol: "chevron.right")
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
-                    .padding(.trailing, 18)
-
-                // Top-lit specular rim
-                shape.strokeBorder(
+            // Recessed inner Select disc
+            Circle()
+                .fill(
                     LinearGradient(
                         colors: [
-                            Color.white.opacity(0.20),
-                            Color.white.opacity(0.06),
-                            Color.white.opacity(0.04)
+                            Color(red: 0.062, green: 0.068, blue: 0.082),
+                            Color(red: 0.095, green: 0.102, blue: 0.120)
                         ],
                         startPoint: .top,
                         endPoint: .bottom
-                    ),
-                    lineWidth: 1
+                    )
                 )
-            }
-            .shadow(color: Color.black.opacity(0.45), radius: 18, y: 8)
-            .contentShape(shape)
-            .highPriorityGesture(
-                DragGesture(minimumDistance: 0, coordinateSpace: .local)
-                    .onChanged { value in
-                        guard enabled else { return }
-                        if dragStart == nil {
-                            dragStart = value.startLocation
-                            didFireLongPress = false
-                            didSwipeThisDrag = false
-                            scheduleLongPress(at: value.startLocation)
-                        }
-                        let dx = value.translation.width
-                        let dy = value.translation.height
-                        if hypot(dx, dy) > 14 {
-                            longPressTask?.cancel()
-                            longPressTask = nil
-                        }
-                        if !didSwipeThisDrag && !didFireLongPress && hypot(dx, dy) >= 28 {
-                            didSwipeThisDrag = true
-                            let direction: TVRemoteNavAction = abs(dx) > abs(dy)
-                                ? (dx > 0 ? .right : .left)
-                                : (dy > 0 ? .down : .up)
-                            fire(direction, pulseAt: value.location)
-                        }
+                .frame(width: Self.centerSize, height: Self.centerSize)
+                .overlay(
+                    Circle().strokeBorder(
+                        LinearGradient(
+                            colors: [
+                                Color.white.opacity(activeHighlight == .select || activeHighlight == .holdSelect ? 0.34 : 0.12),
+                                Color.white.opacity(0.04)
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        ),
+                        lineWidth: 0.9
+                    )
+                )
+                .shadow(color: Color.black.opacity(0.40), radius: 6, y: 2)
+                .scaleEffect(activeHighlight == .select ? 0.93 : (activeHighlight == .holdSelect ? 1.06 : 1.0))
+        }
+        .frame(width: Self.outerSize, height: Self.outerSize)
+        .contentShape(Circle())
+        .highPriorityGesture(
+            DragGesture(minimumDistance: 0, coordinateSpace: .local)
+                .onChanged { value in
+                    guard enabled else { return }
+                    if dragStart == nil {
+                        dragStart = value.startLocation
+                        didFireLongPress = false
+                        didSwipeThisDrag = false
+                        scheduleLongPress()
                     }
-                    .onEnded { value in
+                    let dx = value.translation.width
+                    let dy = value.translation.height
+                    if hypot(dx, dy) > 14 {
                         longPressTask?.cancel()
                         longPressTask = nil
-                        defer {
-                            dragStart = nil
-                            didSwipeThisDrag = false
-                            didFireLongPress = false
-                        }
-                        guard enabled, !didSwipeThisDrag, !didFireLongPress else { return }
-                        let tap = value.location
-                        let action = tapAction(at: tap, in: size)
-                        fire(action, pulseAt: tap)
                     }
-            )
-            .opacity(enabled ? 1 : 0.45)
-            .animation(.easeOut(duration: 0.16), value: activeHighlight)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Apple TV Touchpad")
-            .accessibilityHint("Swipe or tap edges to navigate, tap center to select, or press and hold for options")
-        }
+                    if !didSwipeThisDrag && !didFireLongPress && hypot(dx, dy) >= 26 {
+                        didSwipeThisDrag = true
+                        let direction: TVRemoteNavAction = abs(dx) > abs(dy)
+                            ? (dx > 0 ? .right : .left)
+                            : (dy > 0 ? .down : .up)
+                        fire(direction)
+                    }
+                }
+                .onEnded { value in
+                    longPressTask?.cancel()
+                    longPressTask = nil
+                    defer {
+                        dragStart = nil
+                        didSwipeThisDrag = false
+                        didFireLongPress = false
+                    }
+                    guard enabled, !didSwipeThisDrag, !didFireLongPress else { return }
+                    fire(tapAction(at: value.location))
+                }
+        )
+        .opacity(enabled ? 1 : 0.48)
+        .animation(.easeOut(duration: 0.14), value: activeHighlight)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Apple TV Clickpad")
+        .accessibilityHint("Tap or swipe edges to navigate, tap center to select, or press and hold for options")
     }
 
-    private func directionalIndicator(_ direction: TVRemoteNavAction, symbol: String) -> some View {
+    private func directionalChevron(_ direction: TVRemoteNavAction, symbol: String) -> some View {
         let lit = activeHighlight == direction
         return Image(systemName: symbol)
-            .font(.system(size: 13, weight: .bold))
-            .foregroundStyle(lit ? .white : Color.white.opacity(0.24))
+            .font(.system(size: 12.5, weight: .bold))
+            .foregroundStyle(lit ? .white : Color.white.opacity(0.32))
             .scaleEffect(lit ? 1.22 : 1.0)
             .allowsHitTesting(false)
     }
 
-    private func tapAction(at point: CGPoint, in size: CGSize) -> TVRemoteNavAction {
-        let nx = (point.x / max(size.width, 1)) - 0.5
-        let ny = (point.y / max(size.height, 1)) - 0.5
-        if abs(nx) < 0.22 && abs(ny) < 0.22 {
-            return .select
-        }
-        if abs(nx) > abs(ny) {
-            return nx < 0 ? .left : .right
-        } else {
-            return ny < 0 ? .up : .down
+    private func glowCenter(for direction: TVRemoteNavAction) -> UnitPoint {
+        switch direction {
+        case .up: .top
+        case .down: .bottom
+        case .left: .leading
+        case .right: .trailing
+        default: .center
         }
     }
 
-    private func scheduleLongPress(at point: CGPoint) {
+    private func tapAction(at point: CGPoint) -> TVRemoteNavAction {
+        let center = Self.outerSize / 2
+        let dx = point.x - center
+        let dy = point.y - center
+        if hypot(dx, dy) <= (Self.centerSize / 2) + 4 {
+            return .select
+        }
+        if abs(dx) > abs(dy) {
+            return dx < 0 ? .left : .right
+        } else {
+            return dy < 0 ? .up : .down
+        }
+    }
+
+    private func scheduleLongPress() {
         longPressTask?.cancel()
         longPressTask = Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(450))
             guard !Task.isCancelled, !didSwipeThisDrag else { return }
             didFireLongPress = true
-            fire(.holdSelect, pulseAt: point)
+            fire(.holdSelect)
         }
     }
 
-    private func fire(_ action: TVRemoteNavAction, pulseAt point: CGPoint) {
+    private func fire(_ action: TVRemoteNavAction) {
         activeHighlight = action
-        pulsePoint = point
         onAction(action)
         highlightResetTask?.cancel()
         highlightResetTask = Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(210))
+            try? await Task.sleep(for: .milliseconds(190))
             guard !Task.isCancelled else { return }
-            withAnimation(.easeOut(duration: 0.18)) {
+            withAnimation(.easeOut(duration: 0.16)) {
                 activeHighlight = nil
-                pulsePoint = nil
             }
         }
     }

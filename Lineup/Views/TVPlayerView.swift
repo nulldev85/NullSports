@@ -840,6 +840,13 @@ struct PlayerView: View {
                         }
                     },
                     revealControls: { revealControls(focus: true) },
+                    toggleOptions: {
+                        if playbackOptionsOpen {
+                            closePlaybackOptions()
+                        } else if controller.error == nil {
+                            openPlaybackOptions()
+                        }
+                    },
                     hasVisibleOverlay: {
                         controlsVisible || playbackOptionsOpen || episodesShown || statsShown || controller.error != nil
                     }
