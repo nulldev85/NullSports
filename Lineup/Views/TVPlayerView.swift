@@ -849,6 +849,9 @@ struct PlayerView: View {
                     },
                     hasVisibleOverlay: {
                         controlsVisible || playbackOptionsOpen || episodesShown || statsShown || controller.error != nil
+                    },
+                    navigateOverlay: { direction in
+                        handleRemoteOverlayNavigation(direction)
                     }
                 ),
                 snapshot: remotePlayerSnapshot
@@ -1503,6 +1506,104 @@ struct PlayerView: View {
 
     private func keepControlsVisible() { controlsVisible = true; scheduleAutoHide() }
 
+    private var visibleRemoteToolbarControls: [TVPlayerControl] {
+        var controls: [TVPlayerControl] = []
+        if !isLive {
+            controls.append(contentsOf: [.skipBack, .playPause, .skipForward])
+        }
+        if showsEpisodesButton {
+            controls.append(.episodes)
+        }
+        if isLive {
+            controls.append(.goLive)
+            if controller.canStartOver { controls.append(.startOver) }
+            controls.append(.mute)
+            if lastChannel != nil { controls.append(.lastChannel) }
+            if chooseChannelAction != nil { controls.append(.chooseChannel) }
+            if statsGame != nil { controls.append(.stats) }
+            if visibleAlert != nil { controls.append(.alert) }
+        }
+        controls.append(contentsOf: [.playbackOptions, .close])
+        return controls
+    }
+
+    private func handleRemoteOverlayNavigation(_ direction: MoveCommandDirection) -> Bool {
+        if episodesShown {
+            guard !episodeChoices.isEmpty else { return false }
+            let ids = episodeChoices.map(\.id)
+            let currentIndex: Int = {
+                if case .episode(let id)? = focusedControl, let idx = ids.firstIndex(of: id) { return idx }
+                return 0
+            }()
+            switch direction {
+            case .left:
+                focusedControl = .episode(ids[max(0, currentIndex - 1)])
+                keepControlsVisible()
+                return true
+            case .right:
+                focusedControl = .episode(ids[min(ids.count - 1, currentIndex + 1)])
+                keepControlsVisible()
+                return true
+            default:
+                return false
+            }
+        }
+
+        guard controlsVisible && !playbackOptionsOpen && controller.error == nil else { return false }
+        let toolbar = visibleRemoteToolbarControls
+        guard !toolbar.isEmpty else { return false }
+        let hasScrubber = (!isLive && controller.duration > 0) || (isLive && (controller.catchUp != nil || controller.catchUpSource != nil))
+
+        if focusedControl == .scrubber {
+            switch direction {
+            case .left:
+                if !isLive { controller.seek(by: -15) }
+                keepControlsVisible()
+                return true
+            case .right:
+                if !isLive { controller.seek(by: 15) }
+                keepControlsVisible()
+                return true
+            case .down:
+                focusedControl = toolbar.first
+                keepControlsVisible()
+                return true
+            default:
+                return true
+            }
+        }
+
+        let currentIndex = focusedControl.flatMap { toolbar.firstIndex(of: $0) }
+        switch direction {
+        case .left:
+            let next = currentIndex.map { max(0, $0 - 1) } ?? 0
+            focusedControl = toolbar[next]
+            keepControlsVisible()
+            return true
+        case .right:
+            let next = currentIndex.map { min(toolbar.count - 1, $0 + 1) } ?? 0
+            focusedControl = toolbar[next]
+            keepControlsVisible()
+            return true
+        case .up:
+            if hasScrubber {
+                focusedControl = .scrubber
+                keepControlsVisible()
+                return true
+            }
+            return false
+        case .down:
+            if currentIndex == nil {
+                focusedControl = toolbar.first
+                keepControlsVisible()
+                return true
+            }
+            return false
+        @unknown default:
+            return false
+        }
+    }
+
     private func chooserChanged(_ open: Bool) {
         chooserOpen = open
         if open {
@@ -1849,9 +1950,10 @@ private struct TVCatchUpBar: View {
         let place = controller.catchUp == nil ? reached : fraction(position, in: span)
         VStack(spacing: 12) {
             // As far as the broadcast has got, the part that can be played,
-            // in translucent white, with the playback position in solid white.
+            // in translucent white, with the playback position in the selected accent.
             LineupProgressBar(value: place, reach: reached,
-                              height: selected ? 10 : 7, tint: .white)
+                              height: selected ? 10 : 7, tint: LineupStyle.highlight)
+                .shadow(color: selected ? LineupStyle.highlight.opacity(0.45) : .clear, radius: 10)
             HStack {
                 Text(span.start.formatted(date: .omitted, time: .shortened))
                 Spacer(minLength: 0)
@@ -2014,7 +2116,24 @@ private struct TVSeekBar: View {
         let selected = focus.wrappedValue == .scrubber
         VStack(spacing: 12) {
             PlaybackSeekTrack(value: progress, duration: controller.duration, chapters: chapters,
-                              height: selected ? 10 : 7)
+                              height: selected ? 11 : 7, tint: LineupStyle.highlight)
+                .overlay(alignment: .leading) {
+                    GeometryReader { bar in
+                        let knobSize: CGFloat = selected ? 22 : 14
+                        let x = min(max(0, progress * bar.size.width), bar.size.width)
+                        Circle()
+                            .fill(Color.white)
+                            .frame(width: knobSize, height: knobSize)
+                            .overlay(
+                                Circle()
+                                    .strokeBorder(LineupStyle.highlight, lineWidth: selected ? 3.5 : 2)
+                            )
+                            .shadow(color: LineupStyle.highlight.opacity(selected ? 0.65 : 0.30), radius: selected ? 10 : 4)
+                            .position(x: x, y: bar.size.height / 2)
+                    }
+                    .allowsHitTesting(false)
+                }
+                .shadow(color: selected ? LineupStyle.highlight.opacity(0.42) : .clear, radius: 12)
                 .overlay(alignment: .topLeading) {
                     if let target {
                         GeometryReader { bar in
@@ -2230,6 +2349,7 @@ private struct TVPlayerButton: View {
         // The button draws its own focus and press state, so tvOS's plate
         // would sit on top of it as a second, larger highlight.
         .buttonStyle(TVPlayerButtonStyle()).focused(focus, equals: id).focusEffectDisabled()
+        .tvRemoteTrackFocus(selected, select: action)
         .accessibilityLabel(title)
     }
 }

@@ -1464,6 +1464,7 @@ struct MediaCatalogsScreen: View {
             .focused($tvFocus, equals: .hero)
             .focusEffectDisabled()
             .tvSelectAction { playHero() }
+            .tvRemoteTrackFocus(focused, select: { playHero() }, move: { remoteMoveTV($0, from: .hero) })
             .onMoveCommand { moveTV($0, from: .hero) }
             .tvHoldMenu(item?.name ?? "", symbol: "info.circle") {
                 guard let item, item.opensPage else { return [] }
@@ -1575,6 +1576,7 @@ struct MediaCatalogsScreen: View {
             .focused($tvFocus, equals: .card(slot))
             .focusEffectDisabled()
             .tvSelectAction { activate(item, in: shelf) }
+            .tvRemoteTrackFocus(focused, select: { activate(item, in: shelf) }, move: { remoteMoveTV($0, from: .card(slot)) })
             .onMoveCommand { moveTV($0, from: .card(slot)) }
             .scaleEffect(focused ? LineupStyle.cardLift : 1)
             .zIndex(focused ? 10 : 0)
@@ -1608,6 +1610,7 @@ struct MediaCatalogsScreen: View {
         .focused($tvFocus, equals: .card(slot))
         .focusEffectDisabled()
         .tvSelectAction { pushed = catalog.root }
+        .tvRemoteTrackFocus(focused, select: { pushed = catalog.root }, move: { remoteMoveTV($0, from: .card(slot)) })
         .onMoveCommand { moveTV($0, from: .card(slot)) }
         .scaleEffect(focused ? LineupStyle.cardLift : 1)
         .zIndex(focused ? 10 : 0)
@@ -1637,6 +1640,33 @@ struct MediaCatalogsScreen: View {
             if index < shelves.count - 1 { changeShelf(to: index + 1, from: slot, in: shelves) }
         default:
             break
+        }
+    }
+
+    private func remoteMoveTV(_ direction: MoveCommandDirection, from place: TVLibraryFocus) -> Bool {
+        switch (place, direction) {
+        case (.hero, .left):
+            stepHero(by: -1)
+            return true
+        case (.hero, .right):
+            stepHero(by: 1)
+            return true
+        case (.card(let slot), .down):
+            let shelves = tvShelves
+            guard !shelves.isEmpty else { return false }
+            let index = min(shelfIndex, shelves.count - 1)
+            guard index < shelves.count - 1 else { return false }
+            changeShelf(to: index + 1, from: slot, in: shelves)
+            return true
+        case (.card(let slot), .up):
+            let shelves = tvShelves
+            guard !shelves.isEmpty else { return false }
+            let index = min(shelfIndex, shelves.count - 1)
+            guard index > 0 else { return false }
+            changeShelf(to: index - 1, from: slot, in: shelves)
+            return true
+        default:
+            return false
         }
     }
 
