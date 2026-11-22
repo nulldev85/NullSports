@@ -1950,9 +1950,10 @@ private struct TVCatchUpBar: View {
         let place = controller.catchUp == nil ? reached : fraction(position, in: span)
         VStack(spacing: 12) {
             // As far as the broadcast has got, the part that can be played,
-            // in translucent white, with the playback position in solid white.
+            // in translucent white, with the playback position in the selected accent.
             LineupProgressBar(value: place, reach: reached,
-                              height: selected ? 10 : 7, tint: .white)
+                              height: selected ? 10 : 7, tint: LineupStyle.highlight)
+                .shadow(color: selected ? LineupStyle.highlight.opacity(0.45) : .clear, radius: 10)
             HStack {
                 Text(span.start.formatted(date: .omitted, time: .shortened))
                 Spacer(minLength: 0)
@@ -2115,7 +2116,24 @@ private struct TVSeekBar: View {
         let selected = focus.wrappedValue == .scrubber
         VStack(spacing: 12) {
             PlaybackSeekTrack(value: progress, duration: controller.duration, chapters: chapters,
-                              height: selected ? 10 : 7)
+                              height: selected ? 11 : 7, tint: LineupStyle.highlight)
+                .overlay(alignment: .leading) {
+                    GeometryReader { bar in
+                        let knobSize: CGFloat = selected ? 22 : 14
+                        let x = min(max(0, progress * bar.size.width), bar.size.width)
+                        Circle()
+                            .fill(Color.white)
+                            .frame(width: knobSize, height: knobSize)
+                            .overlay(
+                                Circle()
+                                    .strokeBorder(LineupStyle.highlight, lineWidth: selected ? 3.5 : 2)
+                            )
+                            .shadow(color: LineupStyle.highlight.opacity(selected ? 0.65 : 0.30), radius: selected ? 10 : 4)
+                            .position(x: x, y: bar.size.height / 2)
+                    }
+                    .allowsHitTesting(false)
+                }
+                .shadow(color: selected ? LineupStyle.highlight.opacity(0.42) : .clear, radius: 12)
                 .overlay(alignment: .topLeading) {
                     if let target {
                         GeometryReader { bar in
