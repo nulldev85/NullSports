@@ -12,28 +12,18 @@ struct MobileTVRemoteButton: View {
                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
                 remote.isPresented = true
             } label: {
-                ZStack(alignment: .topTrailing) {
-                    Image(systemName: "appletvremote.gen4.fill")
-                        .font(.system(size: 14, weight: .bold, design: .rounded))
-                        .foregroundStyle(.white.opacity(0.92))
-                        .frame(width: 36, height: 36)
-                        .background {
-                            ZStack {
-                                Circle().fill(.ultraThinMaterial)
-                                Circle().fill(Color.black.opacity(0.36))
-                            }
+                Image(systemName: "appletvremote.gen4.fill")
+                    .font(.system(size: 14, weight: .bold, design: .rounded))
+                    .foregroundStyle(.white.opacity(0.92))
+                    .frame(width: 36, height: 36)
+                    .background {
+                        ZStack {
+                            Circle().fill(.ultraThinMaterial)
+                            Circle().fill(Color.black.opacity(0.36))
                         }
-                        .overlay(Circle().strokeBorder(Color.white.opacity(0.16), lineWidth: 0.8))
-
-                    if remote.tvState?.isPlaying == true {
-                        Circle()
-                            .fill(LineupStyle.liveStatus)
-                            .frame(width: 7, height: 7)
-                            .overlay(Circle().strokeBorder(Color.black, lineWidth: 1.2))
-                            .offset(x: -1, y: 1)
                     }
-                }
-                .contentShape(Circle())
+                    .overlay(Circle().strokeBorder(Color.white.opacity(0.16), lineWidth: 0.8))
+                    .contentShape(Circle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Apple TV Remote")
