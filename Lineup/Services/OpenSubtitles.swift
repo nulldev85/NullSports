@@ -150,7 +150,7 @@ actor MobileOpenSubtitles {
         if !query.isEmpty { url.queryItems = query.sorted { $0.name < $1.name } }
         var request = URLRequest(url: url.url!, timeoutInterval: 15)
         request.setValue(key, forHTTPHeaderField: "Api-Key")
-        request.setValue("Lineup v0.19.0", forHTTPHeaderField: "User-Agent")
+        request.setValue("Lineup v0.20.0", forHTTPHeaderField: "User-Agent")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         if let body {
             request.httpMethod = "POST"; request.httpBody = body
