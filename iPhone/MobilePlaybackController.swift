@@ -271,6 +271,9 @@ final class MobilePlaybackController: ObservableObject {
     /// The same view, readable by the dismissal so it can still the picture.
     var videoViewForExit: MobileVideoHost? { videoView }
     private var currentURL: URL?
+    var remoteHandoffTitle: String?
+    var remoteHandoffSubtitle: String?
+    private let remoteSessionID = UUID()
     @Published private(set) var pausedByUser = false
     /// Immediate Play/Pause control state reflecting the viewer's toggle on the
     /// same frame, without waiting for the decoder's next poll tick.
@@ -862,6 +865,19 @@ final class MobilePlaybackController: ObservableObject {
             openNext()
             return
         }
+        let handoffTitle = remoteHandoffTitle?.trimmingCharacters(in: .whitespacesAndNewlines)
+        MobileActivePlayback.shared.register(MobileActivePlaybackSession(
+            id: remoteSessionID,
+            title: (handoffTitle?.isEmpty == false) ? handoffTitle! : "Now Playing",
+            subtitle: remoteHandoffSubtitle,
+            url: first,
+            isLive: isLive && !recording,
+            position: { [weak self] in self?.progress?.position ?? 0 },
+            pause: { [weak self] in
+                guard let self, self.isPlaying else { return }
+                self.toggle()
+            }
+        ))
         // Selection remains synchronous for labels/settings. Decoder startup
         // waits asynchronously for audio, fenced against Stop or another tune.
         if let selected = MobileEngineSelection.engine(for: first, preference: preference,
@@ -1654,6 +1670,10 @@ final class MobilePlaybackController: ObservableObject {
         liveQualityReporter.observe(url: currentURL, width: videoWidth ?? 0, height: videoHeight ?? 0,
             frameRate: next.frameRate, live: isLive && !sourceIsRecording, playing: isPlaying,
             picture: startGateOpen && !loading)
+        if isLive && !sourceIsRecording && isPlaying && startGateOpen && !loading,
+           let width = videoWidth, let height = videoHeight, width > 0, height > 0 {
+            ChannelQualityStore.shared.record(url: currentURL, width: width, height: height, mediaInfo: next)
+        }
     }
 
     // MARK: - Scene phase
@@ -2061,6 +2081,7 @@ final class MobilePlaybackController: ObservableObject {
     }
 
     private func stopPlayback(releasingAudio: Bool) {
+        MobileActivePlayback.shared.clear(id: remoteSessionID)
         audioStartID = UUID()
         audioStart?.cancel()
         audioStart = nil

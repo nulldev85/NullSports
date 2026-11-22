@@ -272,7 +272,9 @@ private final class TVTabsLeft {
 struct MainView: View {
     @Environment(SportsLibrary.self) private var library
     @Environment(MediaLibrary.self) private var media
+    @Environment(\.scenePhase) private var scenePhase
     @State private var selectedTab: Int
+    @State private var remoteHandoff: TVRemoteHandoffRequest?
     @State private var tabBar = TVTabBarState()
     /// The tabs opened so far. Each is kept once opened, as the system's tab
     /// view kept them, so coming back to one finds it as it was left.
@@ -358,7 +360,62 @@ struct MainView: View {
         .onChange(of: selectedTab, initial: true) { _, tab in
             opened.insert(tab)
             tabBar.reset()
+            TVRemoteHost.shared.activeTab = tab
             FrameStallMonitor.shared.tab = [0: "Sports", 1: "TV Guide", 2: "Library", 3: "Settings", 4: "Search"][tab] ?? "Tab \(tab)"
+        }
+        .onAppear {
+            let host = TVRemoteHost.shared
+            host.activeTab = selectedTab
+            host.onSelectTab = { tag in
+                remoteHandoff = nil
+                selectedTab = tag
+            }
+            host.onHandoff = { request in
+                remoteHandoff = request
+            }
+            host.onTuneFavorite = { streamID, name, fallbackURL in
+                if let stream = library.stream(withID: streamID) {
+                    let urls = library.playbackURLs(for: stream)
+                    remoteHandoff = TVRemoteHandoffRequest(
+                        title: stream.name,
+                        subtitle: library.guidePrograms(for: stream).normalizedEPG().first { $0.isLive }?.title,
+                        urls: urls.isEmpty ? [fallbackURL] : urls,
+                        isLive: true,
+                        initialPosition: nil,
+                        channelID: stream.id,
+                        channel: stream
+                    )
+                } else {
+                    remoteHandoff = TVRemoteHandoffRequest(
+                        title: name.isEmpty ? "Live TV" : name,
+                        subtitle: nil,
+                        urls: [fallbackURL],
+                        isLive: true,
+                        initialPosition: nil,
+                        channelID: nil,
+                        channel: nil
+                    )
+                }
+            }
+            if scenePhase == .active { host.start() }
+        }
+        .onChange(of: scenePhase, initial: true) { _, phase in
+            if phase == .active { TVRemoteHost.shared.start() }
+            else { TVRemoteHost.shared.stop() }
+        }
+        .lineupFullScreenCover(item: $remoteHandoff) { item in
+            let program = item.channel.flatMap { library.guidePrograms(for: $0).normalizedEPG().first { $0.isLive } }
+            PlayerView(
+                urls: item.urls,
+                title: item.title,
+                program: program,
+                isLive: item.isLive,
+                initialPosition: item.initialPosition,
+                channelID: item.channelID,
+                synopsis: item.isLive ? nil : TVPlayerSynopsis(title: item.title, subtitle: item.subtitle, detail: nil),
+                channel: item.channel
+            )
+            .environment(\.tvPlaybackPlace, item.isLive ? .guide : .library)
         }
         .ignoresSafeArea(.container, edges: .bottom)
         .tint(.white)

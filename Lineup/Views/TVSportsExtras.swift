@@ -198,6 +198,7 @@ struct TVEventChannelsScreen: View {
             TVSelectable(scale: LineupStyle.cardLift, fillRadius: LineupPanelStyle.radius,
                          action: { pick(entry, confirmed: confirmed) }) {
                 TVEventChannelRow(channel: entry.channel, provider: entry.profile.name,
+                                  serverURL: entry.profile.serverURL,
                                   opening: selected == entry.id, live: current.isLive,
                                   fallback: confirmed ? current.matchupLine : "On \(current.broadcast)")
             }
@@ -225,6 +226,7 @@ struct TVEventChannelsScreen: View {
 private struct TVEventChannelRow: View {
     let channel: LiveEventChannel
     let provider: String
+    let serverURL: String
     let opening: Bool
     let live: Bool
     let fallback: String
@@ -244,7 +246,11 @@ private struct TVEventChannelRow: View {
                             Text("Live now").foregroundStyle(LineupStyle.liveStatus)
                         }
                     }
-                    if let label = channel.quality.label {
+                    if let verified = ChannelQualityStore.shared.quality(
+                        for: channel.stream, serverURL: serverURL
+                    ) {
+                        ChannelQualityBadges(quality: verified, limit: 3)
+                    } else if let label = channel.quality.label {
                         Text("Provider \(label)").foregroundStyle(LineupPresentationStyle.secondary)
                             .accessibilityLabel("Provider quality: \(label)")
                     }

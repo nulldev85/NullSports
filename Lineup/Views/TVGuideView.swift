@@ -864,6 +864,11 @@ private struct GuideHeader: View {
                     nextProgram: nextProgram,
                     categoryName: library.categories.first(where: { $0.id == previewItem.stream.categoryID })?.categoryName ?? "Live TV",
                     quality: guideQuality(previewItem.stream),
+                    verifiedQuality: ChannelQualityStore.shared.quality(
+                        for: previewItem.stream,
+                        serverURL: library.activeProfile?.serverURL,
+                        urls: library.playbackURLs(for: previewItem.stream)
+                    ),
                     now: now
                 )
                 .frame(height: GuidePreviewPanel.height)
@@ -1540,6 +1545,7 @@ private struct GuidePreviewPanel: View {
     let nextProgram: CurrentProgram?
     let categoryName: String
     let quality: String?
+    let verifiedQuality: VerifiedChannelQuality?
     let now: Date
 
     private var progress: CGFloat {
@@ -1586,7 +1592,11 @@ private struct GuidePreviewPanel: View {
                 Text(categoryName.uppercased())
                     .font(.inter(14, .heavy)).tracking(0.6)
                     .foregroundStyle(GuidePalette.secondary).lineLimit(1)
-                if let quality { GuideTinyBadge(title: quality) }
+                if let verifiedQuality {
+                    ChannelQualityBadges(quality: verifiedQuality, limit: 3)
+                } else if let quality {
+                    GuideTinyBadge(title: quality)
+                }
                 if item.program.isNew == true { GuideTinyBadge(title: "NEW") }
             }
             Text(item.program.title.isEmpty ? "Untitled" : item.program.title)
