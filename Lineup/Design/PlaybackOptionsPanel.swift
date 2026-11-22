@@ -791,9 +791,10 @@ struct PlaybackSeekTrack: View {
     var reach: Double? = nil
     var chapters: [PlaybackChapter] = []
     var height: CGFloat
+    var tint: Color = .white
 
     var body: some View {
-        LineupProgressBar(value: value, reach: reach, height: height, track: .white.opacity(0.30), tint: .white)
+        LineupProgressBar(value: value, reach: reach, height: height, track: .white.opacity(0.24), tint: tint)
             .overlay {
                 if duration.isFinite, duration > 0, !chapters.isEmpty {
                     Canvas { context, size in
