@@ -52,6 +52,7 @@ struct PlaybackOptionsPanel: View {
         case tab(PlaybackOptionsTab), row(String), close
     }
     @FocusState private var focus: FocusTarget?
+    @State private var remoteModalID = UUID()
     #endif
 
     private var cornerRadius: CGFloat {
@@ -165,10 +166,18 @@ struct PlaybackOptionsPanel: View {
         .defaultFocus($focus, .tab(tab), priority: .userInitiated)
         .onAppear {
             focus = .tab(tab)
+            TVRemoteHost.shared.registerModalNavigator(
+                id: remoteModalID,
+                move: { handleRemoteMove($0) },
+                select: { handleRemoteSelect() }
+            )
             Task { @MainActor in
                 await Task.yield()
                 if focus == nil { focus = .tab(tab) }
             }
+        }
+        .onDisappear {
+            TVRemoteHost.shared.unregisterModalNavigator(id: remoteModalID)
         }
         .onChange(of: focus) { _, target in
             if case .tab(let item)? = target { tab = item }
@@ -182,6 +191,77 @@ struct PlaybackOptionsPanel: View {
             #endif
         }
     }
+
+    #if os(tvOS)
+    private func handleRemoteMove(_ direction: MoveCommandDirection) -> Bool {
+        let activeRows = rows(tab).filter { $0.action != nil }
+        switch focus {
+        case .tab(let currentTab)?:
+            guard let idx = tabs.firstIndex(of: currentTab) else { return false }
+            switch direction {
+            case .left:
+                if idx > 0 { focus = .tab(tabs[idx - 1]) }
+                return true
+            case .right:
+                if idx + 1 < tabs.count { focus = .tab(tabs[idx + 1]) }
+                else { focus = .close }
+                return true
+            case .down:
+                if let first = activeRows.first { focus = .row(first.id) }
+                return true
+            default:
+                return true
+            }
+        case .close?:
+            switch direction {
+            case .left:
+                if let last = tabs.last { focus = .tab(last) }
+                return true
+            case .down:
+                if let first = activeRows.first { focus = .row(first.id) }
+                return true
+            default:
+                return true
+            }
+        case .row(let id)?:
+            let ids = activeRows.map(\.id)
+            let idx = ids.firstIndex(of: id) ?? 0
+            switch direction {
+            case .up:
+                if idx > 0 { focus = .row(ids[idx - 1]) }
+                else { focus = .tab(tab) }
+                return true
+            case .down:
+                if idx + 1 < ids.count { focus = .row(ids[idx + 1]) }
+                return true
+            default:
+                return true
+            }
+        case nil:
+            focus = .tab(tab)
+            return true
+        }
+    }
+
+    private func handleRemoteSelect() -> Bool {
+        switch focus {
+        case .close?:
+            close()
+            return true
+        case .row(let id)?:
+            if let action = rows(tab).first(where: { $0.id == id })?.action {
+                action()
+                return true
+            }
+            return false
+        case .tab(let selected)?:
+            tab = selected
+            return true
+        case nil:
+            return false
+        }
+    }
+    #endif
 
     private var header: some View {
         HStack(spacing: 12) {
@@ -711,9 +791,10 @@ struct PlaybackSeekTrack: View {
     var reach: Double? = nil
     var chapters: [PlaybackChapter] = []
     var height: CGFloat
+    var tint: Color = .white
 
     var body: some View {
-        LineupProgressBar(value: value, reach: reach, height: height, track: .white.opacity(0.30), tint: .white)
+        LineupProgressBar(value: value, reach: reach, height: height, track: .white.opacity(0.24), tint: tint)
             .overlay {
                 if duration.isFinite, duration > 0, !chapters.isEmpty {
                     Canvas { context, size in
