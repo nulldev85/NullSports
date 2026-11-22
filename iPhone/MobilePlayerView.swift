@@ -183,20 +183,7 @@ struct MobilePlayerView: View {
                     .transition(.opacity)
                 }
             }
-            if playbackOptionsOpen && !MobileScreenLock.shared.isLocked {
-                Color.black.opacity(0.38)
-                    .ignoresSafeArea()
-                    .contentShape(Rectangle())
-                    .onTapGesture { closePlaybackOptions() }
-                    .transition(.opacity)
-                VStack(spacing: 0) {
-                    PlaybackOptionsPanel(tabs: PlaybackOptionsTab.allCases.filter { $0 != .chapters || !chapters.isEmpty },
-                                         close: closePlaybackOptions, rows: playbackOptionRows)
-                        .frame(maxWidth: .infinity)
-                    Spacer(minLength: 0)
-                }
-                .transition(.move(edge: .top).combined(with: .opacity))
-            }
+            playbackOptionsOverlay
         }
         // Locked, the picture plays on under a layer that takes every touch.
         .overlay {
@@ -246,15 +233,7 @@ struct MobilePlayerView: View {
         .lineupSheet(isPresented: $showingSubtitleSettings, onDismiss: { showControls() }) {
             MobileSubtitleSettingsSheet(controller: controller)
         }
-        .onAppear {
-            controller.libraryTrackingEvent = onTrackingSample
-            controller.isLive = isLive
-            controller.remoteHandoffTitle = synopsis?.title ?? name
-            controller.remoteHandoffSubtitle = synopsis?.subtitle
-            controller.configureSiloPlayback(nativeSiloPlayback)
-            controller.remembersTracks(forShow: isLive ? nil : trackMemoryShow)
-            controller.start(urls: urls, initialPosition: isLive ? nil : initialPosition)
-        }
+        .onAppear(perform: startPlayback)
         .onDisappear {
             seekPreview.cancel()
             controller.finishScrubbing(resume: false)
@@ -280,6 +259,34 @@ struct MobilePlayerView: View {
             if playing { onPlaybackStarted?(); scheduleAutoHide() }
             else { hideControlsTask?.cancel(); controlsVisible = true }
         }
+    }
+
+    @ViewBuilder
+    private var playbackOptionsOverlay: some View {
+        if playbackOptionsOpen && !MobileScreenLock.shared.isLocked {
+            Color.black.opacity(0.38)
+                .ignoresSafeArea()
+                .contentShape(Rectangle())
+                .onTapGesture { closePlaybackOptions() }
+                .transition(.opacity)
+            VStack(spacing: 0) {
+                PlaybackOptionsPanel(tabs: PlaybackOptionsTab.allCases.filter { $0 != .chapters || !chapters.isEmpty },
+                                     close: closePlaybackOptions, rows: playbackOptionRows)
+                    .frame(maxWidth: .infinity)
+                Spacer(minLength: 0)
+            }
+            .transition(.move(edge: .top).combined(with: .opacity))
+        }
+    }
+
+    private func startPlayback() {
+        controller.libraryTrackingEvent = onTrackingSample
+        controller.isLive = isLive
+        controller.remoteHandoffTitle = synopsis?.title ?? name
+        controller.remoteHandoffSubtitle = synopsis?.subtitle
+        controller.configureSiloPlayback(nativeSiloPlayback)
+        controller.remembersTracks(forShow: isLive ? nil : trackMemoryShow)
+        controller.start(urls: urls, initialPosition: isLive ? nil : initialPosition)
     }
 
     /// Keep the existing manual offer, with a credits cue when available and
