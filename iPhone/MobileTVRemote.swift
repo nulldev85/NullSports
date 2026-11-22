@@ -237,7 +237,11 @@ final class MobileTVRemoteClient {
                 case .success(let state):
                     self.tvState = state
                     self.receiveLoop(id: id, connection: connection)
-                case .failure:
+                case .failure(let error):
+                    if let wireError = error as? TVRemoteWireError, wireError == .decodeFailed {
+                        self.receiveLoop(id: id, connection: connection)
+                        return
+                    }
                     self.handleDisconnect()
                 }
             }
