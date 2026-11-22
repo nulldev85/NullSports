@@ -162,6 +162,7 @@ struct MediaServersView: View {
             .toolbar {
                 LineupToolbarItem(placement: .primaryAction) {
                     HStack(spacing: 8) {
+                        MobileTVRemoteButton()
                         if serverLibraryProfile == nil {
                             Button {
                                 optionsOpen = false

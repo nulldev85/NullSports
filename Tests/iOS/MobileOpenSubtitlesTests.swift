@@ -61,7 +61,7 @@ final class MobileOpenSubtitlesTests: XCTestCase {
                 return (200, [:], payload)
             }
             XCTAssertEqual(request.value(forHTTPHeaderField: "Api-Key"), "fixture-key")
-            XCTAssertEqual(request.value(forHTTPHeaderField: "User-Agent"), "Lineup v0.19.0")
+            XCTAssertEqual(request.value(forHTTPHeaderField: "User-Agent"), "Lineup v0.20.0")
             XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
             if request.url?.lastPathComponent == "download" {
                 XCTAssertEqual(request.httpMethod, "POST")

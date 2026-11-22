@@ -195,7 +195,7 @@ enum GameStatsParser {
 
     /// Nil unless both teams and the status are there: a reply that can't say
     /// who is playing says nothing worth showing.
-    static func parse(_ data: Data, sport: String, receivedAt: Date) -> GameStatsReport? {
+    static func parse(_ data: Data, sport: String, receivedAt: Date, staleness: TimeInterval = 0) -> GameStatsReport? {
         guard data.count <= 8_000_000,
               let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let header = root["header"] as? [String: Any],
@@ -227,7 +227,8 @@ enum GameStatsParser {
             clock: string(status["displayClock"]),
             awayScore: away.score, homeScore: home.score,
             lines: lines(root["boxscore"] as? [String: Any], sport: sport, away: away.team.id, home: home.team.id),
-            leaders: leaders(root["leaders"] as? [[String: Any]]))
+            leaders: leaders(root["leaders"] as? [[String: Any]]),
+            staleness: staleness)
 
         var probability: [String: Double] = [:]
         for entry in root["winprobability"] as? [[String: Any]] ?? [] {

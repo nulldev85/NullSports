@@ -1075,6 +1075,7 @@ struct TVSelectable<Content: View>: View {
             .focused($focused)
             .focusEffectDisabled()
             .tvSelectAction(action)
+            .tvRemoteTrackFocus(focused, select: action)
             .onChange(of: focused) { _, value in onFocusChange?(value) }
             .onAppear { if requestInitialFocus { focused = true } }
             // The cue lives here rather than in the content, because content

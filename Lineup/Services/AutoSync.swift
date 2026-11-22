@@ -100,9 +100,9 @@ final class MobileAutoSync: ObservableObject {
         note("Auto Sync on: \(sport), \(teams.away.joined(separator: "/")) at \(teams.home.joined(separator: "/"))")
         loop = Task { [weak self, weak stats] in
             while !Task.isCancelled {
-                let settled = await self?.step(stats: stats, teams: teams, frames: frames) ?? false
+                let wait = await self?.step(stats: stats, teams: teams, frames: frames) ?? .milliseconds(1000)
                 guard !Task.isCancelled, self != nil else { return }
-                try? await Task.sleep(for: .seconds(settled ? 4 : 1))
+                try? await Task.sleep(for: wait)
             }
         }
     }
@@ -126,18 +126,20 @@ final class MobileAutoSync: ObservableObject {
         status = .off
     }
 
-    /// One frame, read and weighed. True once the delay is the scoreboard's.
+    /// One frame, read and weighed. Returns how long to wait before the next sample.
     private func step(stats: MobileGameStats?, teams: (away: [String], home: [String]),
-                      frames: @MainActor () async -> CapturedVideoFrame?) async -> Bool {
-        guard let stats, var tracker, let key = following else { return false }
-        guard UIApplication.shared.applicationState == .active else { return status == .synced }
+                      frames: @MainActor () async -> CapturedVideoFrame?) async -> Duration {
+        guard let stats, var tracker, let key = following else { return .seconds(1) }
+        let syncedWait: Duration = .seconds(5)
+        let activeWait: Duration = .milliseconds(650)
+        guard UIApplication.shared.applicationState == .active else { return status == .synced ? syncedWait : .seconds(1) }
         let thermal = ProcessInfo.processInfo.thermalState
         guard thermal != .serious, thermal != .critical else {
             if status != .synced, status != .resting {
                 status = .resting
                 note("Auto Sync resting: the device is running hot")
             }
-            return status == .synced
+            return status == .synced ? syncedWait : .seconds(2)
         }
         // When it was on screen, and the viewer's own pauses then.
         let seenAt = Date()
@@ -146,26 +148,62 @@ final class MobileAutoSync: ObservableObject {
             missedFrames += 1
             if missedFrames == 5 { note("Auto Sync: the player hands over no picture") }
             if missedFrames >= 5 { show(.noPicture) }
-            return status == .synced
+            // AVPlayerItemVideoOutput attaches on the very first call and
+            // yields nil once; retry quickly instead of waiting a full second.
+            if missedFrames == 1 { return .milliseconds(150) }
+            return status == .synced ? syncedWait : activeWait
         }
         missedFrames = 0
         frameCount += 1
-        let place = area ?? ScoreboardArea.search[searchTurn % ScoreboardArea.search.count]
-        if area == nil { searchTurn += 1 }
-        let texts = await Self.read(FrameBox(frame: frame), in: place)
-        // A new game or channel while the frame was read starts again.
-        guard !Task.isCancelled, following == key else { return false }
 
-        let clockLines = ScoreboardReader.clockLines(in: texts, maxMinutes: tracker.clock.maxMinutes)
+        let box = FrameBox(frame: frame)
+        let teamCodes = teams.away + teams.home
+        var place: ScoreboardArea
+        var texts: [ScoreboardText]
+        var clockLines: [(seconds: Int, line: ScoreboardText)]
+        var score: (away: Int, home: Int)?
+
+        if let lockedArea = area {
+            place = lockedArea
+            texts = await Self.read(box, in: place)
+            guard !Task.isCancelled, following == key else { return .seconds(1) }
+            clockLines = ScoreboardReader.clockLines(in: texts, maxMinutes: tracker.clock.maxMinutes, allowSubMinute: true)
+            clockLines = ScoreboardReader.preferredClocks(from: clockLines, in: texts, teams: teamCodes)
+            score = ScoreboardReader.score(in: texts, away: teams.away, home: teams.home)
+        } else {
+            // While locating the scorebug, scan both top and bottom bands on
+            // the same captured frame so discovery finishes in one tick instead
+            // of waiting several seconds across separate frames.
+            let candidates: [ScoreboardArea] = searchTurn % 3 == 2 ? [.whole] : [.top, .bottom]
+            searchTurn += 1
+            place = candidates[0]
+            texts = []
+            clockLines = []
+            score = nil
+            for candidate in candidates {
+                let candidateTexts = await Self.read(box, in: candidate)
+                guard !Task.isCancelled, following == key else { return .seconds(1) }
+                let rawClocks = ScoreboardReader.clockLines(in: candidateTexts, maxMinutes: tracker.clock.maxMinutes,
+                                                            allowSubMinute: candidate != .whole)
+                let candidateClocks = ScoreboardReader.preferredClocks(from: rawClocks, in: candidateTexts, teams: teamCodes)
+                let candidateScore = ScoreboardReader.score(in: candidateTexts, away: teams.away, home: teams.home)
+                place = candidate
+                texts = candidateTexts
+                clockLines = candidateClocks
+                score = candidateScore
+                let found = tracker.clock == .none ? candidateScore != nil : !candidateClocks.isEmpty
+                if found { break }
+            }
+        }
+
         let clocks = Set(clockLines.map(\.seconds))
-        let score = ScoreboardReader.score(in: texts, away: teams.away, home: teams.home)
         let sawScoreboard = tracker.clock == .none ? score != nil : !clocks.isEmpty
         if sawScoreboard {
             blankFrames = 0
             sawScoreboardYet = true
             if let first = clockLines.first { lastClock = first.seconds }
             let anchor = clockLines.first?.line
-                ?? ScoreboardReader.line(in: texts, naming: teams.away + teams.home)
+                ?? ScoreboardReader.line(in: texts, naming: teamCodes)
             if area == nil, let line = anchor {
                 area = .around(line)
                 note("Auto Sync found the scoreboard in \(Self.describe(place)): \"\(line.text)\"")
@@ -177,7 +215,10 @@ final class MobileAutoSync: ObservableObject {
                 note("Auto Sync lost the scoreboard; looking again")
             }
         }
-        tracker.observe(clocks: clocks, score: score, at: seenAt, playerLag: lag, plays: stats.autoSyncPlays)
+        tracker.observe(clocks: clocks, score: score, at: seenAt, playerLag: lag,
+                        plays: stats.autoSyncPlays,
+                        clockRuns: stats.autoSyncClockRuns,
+                        referenceClock: stats.autoSyncReferenceClock)
         self.tracker = tracker
         record(frame: frame, place: place, texts: texts, clocks: clocks, score: score, tracker: tracker)
 
@@ -187,7 +228,7 @@ final class MobileAutoSync: ObservableObject {
                 status = .synced
                 note("Auto Sync locked: the picture is \(Int(delay))s behind live")
             }
-            return true
+            return syncedWait
         }
         if blankFrames >= 8 || (!sawScoreboardYet && frameCount >= 6) {
             show(.noScoreboard)
@@ -196,7 +237,7 @@ final class MobileAutoSync: ObservableObject {
         } else {
             show(.starting)
         }
-        return false
+        return activeWait
     }
 
     /// What it is doing, until it has synced: a lock is not undone by a

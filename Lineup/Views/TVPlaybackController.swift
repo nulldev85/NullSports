@@ -731,9 +731,14 @@ struct PlaybackClockReader<Content: View>: View {
             let size = backend.videoSize
             let height = Int(size.height)
             if height > 0, height != videoHeight { videoHeight = height }
-            liveQualityReporter.observe(url: urls.indices.contains(urlIndex) ? urls[urlIndex] : nil,
+            let activeURL = urls.indices.contains(urlIndex) ? urls[urlIndex] : nil
+            liveQualityReporter.observe(url: activeURL,
                 width: Int(size.width), height: height, frameRate: mediaInfo.frameRate,
                 live: isLive && catchUp == nil, playing: playing, picture: health.hasShownPicture)
+            if isLive && catchUp == nil && !sourceIsRecording && playing && health.hasShownPicture,
+               Int(size.width) > 0, height > 0 {
+                ChannelQualityStore.shared.record(url: activeURL, width: Int(size.width), height: height, mediaInfo: mediaInfo)
+            }
         }
         let fastLiveCutover: String?
         if isLive, catchUp == nil, !sourceIsRecording, !health.hasShownPicture,
@@ -846,6 +851,30 @@ struct PlaybackClockReader<Content: View>: View {
         noticeTask?.cancel()
         noticeTask = Task { [weak self] in
             do { try await Task.sleep(for: .seconds(6)) } catch { return }
+            self?.failoverNotice = nil
+        }
+        openCurrent()
+    }
+
+    /// Switches playback engine mid-session (triggered from the iPhone Apple TV Remote)
+    /// while preserving position for on-demand titles.
+    func switchEngine(to target: TVPlaybackEngine) {
+        guard target != engineKind, !urls.isEmpty else { return }
+        log("Switched playback engine to \(target.title) via iPhone remote")
+        backend.stop()
+        backend = backendFactory(target)
+        engineKind = backend.kind
+        mountBackend()
+        if !isLive, reopenPosition == nil, elapsed > 0 {
+            reopenPosition = max(0, elapsed - 1)
+        }
+        retryAt = nil
+        reconnecting = true
+        error = nil
+        failoverNotice = "Switched to \(target.title)"
+        noticeTask?.cancel()
+        noticeTask = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(4)) } catch { return }
             self?.failoverNotice = nil
         }
         openCurrent()

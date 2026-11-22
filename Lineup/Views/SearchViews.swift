@@ -66,13 +66,32 @@ struct AppSearchView: View {
             .navigationDestination(item: $selectedGenre) { genre in AppSearchGenreBrowseView(genre: genre) }
             #if os(tvOS)
             // Back on Search's own screen, with the tab bar up.
-            .onAppear { tabBar?.reset() }
+            .onAppear {
+                tabBar?.reset()
+                TVRemoteHost.shared.onSearchQuery = { remoteQuery in
+                    if query != remoteQuery { query = remoteQuery }
+                }
+                let pending = TVRemoteHost.shared.searchQuery
+                if !pending.isEmpty && query != pending {
+                    query = pending
+                }
+            }
+            .onChange(of: query) { _, value in
+                if TVRemoteHost.shared.searchQuery != value {
+                    TVRemoteHost.shared.searchQuery = value
+                }
+            }
             .searchable(text: $query, prompt: "Movies, shows, channels, games")
             #else
             .safeAreaInset(edge: .top, spacing: 0) { typeFilter }
             .navigationDestination(item: $personalCollectionID) { id in MobilePersonalCollectionView(id: id) }
             .navigationTitle("Search")
             .navigationBarTitleDisplayMode(.large)
+            .toolbar {
+                LineupToolbarItem(placement: .primaryAction) {
+                    MobileTVRemoteButton()
+                }
+            }
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always),
                         prompt: "Movies, series, channels, programs")
             #endif

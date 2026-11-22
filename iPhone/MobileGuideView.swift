@@ -636,6 +636,7 @@ struct MobileGuideView: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Search channels")
+                MobileTVRemoteButton()
                 MobileDropdownButton(isOpen: optionsOpen, label: "TV Guide options") {
                     setOptions(!optionsOpen)
                 }
@@ -1068,6 +1069,8 @@ struct MobileGuideView: View {
         playback.shutdown()
         playback = MobilePlaybackController()
         selectedStream = stream
+        playback.remoteHandoffTitle = stream.name
+        playback.remoteHandoffSubtitle = library.guidePrograms(for: stream).first(where: \.isLive)?.title
         playback.start(urls: library.playbackURLs(for: stream), channelID: stream.id)
         playback.loadCatchUpSource(for: stream, from: library)
     }
@@ -1235,6 +1238,9 @@ struct MobileGuideView: View {
         let program = programs.first { $0.start <= now && now < $0.end }
         let nextProgram = programs.filter { $0.start >= now }.min { $0.start < $1.start }
         let logoURL = stream.streamIcon.flatMap(URL.init(string:))
+        let verifiedQuality = ChannelQualityStore.shared.quality(
+            for: stream, serverURL: library.activeProfile?.serverURL, urls: library.playbackURLs(for: stream)
+        )
         let quality = LiveChannelQuality(name: stream.name).label?
             .split(separator: "·", maxSplits: 1).first.map(String.init)
         let isWatching = selectedStream?.id == stream.id
@@ -1327,7 +1333,9 @@ struct MobileGuideView: View {
                                     .background(Color(red: 0.24, green: 0.54, blue: 1.0).opacity(0.22), in: Capsule())
                             }
                         }
-                        if let quality {
+                        if let verifiedQuality {
+                            ChannelQualityBadges(quality: verifiedQuality, limit: 2)
+                        } else if let quality {
                             Text(quality.uppercased())
                                 .foregroundStyle(Color.white.opacity(0.76))
                                 .padding(.horizontal, 6)
