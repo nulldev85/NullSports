@@ -1,3 +1,4 @@
+import CoreGraphics
 import XCTest
 #if os(tvOS)
 @testable import Lineup
@@ -59,7 +60,14 @@ final class TVRemoteProtocolTests: XCTestCase {
                 url: "https://tv.example.com/live/u/p/101.m3u8",
                 isLive: true,
                 position: 0
-            )
+            ),
+            .navigate(.up),
+            .navigate(.down),
+            .navigate(.left),
+            .navigate(.right),
+            .navigate(.select),
+            .navigate(.holdSelect),
+            .navigate(.back)
         ]
 
         let encoder = JSONEncoder()
@@ -91,5 +99,54 @@ final class TVRemoteProtocolTests: XCTestCase {
         XCTAssertThrowsError(try TVRemoteWire.decodeFrameLength(zeroData)) { error in
             XCTAssertEqual(error as? TVRemoteWireError, .frameTooLarge)
         }
+    }
+
+    func testDirectionalFocusGeometryPicksAlignedNeighbors() {
+        // 2x3 grid of cards
+        let row1Col1 = TVRemoteFocusBox(id: 1, rect: CGRect(x: 100, y: 100, width: 200, height: 120))
+        let row1Col2 = TVRemoteFocusBox(id: 2, rect: CGRect(x: 340, y: 100, width: 200, height: 120))
+        let row1Col3 = TVRemoteFocusBox(id: 3, rect: CGRect(x: 580, y: 100, width: 200, height: 120))
+        let row2Col1 = TVRemoteFocusBox(id: 4, rect: CGRect(x: 100, y: 260, width: 200, height: 120))
+        let row2Col2 = TVRemoteFocusBox(id: 5, rect: CGRect(x: 340, y: 260, width: 200, height: 120))
+        let row2Col3 = TVRemoteFocusBox(id: 6, rect: CGRect(x: 580, y: 260, width: 200, height: 120))
+        let all = [row1Col1, row1Col2, row1Col3, row2Col1, row2Col2, row2Col3]
+
+        // Moving down from row 1 col 2 lands on row 2 col 2
+        XCTAssertEqual(
+            TVRemoteFocusGeometry.bestCandidate(
+                from: row1Col2.rect,
+                direction: .down,
+                in: all.filter { $0.id != 2 }
+            ),
+            5
+        )
+        // Moving right from row 1 col 1 lands on row 1 col 2
+        XCTAssertEqual(
+            TVRemoteFocusGeometry.bestCandidate(
+                from: row1Col1.rect,
+                direction: .right,
+                in: all.filter { $0.id != 1 }
+            ),
+            2
+        )
+        // Moving left from row 2 col 3 lands on row 2 col 2
+        XCTAssertEqual(
+            TVRemoteFocusGeometry.bestCandidate(
+                from: row2Col3.rect,
+                direction: .left,
+                in: all.filter { $0.id != 6 }
+            ),
+            5
+        )
+        // Moving up from top row finds nothing
+        XCTAssertNil(
+            TVRemoteFocusGeometry.bestCandidate(
+                from: row1Col2.rect,
+                direction: .up,
+                in: all.filter { $0.id != 2 }
+            )
+        )
+        // Nil current picks top-left item
+        XCTAssertEqual(TVRemoteFocusGeometry.bestCandidate(from: nil, direction: .down, in: all), 1)
     }
 }

@@ -825,7 +825,24 @@ struct PlayerView: View {
                     toggleStats: { if statsGame != nil { toggleStats() } },
                     switchEngine: { engine in controller.switchEngine(to: engine) },
                     lastChannel: { if let lastChannel { tune(lastChannel) } },
-                    closePlayer: { close(because: "Closed from iPhone remote") }
+                    closePlayer: { close(because: "Closed from iPhone remote") },
+                    back: {
+                        if playbackOptionsOpen {
+                            closePlaybackOptions()
+                        } else if episodesShown {
+                            closeEpisodes()
+                        } else if statsShown {
+                            closeStats()
+                        } else if controlsVisible && controller.error == nil {
+                            hideControls()
+                        } else {
+                            close(because: "Back pressed from iPhone remote")
+                        }
+                    },
+                    revealControls: { revealControls(focus: true) },
+                    hasVisibleOverlay: {
+                        controlsVisible || playbackOptionsOpen || episodesShown || statsShown || controller.error != nil
+                    }
                 ),
                 snapshot: remotePlayerSnapshot
             )
