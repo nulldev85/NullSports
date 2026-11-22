@@ -180,7 +180,7 @@ struct MobileAutoSyncChecks {
         precondition(AutoSyncTracker(clock: .none, margin: 0).needed == 2)
 
         // Sub-minute tenths/colon clocks in crunch time, without matching stats.
-        let crunch = [line("Q4 :42.8"), line("59.4"), line("45.2%"), line("98.5 MPH"), line("0.0")]
+        let crunch = [Self.line("Q4 :42.8"), Self.line("59.4"), Self.line("45.2%"), Self.line("98.5 MPH"), Self.line("0.0")]
         precondition(ScoreboardReader.clocks(in: crunch, maxMinutes: 20, allowSubMinute: false).isEmpty)
         precondition(ScoreboardReader.clocks(in: crunch, maxMinutes: 20, allowSubMinute: true) == [42, 59],
                      "Recognizes sub-minute clocks and rejects percentages, speeds, and 0.0")
