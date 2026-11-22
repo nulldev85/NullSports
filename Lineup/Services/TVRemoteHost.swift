@@ -46,6 +46,7 @@ struct TVRemotePlayerBridge {
     let revealControls: @MainActor () -> Void
     let toggleOptions: @MainActor () -> Void
     let hasVisibleOverlay: @MainActor () -> Bool
+    let navigateOverlay: @MainActor (MoveCommandDirection) -> Bool
 }
 
 /// Advertises this Apple TV over local Wi-Fi (`_lineup-remote._tcp`) while Lineup
@@ -60,6 +61,12 @@ final class TVRemoteHost {
         let select: @MainActor () -> Void
         let hold: (@MainActor () -> Void)?
         let move: (@MainActor (MoveCommandDirection) -> Bool)?
+    }
+
+    private struct ModalNavigator {
+        let id: UUID
+        let move: @MainActor (MoveCommandDirection) -> Bool
+        let select: @MainActor () -> Bool
     }
 
     var activeTab: Int = 0 {
@@ -82,6 +89,7 @@ final class TVRemoteHost {
     @ObservationIgnored private var playerBridge: TVRemotePlayerBridge?
     @ObservationIgnored private var playerSnapshot: TVRemotePlayerSnapshot?
     @ObservationIgnored private var focusedAction: FocusedAction?
+    @ObservationIgnored private var modalNavigator: ModalNavigator?
     @ObservationIgnored private var lastBroadcastAt: TimeInterval = 0
     @ObservationIgnored private var lastBroadcastState: TVRemoteState?
     @ObservationIgnored private var pendingHandoffTask: Task<Void, Never>?
@@ -100,6 +108,20 @@ final class TVRemoteHost {
     func unregisterFocusedAction(id: UUID) {
         if focusedAction?.id == id {
             focusedAction = nil
+        }
+    }
+
+    func registerModalNavigator(
+        id: UUID,
+        move: @escaping @MainActor (MoveCommandDirection) -> Bool,
+        select: @escaping @MainActor () -> Bool
+    ) {
+        modalNavigator = ModalNavigator(id: id, move: move, select: select)
+    }
+
+    func unregisterModalNavigator(id: UUID) {
+        if modalNavigator?.id == id {
+            modalNavigator = nil
         }
     }
 
@@ -340,6 +362,19 @@ final class TVRemoteHost {
     }
 
     private func handleNavigation(_ action: TVRemoteNavAction) {
+        if let modal = modalNavigator {
+            switch action {
+            case .up, .down, .left, .right:
+                if let dir = Self.moveDirection(for: action), modal.move(dir) {
+                    return
+                }
+            case .select:
+                if modal.select() { return }
+            case .back, .holdSelect:
+                break
+            }
+        }
+
         if let bridge = playerBridge {
             switch action {
             case .back:
@@ -350,16 +385,25 @@ final class TVRemoteHost {
                     bridge.seekBy(-15)
                     return
                 }
+                if bridge.navigateOverlay(.left) { return }
             case .right:
                 if !bridge.hasVisibleOverlay() {
                     bridge.seekBy(15)
                     return
                 }
-            case .up, .down:
+                if bridge.navigateOverlay(.right) { return }
+            case .up:
                 if !bridge.hasVisibleOverlay() {
                     bridge.revealControls()
                     return
                 }
+                if bridge.navigateOverlay(.up) { return }
+            case .down:
+                if !bridge.hasVisibleOverlay() {
+                    bridge.revealControls()
+                    return
+                }
+                if bridge.navigateOverlay(.down) { return }
             case .select:
                 if !bridge.hasVisibleOverlay() {
                     bridge.revealControls()

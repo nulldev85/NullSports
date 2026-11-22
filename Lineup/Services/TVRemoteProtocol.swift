@@ -89,28 +89,28 @@ enum TVRemoteFocusGeometry {
             switch direction {
             case .up:
                 primaryDelta = Double(current.midY - r.midY)
-                guard primaryDelta > 4, r.maxY <= current.maxY + 4 else { continue }
+                guard primaryDelta > 4, r.midY < current.minY + 4, r.maxY < current.maxY - 12 else { continue }
                 primaryGap = max(0, Double(current.minY - r.maxY))
                 secondaryGap = intervalGap(aMin: current.minX, aMax: current.maxX, bMin: r.minX, bMax: r.maxX)
                 centerDelta = abs(Double(r.midX - current.midX))
 
             case .down:
                 primaryDelta = Double(r.midY - current.midY)
-                guard primaryDelta > 4, r.minY >= current.minY - 4 else { continue }
+                guard primaryDelta > 4, r.midY > current.maxY - 4, r.minY > current.minY + 12 else { continue }
                 primaryGap = max(0, Double(r.minY - current.maxY))
                 secondaryGap = intervalGap(aMin: current.minX, aMax: current.maxX, bMin: r.minX, bMax: r.maxX)
                 centerDelta = abs(Double(r.midX - current.midX))
 
             case .left:
                 primaryDelta = Double(current.midX - r.midX)
-                guard primaryDelta > 4, r.maxX <= current.maxX + 4 else { continue }
+                guard primaryDelta > 4, r.midX < current.minX + 4, r.maxX < current.maxX - 12 else { continue }
                 primaryGap = max(0, Double(current.minX - r.maxX))
                 secondaryGap = intervalGap(aMin: current.minY, aMax: current.maxY, bMin: r.minY, bMax: r.maxY)
                 centerDelta = abs(Double(r.midY - current.midY))
 
             case .right:
                 primaryDelta = Double(r.midX - current.midX)
-                guard primaryDelta > 4, r.minX >= current.minX - 4 else { continue }
+                guard primaryDelta > 4, r.midX > current.maxX - 4, r.minX > current.minX + 12 else { continue }
                 primaryGap = max(0, Double(r.minX - current.maxX))
                 secondaryGap = intervalGap(aMin: current.minY, aMax: current.maxY, bMin: r.minY, bMax: r.maxY)
                 centerDelta = abs(Double(r.midY - current.midY))

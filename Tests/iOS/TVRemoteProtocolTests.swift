@@ -149,4 +149,32 @@ final class TVRemoteProtocolTests: XCTestCase {
         // Nil current picks top-left item
         XCTAssertEqual(TVRemoteFocusGeometry.bestCandidate(from: nil, direction: .down, in: all), 1)
     }
+
+    func testLiftedTabBarMovesDownToContentInsteadOfNeighborTab() {
+        // Focused tab is lifted upward by 5pt relative to sibling tabs on the same strip
+        let focusedTab = TVRemoteFocusBox(id: 1, rect: CGRect(x: 420, y: 17, width: 160, height: 54))
+        let siblingRight = TVRemoteFocusBox(id: 2, rect: CGRect(x: 600, y: 22, width: 160, height: 54))
+        let siblingLeft = TVRemoteFocusBox(id: 3, rect: CGRect(x: 240, y: 22, width: 160, height: 54))
+        let contentCard = TVRemoteFocusBox(id: 10, rect: CGRect(x: 400, y: 180, width: 220, height: 140))
+
+        // Pressing Down from lifted tab MUST go to content below, never jump to sibling tab
+        XCTAssertEqual(
+            TVRemoteFocusGeometry.bestCandidate(
+                from: focusedTab.rect,
+                direction: .down,
+                in: [siblingLeft, siblingRight, contentCard]
+            ),
+            10
+        )
+
+        // Pressing Right from lifted tab still moves to siblingRight
+        XCTAssertEqual(
+            TVRemoteFocusGeometry.bestCandidate(
+                from: focusedTab.rect,
+                direction: .right,
+                in: [siblingLeft, siblingRight, contentCard]
+            ),
+            2
+        )
+    }
 }
