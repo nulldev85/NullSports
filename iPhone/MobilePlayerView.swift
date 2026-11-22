@@ -282,8 +282,8 @@ struct MobilePlayerView: View {
     private func startPlayback() {
         controller.libraryTrackingEvent = onTrackingSample
         controller.isLive = isLive
-        controller.remoteHandoffTitle = synopsis?.title ?? name
-        controller.remoteHandoffSubtitle = synopsis?.subtitle
+        controller.remoteHandoffTitle = name
+        controller.remoteHandoffSubtitle = synopsis?.heading ?? synopsis?.detail
         controller.configureSiloPlayback(nativeSiloPlayback)
         controller.remembersTracks(forShow: isLive ? nil : trackMemoryShow)
         controller.start(urls: urls, initialPosition: isLive ? nil : initialPosition)
