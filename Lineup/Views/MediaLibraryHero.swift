@@ -224,7 +224,6 @@ struct MediaLibraryHero: View {
                         .frame(width: readableWidth, alignment: .center)
                         .shadow(color: .black.opacity(0.5), radius: 12, y: 4)
                     #else
-                    heroEyebrow(rank: min(index, max(0, items.count - 1)) + 1)
                     MobileFanartTitle(item: item, width: readableWidth,
                                       height: min(92, titleSize * 2.1), alignment: .center) {
                         Text(item.name)
@@ -387,21 +386,6 @@ struct MediaLibraryHero: View {
     #endif
 
     #if !os(tvOS)
-    private func heroEyebrow(rank: Int) -> some View {
-        HStack(spacing: 5) {
-            Circle()
-                .fill(LineupStyle.highlight)
-                .frame(width: 5, height: 5)
-            Text("\(catalog.title.uppercased()) · #\(rank)")
-                .font(.inter(9.5, .heavy)).tracking(0.8)
-                .foregroundStyle(Color.white.opacity(0.86))
-                .lineLimit(1)
-        }
-        .padding(.horizontal, 9).padding(.vertical, 4)
-        .background(Color.black.opacity(0.46), in: Capsule())
-        .overlay(Capsule().strokeBorder(Color.white.opacity(0.14), lineWidth: 0.7))
-    }
-
     private func phoneHeroActions(for item: MediaItem) -> some View {
         let isFav = item.isFavorite || media.isLocalFavorite(item)
         return HStack(spacing: 10) {
