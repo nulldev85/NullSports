@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import Network
 
@@ -35,6 +36,105 @@ enum TVRemoteProtocol {
 struct TVRemoteEngineOption: Codable, Equatable, Identifiable, Sendable {
     let id: String
     let title: String
+}
+
+/// Directional & button navigation inputs sent from the iPhone remote touchpad / controls.
+enum TVRemoteNavAction: String, Codable, Equatable, Sendable, CaseIterable {
+    case up
+    case down
+    case left
+    case right
+    case select
+    case holdSelect
+    case back
+}
+
+/// Pure focus-navigation geometry used on tvOS to pick the next focusable item
+/// in a requested direction (mirrors Apple's directional cone + overlap weighting).
+struct TVRemoteFocusBox: Equatable, Sendable {
+    let id: Int
+    let rect: CGRect
+}
+
+enum TVRemoteFocusGeometry {
+    static func bestCandidate(
+        from current: CGRect?,
+        direction: TVRemoteNavAction,
+        in candidates: [TVRemoteFocusBox]
+    ) -> Int? {
+        guard !candidates.isEmpty else { return nil }
+        guard let current else {
+            // Nothing focused yet: prefer top-left item on screen.
+            return candidates.min { lhs, rhs in
+                if abs(lhs.rect.minY - rhs.rect.minY) > 24 {
+                    return lhs.rect.minY < rhs.rect.minY
+                }
+                return lhs.rect.minX < rhs.rect.minX
+            }?.id
+        }
+
+        var bestID: Int?
+        var bestScore = Double.greatestFiniteMagnitude
+
+        for candidate in candidates {
+            let r = candidate.rect
+            guard r.width >= 2, r.height >= 2 else { continue }
+
+            let primaryDelta: Double
+            let primaryGap: Double
+            let secondaryGap: Double
+            let centerDelta: Double
+
+            switch direction {
+            case .up:
+                primaryDelta = Double(current.midY - r.midY)
+                guard primaryDelta > 4, r.maxY <= current.maxY + 4 else { continue }
+                primaryGap = max(0, Double(current.minY - r.maxY))
+                secondaryGap = intervalGap(aMin: current.minX, aMax: current.maxX, bMin: r.minX, bMax: r.maxX)
+                centerDelta = abs(Double(r.midX - current.midX))
+
+            case .down:
+                primaryDelta = Double(r.midY - current.midY)
+                guard primaryDelta > 4, r.minY >= current.minY - 4 else { continue }
+                primaryGap = max(0, Double(r.minY - current.maxY))
+                secondaryGap = intervalGap(aMin: current.minX, aMax: current.maxX, bMin: r.minX, bMax: r.maxX)
+                centerDelta = abs(Double(r.midX - current.midX))
+
+            case .left:
+                primaryDelta = Double(current.midX - r.midX)
+                guard primaryDelta > 4, r.maxX <= current.maxX + 4 else { continue }
+                primaryGap = max(0, Double(current.minX - r.maxX))
+                secondaryGap = intervalGap(aMin: current.minY, aMax: current.maxY, bMin: r.minY, bMax: r.maxY)
+                centerDelta = abs(Double(r.midY - current.midY))
+
+            case .right:
+                primaryDelta = Double(r.midX - current.midX)
+                guard primaryDelta > 4, r.minX >= current.minX - 4 else { continue }
+                primaryGap = max(0, Double(r.minX - current.maxX))
+                secondaryGap = intervalGap(aMin: current.minY, aMax: current.maxY, bMin: r.minY, bMax: r.maxY)
+                centerDelta = abs(Double(r.midY - current.midY))
+
+            case .select, .holdSelect, .back:
+                return nil
+            }
+
+            // Strongly prefer items aligned with the current row/column (secondaryGap == 0),
+            // breaking ties by nearest primary edge and center alignment.
+            let score = primaryGap * 1.15 + primaryDelta * 0.25 + secondaryGap * 3.8 + centerDelta * 0.18
+            if score < bestScore {
+                bestScore = score
+                bestID = candidate.id
+            }
+        }
+
+        return bestID
+    }
+
+    private static func intervalGap(aMin: CGFloat, aMax: CGFloat, bMin: CGFloat, bMax: CGFloat) -> Double {
+        if aMax < bMin { return Double(bMin - aMax) }
+        if bMax < aMin { return Double(aMin - bMax) }
+        return 0
+    }
 }
 
 /// Live snapshot pushed from Apple TV to connected iPhone remotes.
@@ -110,6 +210,7 @@ enum TVRemoteCommand: Codable, Equatable, Sendable {
     case setSearchQuery(String)
     case tuneFavorite(streamID: Int, name: String, url: String)
     case handoff(title: String, subtitle: String?, url: String, isLive: Bool, position: Double)
+    case navigate(TVRemoteNavAction)
 }
 
 enum TVRemoteWireError: Error, Equatable {

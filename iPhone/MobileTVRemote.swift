@@ -110,12 +110,14 @@ final class MobileTVRemoteClient {
         if isPresented { connectIfNeeded() }
     }
 
-    func send(_ command: TVRemoteCommand) {
+    func send(_ command: TVRemoteCommand, haptic: UIImpactFeedbackGenerator.FeedbackStyle? = .light) {
         guard let connection, isConnected else {
             connectIfNeeded()
             return
         }
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        if let haptic {
+            UIImpactFeedbackGenerator(style: haptic).impactOccurred()
+        }
         TVRemoteWire.send(command, on: connection) { [weak self] error in
             if error != nil {
                 Task { @MainActor [weak self] in

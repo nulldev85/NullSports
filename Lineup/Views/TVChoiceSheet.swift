@@ -50,6 +50,12 @@ extension View {
         modifier(TVSelectActionModifier(action: action))
     }
 
+    /// Registers a focused tvOS control's Select and optional Hold actions with
+    /// the iPhone remote so tapping/holding the remote touchpad triggers it cleanly.
+    func tvRemoteTrackFocus(_ isFocused: Bool, select: @escaping () -> Void) -> some View {
+        modifier(TVRemoteFocusTrackingModifier(isFocused: isFocused, select: select))
+    }
+
     /// The app's own sheet of choices on the television, in place of the
     /// system's alert and action sheet, which draw in tvOS's own chrome and
     /// type: a panel over the dimmed screen with a coloured tile, the
@@ -181,28 +187,64 @@ private extension EnvironmentValues {
     }
 }
 
+private struct TVRemoteFocusTrackingModifier: ViewModifier {
+    @Environment(\.tvHoldAction) private var hold
+    @State private var token = UUID()
+    let isFocused: Bool
+    let select: () -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: isFocused, initial: true) { _, focused in
+                if focused {
+                    TVRemoteHost.shared.registerFocusedAction(id: token, select: select, hold: hold?.perform)
+                } else {
+                    TVRemoteHost.shared.unregisterFocusedAction(id: token)
+                }
+            }
+            .onDisappear {
+                TVRemoteHost.shared.unregisterFocusedAction(id: token)
+            }
+    }
+}
+
 private struct TVSelectActionModifier: ViewModifier {
     @Environment(\.tvHoldAction) private var hold
+    @Environment(\.isFocused) private var isFocused
+    @State private var token = UUID()
     let action: () -> Void
 
     @ViewBuilder
     func body(content: Content) -> some View {
-        if let hold {
-            content.highPriorityGesture(
-                // tvOS has a duration-only initializer for remote presses;
-                // the touch-distance overload is unavailable on this platform.
-                LongPressGesture(minimumDuration: 0.5)
-                    .exclusively(before: TapGesture())
-                    .onEnded { press in
-                        switch press {
-                        case .first(true): hold.perform()
-                        case .second: action()
-                        default: break
+        Group {
+            if let hold {
+                content.highPriorityGesture(
+                    // tvOS has a duration-only initializer for remote presses;
+                    // the touch-distance overload is unavailable on this platform.
+                    LongPressGesture(minimumDuration: 0.5)
+                        .exclusively(before: TapGesture())
+                        .onEnded { press in
+                            switch press {
+                            case .first(true): hold.perform()
+                            case .second: action()
+                            default: break
+                            }
                         }
-                    }
-            )
-        } else {
-            content.onTapGesture(perform: action)
+                )
+            } else {
+                content.onTapGesture(perform: action)
+            }
+        }
+        .accessibilityAction { action() }
+        .onChange(of: isFocused) { _, focused in
+            if focused {
+                TVRemoteHost.shared.registerFocusedAction(id: token, select: action, hold: hold?.perform)
+            } else {
+                TVRemoteHost.shared.unregisterFocusedAction(id: token)
+            }
+        }
+        .onDisappear {
+            TVRemoteHost.shared.unregisterFocusedAction(id: token)
         }
     }
 }

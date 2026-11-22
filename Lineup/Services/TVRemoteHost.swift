@@ -41,6 +41,9 @@ struct TVRemotePlayerBridge {
     let switchEngine: @MainActor (TVPlaybackEngine) -> Void
     let lastChannel: @MainActor () -> Void
     let closePlayer: @MainActor () -> Void
+    let back: @MainActor () -> Void
+    let revealControls: @MainActor () -> Void
+    let hasVisibleOverlay: @MainActor () -> Bool
 }
 
 /// Advertises this Apple TV over local Wi-Fi (`_lineup-remote._tcp`) while Lineup
@@ -50,6 +53,12 @@ struct TVRemotePlayerBridge {
 final class TVRemoteHost {
     static let shared = TVRemoteHost()
 
+    private struct FocusedAction {
+        let id: UUID
+        let select: @MainActor () -> Void
+        let hold: (@MainActor () -> Void)?
+    }
+
     var activeTab: Int = 0 {
         didSet { if activeTab != oldValue { broadcastState(force: true) } }
     }
@@ -58,6 +67,7 @@ final class TVRemoteHost {
     }
 
     @ObservationIgnored var onSelectTab: (@MainActor (Int) -> Void)?
+    @ObservationIgnored var onBackToTabs: (@MainActor () -> Void)?
     @ObservationIgnored var onSearchQuery: (@MainActor (String) -> Void)?
     @ObservationIgnored var onHandoff: (@MainActor (TVRemoteHandoffRequest) -> Void)?
     @ObservationIgnored var onTuneFavorite: (@MainActor (Int, String, URL) -> Void)?
@@ -68,11 +78,26 @@ final class TVRemoteHost {
     @ObservationIgnored private var activePlayerID: UUID?
     @ObservationIgnored private var playerBridge: TVRemotePlayerBridge?
     @ObservationIgnored private var playerSnapshot: TVRemotePlayerSnapshot?
+    @ObservationIgnored private var focusedAction: FocusedAction?
     @ObservationIgnored private var lastBroadcastAt: TimeInterval = 0
     @ObservationIgnored private var lastBroadcastState: TVRemoteState?
     @ObservationIgnored private var pendingHandoffTask: Task<Void, Never>?
 
     private init() {}
+
+    func registerFocusedAction(
+        id: UUID,
+        select: @escaping @MainActor () -> Void,
+        hold: (@MainActor () -> Void)? = nil
+    ) {
+        focusedAction = FocusedAction(id: id, select: select, hold: hold)
+    }
+
+    func unregisterFocusedAction(id: UUID) {
+        if focusedAction?.id == id {
+            focusedAction = nil
+        }
+    }
 
     func start() {
         guard listener == nil else { return }
@@ -296,6 +321,55 @@ final class TVRemoteHost {
             scheduleLaunch { [weak self] in
                 self?.onHandoff?(request)
             }
+        case .navigate(let navAction):
+            handleNavigation(navAction)
+        }
+    }
+
+    private func handleNavigation(_ action: TVRemoteNavAction) {
+        if let bridge = playerBridge {
+            switch action {
+            case .back:
+                bridge.back()
+                return
+            case .left:
+                if !bridge.hasVisibleOverlay() {
+                    bridge.seekBy(-15)
+                    return
+                }
+            case .right:
+                if !bridge.hasVisibleOverlay() {
+                    bridge.seekBy(15)
+                    return
+                }
+            case .up, .down:
+                if !bridge.hasVisibleOverlay() {
+                    bridge.revealControls()
+                    return
+                }
+            case .select:
+                if !bridge.hasVisibleOverlay() {
+                    bridge.revealControls()
+                    return
+                }
+            case .holdSelect:
+                break
+            }
+        }
+
+        switch action {
+        case .up, .down, .left, .right:
+            TVRemoteNavigator.moveFocus(action)
+        case .select:
+            TVRemoteNavigator.activateFocusedItem { [weak self] in
+                guard let action = self?.focusedAction?.select else { return false }
+                action()
+                return true
+            }
+        case .holdSelect:
+            focusedAction?.hold?()
+        case .back:
+            TVRemoteNavigator.performBack(onBackToTabs: onBackToTabs)
         }
     }
 

@@ -224,6 +224,7 @@ private struct TVTabStrip: View {
                     .focused(focus, equals: tab.tag)
                     .focusEffectDisabled()
                     .tvSelectAction { choose(tab.tag) }
+                    .tvRemoteTrackFocus(focused, select: { choose(tab.tag) })
                     .scaleEffect(focused ? 1.10 : 1)
                     .offset(y: focused ? -5 : 0)
                     .lineupShadow(.lifted, on: focused)
@@ -369,6 +370,9 @@ struct MainView: View {
             host.onSelectTab = { tag in
                 remoteHandoff = nil
                 selectedTab = tag
+            }
+            host.onBackToTabs = {
+                tabFocus = selectedTab
             }
             host.onHandoff = { request in
                 remoteHandoff = request
