@@ -203,6 +203,8 @@ targets:
       - Tests/iOS/MDBListTrackingTests.swift
       - Tests/iOS/UFCScheduleTests.swift
       - Tests/iOS/DeviceSetupTests.swift
+      - Tests/iOS/ChannelQualityStoreTests.swift
+      - Tests/iOS/TVRemoteProtocolTests.swift
     dependencies:
       - target: Lineup
     settings:

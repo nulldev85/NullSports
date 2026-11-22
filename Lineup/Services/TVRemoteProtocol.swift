@@ -1,0 +1,199 @@
+import Foundation
+import Network
+
+/// Shared local-network protocol for controlling Lineup on Apple TV from Lineup on iPhone.
+enum TVRemoteProtocol {
+    static let serviceType = "_lineup-remote._tcp"
+    static let maxFrameBytes = 256 * 1024
+
+    /// Only allow HTTP/HTTPS playback URLs from the local network remote.
+    static func allowedStreamURL(from raw: String) -> URL? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              let url = URL(string: trimmed),
+              let scheme = url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https",
+              let host = url.host,
+              !host.isEmpty else {
+            return nil
+        }
+        return url
+    }
+
+    static func tabTitle(for tag: Int) -> String {
+        switch tag {
+        case 0: "Sports"
+        case 1: "TV Guide"
+        case 2: "Library"
+        case 4: "Search"
+        case 3: "Settings"
+        default: "Lineup"
+        }
+    }
+}
+
+struct TVRemoteEngineOption: Codable, Equatable, Identifiable, Sendable {
+    let id: String
+    let title: String
+}
+
+/// Live snapshot pushed from Apple TV to connected iPhone remotes.
+struct TVRemoteState: Codable, Equatable, Sendable {
+    var tvName: String
+    var activeTab: Int
+    var isPlayerOpen: Bool
+    var isPlaying: Bool
+    var isLive: Bool
+    var isMuted: Bool
+    var title: String?
+    var subtitle: String?
+    var elapsed: Double
+    var duration: Double
+    var engine: String?
+    var engineTitle: String?
+    var availableEngines: [TVRemoteEngineOption]
+    var statsAvailable: Bool
+    var statsShown: Bool
+    var lastChannelName: String?
+    var searchQuery: String
+
+    init(
+        tvName: String = "Apple TV",
+        activeTab: Int = 0,
+        isPlayerOpen: Bool = false,
+        isPlaying: Bool = false,
+        isLive: Bool = true,
+        isMuted: Bool = false,
+        title: String? = nil,
+        subtitle: String? = nil,
+        elapsed: Double = 0,
+        duration: Double = 0,
+        engine: String? = nil,
+        engineTitle: String? = nil,
+        availableEngines: [TVRemoteEngineOption] = [],
+        statsAvailable: Bool = false,
+        statsShown: Bool = false,
+        lastChannelName: String? = nil,
+        searchQuery: String = ""
+    ) {
+        self.tvName = tvName
+        self.activeTab = activeTab
+        self.isPlayerOpen = isPlayerOpen
+        self.isPlaying = isPlaying
+        self.isLive = isLive
+        self.isMuted = isMuted
+        self.title = title
+        self.subtitle = subtitle
+        self.elapsed = elapsed
+        self.duration = duration
+        self.engine = engine
+        self.engineTitle = engineTitle
+        self.availableEngines = availableEngines
+        self.statsAvailable = statsAvailable
+        self.statsShown = statsShown
+        self.lastChannelName = lastChannelName
+        self.searchQuery = searchQuery
+    }
+}
+
+/// Commands sent from iPhone Remote sheet to Apple TV.
+enum TVRemoteCommand: Codable, Equatable, Sendable {
+    case playPause
+    case seekBy(Double)
+    case goLive
+    case toggleMute
+    case toggleStats
+    case switchEngine(String)
+    case lastChannel
+    case closePlayer
+    case selectTab(Int)
+    case setSearchQuery(String)
+    case tuneFavorite(streamID: Int, name: String, url: String)
+    case handoff(title: String, subtitle: String?, url: String, isLive: Bool, position: Double)
+}
+
+enum TVRemoteWireError: Error, Equatable {
+    case frameTooLarge
+    case closed
+    case malformedHeader
+}
+
+/// Length-prefixed (4-byte big-endian UInt32) JSON framing over a local TCP NWConnection.
+enum TVRemoteWire {
+    static func encodeFrame(_ payload: Data) throws -> Data {
+        guard payload.count <= TVRemoteProtocol.maxFrameBytes else {
+            throw TVRemoteWireError.frameTooLarge
+        }
+        var length = UInt32(payload.count).bigEndian
+        var frame = Data(bytes: &length, count: 4)
+        frame.append(payload)
+        return frame
+    }
+
+    static func decodeFrameLength(_ header: Data) throws -> Int {
+        guard header.count == 4 else { throw TVRemoteWireError.malformedHeader }
+        var raw: UInt32 = 0
+        _ = withUnsafeMutableBytes(of: &raw) { header.copyBytes(to: $0) }
+        let count = Int(UInt32(bigEndian: raw))
+        guard count > 0, count <= TVRemoteProtocol.maxFrameBytes else {
+            throw TVRemoteWireError.frameTooLarge
+        }
+        return count
+    }
+
+    static func send<T: Encodable>(
+        _ value: T,
+        on connection: NWConnection,
+        completion: (@Sendable (Error?) -> Void)? = nil
+    ) {
+        do {
+            let payload = try JSONEncoder().encode(value)
+            let frame = try encodeFrame(payload)
+            connection.send(content: frame, completion: .contentProcessed { error in
+                completion?(error)
+            })
+        } catch {
+            completion?(error)
+        }
+    }
+
+    static func receiveNext<T: Decodable & Sendable>(
+        _ type: T.Type,
+        on connection: NWConnection,
+        handler: @escaping @Sendable (Result<T, Error>) -> Void
+    ) {
+        connection.receive(minimumIncompleteLength: 4, maximumLength: 4) { data, _, isComplete, error in
+            if let error {
+                handler(.failure(error))
+                return
+            }
+            guard let data, data.count == 4 else {
+                handler(.failure(isComplete ? TVRemoteWireError.closed : TVRemoteWireError.malformedHeader))
+                return
+            }
+            let length: Int
+            do {
+                length = try decodeFrameLength(data)
+            } catch {
+                handler(.failure(error))
+                return
+            }
+            connection.receive(minimumIncompleteLength: length, maximumLength: length) { body, _, bodyComplete, bodyError in
+                if let bodyError {
+                    handler(.failure(bodyError))
+                    return
+                }
+                guard let body, body.count == length else {
+                    handler(.failure(bodyComplete ? TVRemoteWireError.closed : TVRemoteWireError.malformedHeader))
+                    return
+                }
+                do {
+                    let decoded = try JSONDecoder().decode(T.self, from: body)
+                    handler(.success(decoded))
+                } catch {
+                    handler(.failure(error))
+                }
+            }
+        }
+    }
+}

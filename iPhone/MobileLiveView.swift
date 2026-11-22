@@ -599,19 +599,22 @@ struct MobileLiveView: View {
                 }
             }
             Spacer(minLength: 8)
-            HStack(spacing: 6) {
-                if hasLive {
-                    MobileLiveDot()
-                } else {
-                    Circle().fill(LineupStyle.secondary.opacity(0.68)).frame(width: 5, height: 5)
+            HStack(spacing: 8) {
+                MobileTVRemoteButton()
+                HStack(spacing: 6) {
+                    if hasLive {
+                        MobileLiveDot()
+                    } else {
+                        Circle().fill(LineupStyle.secondary.opacity(0.68)).frame(width: 5, height: 5)
+                    }
+                    Text(hasLive ? "\(liveCount) LIVE" : "\(slate.all.count) \(league?.isRacing == true ? "EVENTS" : "MATCHUPS")")
+                        .font(.inter(10.5, .heavy)).tracking(0.8)
                 }
-                Text(hasLive ? "\(liveCount) LIVE" : "\(slate.all.count) \(league?.isRacing == true ? "EVENTS" : "MATCHUPS")")
-                    .font(.inter(10.5, .heavy)).tracking(0.8)
+                .foregroundStyle(hasLive ? LineupStyle.liveStatus : LineupStyle.secondary.opacity(0.82))
+                .padding(.horizontal, 10).padding(.vertical, 6)
+                .background(hasLive ? LineupStyle.liveStatus.opacity(0.14) : Color.white.opacity(0.06), in: Capsule())
+                .overlay(Capsule().strokeBorder(hasLive ? LineupStyle.liveStatus.opacity(0.32) : Color.white.opacity(0.09), lineWidth: 0.8))
             }
-            .foregroundStyle(hasLive ? LineupStyle.liveStatus : LineupStyle.secondary.opacity(0.82))
-            .padding(.horizontal, 10).padding(.vertical, 6)
-            .background(hasLive ? LineupStyle.liveStatus.opacity(0.14) : Color.white.opacity(0.06), in: Capsule())
-            .overlay(Capsule().strokeBorder(hasLive ? LineupStyle.liveStatus.opacity(0.32) : Color.white.opacity(0.09), lineWidth: 0.8))
         }
         .padding(.horizontal, 20).padding(.bottom, 14)
         .frame(height: Self.mastheadHeight, alignment: .bottom)
@@ -1042,6 +1045,8 @@ struct MobileLiveView: View {
         // it the controller retries this channel's own URLs and stops, which is
         // the right behaviour for plain channel playback.
         if let game { playback.failover = failoverContext(for: game) }
+        playback.remoteHandoffTitle = game?.matchupLine ?? stream.name
+        playback.remoteHandoffSubtitle = game != nil ? stream.name : nil
         playback.start(urls: library.playbackURLs(for: stream), channelID: stream.id)
         playback.loadCatchUpSource(for: stream, from: library)
     }
