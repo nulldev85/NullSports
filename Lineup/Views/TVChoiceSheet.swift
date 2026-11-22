@@ -50,10 +50,14 @@ extension View {
         modifier(TVSelectActionModifier(action: action))
     }
 
-    /// Registers a focused tvOS control's Select and optional Hold actions with
-    /// the iPhone remote so tapping/holding the remote touchpad triggers it cleanly.
-    func tvRemoteTrackFocus(_ isFocused: Bool, select: @escaping () -> Void) -> some View {
-        modifier(TVRemoteFocusTrackingModifier(isFocused: isFocused, select: select))
+    /// Registers a focused tvOS control's Select, optional Hold, and optional custom Move
+    /// actions with the iPhone remote so tapping/swiping the clickpad drives it cleanly.
+    func tvRemoteTrackFocus(
+        _ isFocused: Bool,
+        select: @escaping () -> Void,
+        move: ((MoveCommandDirection) -> Bool)? = nil
+    ) -> some View {
+        modifier(TVRemoteFocusTrackingModifier(isFocused: isFocused, select: select, move: move))
     }
 
     /// The app's own sheet of choices on the television, in place of the
@@ -192,12 +196,18 @@ private struct TVRemoteFocusTrackingModifier: ViewModifier {
     @State private var token = UUID()
     let isFocused: Bool
     let select: () -> Void
+    let move: ((MoveCommandDirection) -> Bool)?
 
     func body(content: Content) -> some View {
         content
             .onChange(of: isFocused, initial: true) { _, focused in
                 if focused {
-                    TVRemoteHost.shared.registerFocusedAction(id: token, select: select, hold: hold?.perform)
+                    TVRemoteHost.shared.registerFocusedAction(
+                        id: token,
+                        select: select,
+                        hold: hold?.perform,
+                        move: move
+                    )
                 } else {
                     TVRemoteHost.shared.unregisterFocusedAction(id: token)
                 }
@@ -210,8 +220,6 @@ private struct TVRemoteFocusTrackingModifier: ViewModifier {
 
 private struct TVSelectActionModifier: ViewModifier {
     @Environment(\.tvHoldAction) private var hold
-    @Environment(\.isFocused) private var isFocused
-    @State private var token = UUID()
     let action: () -> Void
 
     @ViewBuilder
@@ -236,16 +244,6 @@ private struct TVSelectActionModifier: ViewModifier {
             }
         }
         .accessibilityAction { action() }
-        .onChange(of: isFocused) { _, focused in
-            if focused {
-                TVRemoteHost.shared.registerFocusedAction(id: token, select: action, hold: hold?.perform)
-            } else {
-                TVRemoteHost.shared.unregisterFocusedAction(id: token)
-            }
-        }
-        .onDisappear {
-            TVRemoteHost.shared.unregisterFocusedAction(id: token)
-        }
     }
 }
 

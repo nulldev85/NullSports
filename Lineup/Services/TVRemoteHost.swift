@@ -2,6 +2,7 @@
 import Foundation
 import Network
 import Observation
+import SwiftUI
 import UIKit
 
 /// Stream handoff or favorite tune requested by Lineup on iPhone.
@@ -58,6 +59,7 @@ final class TVRemoteHost {
         let id: UUID
         let select: @MainActor () -> Void
         let hold: (@MainActor () -> Void)?
+        let move: (@MainActor (MoveCommandDirection) -> Bool)?
     }
 
     var activeTab: Int = 0 {
@@ -89,9 +91,10 @@ final class TVRemoteHost {
     func registerFocusedAction(
         id: UUID,
         select: @escaping @MainActor () -> Void,
-        hold: (@MainActor () -> Void)? = nil
+        hold: (@MainActor () -> Void)? = nil,
+        move: (@MainActor (MoveCommandDirection) -> Bool)? = nil
     ) {
-        focusedAction = FocusedAction(id: id, select: select, hold: hold)
+        focusedAction = FocusedAction(id: id, select: select, hold: hold, move: move)
     }
 
     func unregisterFocusedAction(id: UUID) {
@@ -308,6 +311,10 @@ final class TVRemoteHost {
             searchQuery = query
             onSelectTab?(4)
             onSearchQuery?(query)
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(80))
+                TVRemoteNavigator.applySearchText(query)
+            }
         case .tuneFavorite(let streamID, let name, let rawURL):
             guard let url = TVRemoteProtocol.allowedStreamURL(from: rawURL) else { return }
             scheduleLaunch { [weak self] in
@@ -366,6 +373,9 @@ final class TVRemoteHost {
 
         switch action {
         case .up, .down, .left, .right:
+            if let move = focusedAction?.move, let dir = Self.moveDirection(for: action), move(dir) {
+                return
+            }
             TVRemoteNavigator.moveFocus(action)
         case .select:
             TVRemoteNavigator.activateFocusedItem { [weak self] in
@@ -377,6 +387,16 @@ final class TVRemoteHost {
             focusedAction?.hold?()
         case .back:
             TVRemoteNavigator.performBack(onBackToTabs: onBackToTabs)
+        }
+    }
+
+    private static func moveDirection(for action: TVRemoteNavAction) -> MoveCommandDirection? {
+        switch action {
+        case .up: .up
+        case .down: .down
+        case .left: .left
+        case .right: .right
+        default: nil
         }
     }
 

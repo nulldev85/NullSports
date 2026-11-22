@@ -1,9 +1,65 @@
 #if os(tvOS)
+import SwiftUI
 import UIKit
 
+/// Root focus host protocol allowing `TVRemoteNavigator` to redirect `UIFocusSystem`
+/// programmatically through a valid ancestor `UIFocusEnvironment` using 100% public UIKit APIs.
+@MainActor
+protocol TVRemoteFocusHost: UIViewController {
+    var pendingRemoteFocusTarget: (any UIFocusEnvironment)? { get set }
+}
+
+@MainActor
+final class TVRemoteFocusBridge {
+    static let shared = TVRemoteFocusBridge()
+    weak var activeHost: (any TVRemoteFocusHost)?
+    private init() {}
+}
+
+@MainActor
+final class TVRemoteFocusHostController<Content: View>: UIHostingController<Content>, TVRemoteFocusHost {
+    weak var pendingRemoteFocusTarget: (any UIFocusEnvironment)?
+
+    override var preferredFocusEnvironments: [any UIFocusEnvironment] {
+        if let target = pendingRemoteFocusTarget {
+            return [target]
+        }
+        return super.preferredFocusEnvironments
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        TVRemoteFocusBridge.shared.activeHost = self
+    }
+}
+
+/// Hosts Lineup's tvOS root SwiftUI view inside a `UIHostingController` subclass so
+/// `UIFocusSystem.requestFocusUpdate(to:)` can legally redirect focus to any item
+/// inside the app hierarchy.
+struct TVRemoteFocusRoot<Content: View>: UIViewControllerRepresentable {
+    let content: Content
+
+    init(@ViewBuilder content: () -> Content) {
+        self.content = content()
+    }
+
+    func makeUIViewController(context: Context) -> TVRemoteFocusHostController<Content> {
+        let controller = TVRemoteFocusHostController(rootView: content)
+        controller.view.backgroundColor = .clear
+        TVRemoteFocusBridge.shared.activeHost = controller
+        return controller
+    }
+
+    func updateUIViewController(_ uiViewController: TVRemoteFocusHostController<Content>, context: Context) {
+        uiViewController.rootView = content
+        TVRemoteFocusBridge.shared.activeHost = uiViewController
+    }
+}
+
 /// Public-API tvOS focus & navigation engine driven by commands from the iPhone remote.
-/// Uses `UIFocusSystem`, `UIFocusItemContainer`, `UIScrollView`, and `UINavigationController`
-/// directly so directional movement, selection, hold-menu, and back work across SwiftUI & UIKit.
+/// Uses `TVRemoteFocusHost` (`preferredFocusEnvironments`) + `UIFocusSystem.requestFocusUpdate(to:)`
+/// on an ancestor environment (as required by UIKit), plus `UIFocusItemContainer`, `UIScrollView`,
+/// `UINavigationController`, and UIKit control activation.
 @MainActor
 enum TVRemoteNavigator {
     private struct DiscoveredItem {
@@ -11,10 +67,11 @@ enum TVRemoteNavigator {
         let rect: CGRect
     }
 
-    static func moveFocus(_ direction: TVRemoteNavAction) {
-        guard let window = activeKeyWindow(),
+    @discardableResult
+    static func moveFocus(_ direction: TVRemoteNavAction, in explicitWindow: UIWindow? = nil) -> Bool {
+        guard let window = explicitWindow ?? activeKeyWindow(),
               let focusSystem = UIFocusSystem(for: window),
-              let rootVC = window.rootViewController else { return }
+              let rootVC = window.rootViewController else { return false }
 
         let topVC = topmostViewController(from: rootVC)
         let currentItem = focusSystem.focusedItem
@@ -28,7 +85,7 @@ enum TVRemoteNavigator {
             currentRect: currentRect,
             direction: direction
         ) {
-            return
+            return true
         }
 
         // No candidate was materialized yet in this direction — nudge any enclosing
@@ -48,38 +105,46 @@ enum TVRemoteNavigator {
                     direction: direction
                 )
             }
+            return true
         }
+        return false
     }
 
-    static func activateFocusedItem(registeredSelect: () -> Bool) {
-        if registeredSelect() { return }
+    @discardableResult
+    static func activateFocusedItem(
+        in explicitWindow: UIWindow? = nil,
+        registeredSelect: () -> Bool
+    ) -> Bool {
+        if registeredSelect() { return true }
 
-        guard let window = activeKeyWindow(),
+        guard let window = explicitWindow ?? activeKeyWindow(),
               let focusSystem = UIFocusSystem(for: window),
-              let current = focusSystem.focusedItem else { return }
+              let current = focusSystem.focusedItem else { return false }
 
         if let control = current as? UIControl, control.isEnabled {
             control.sendActions(for: .primaryActionTriggered)
-            return
+            return true
         }
         if let textField = current as? UITextField {
             textField.becomeFirstResponder()
-            return
+            return true
         }
         if let searchBar = current as? UISearchBar {
             searchBar.becomeFirstResponder()
-            return
+            return true
         }
         if let view = current as? UIView {
-            if view.accessibilityActivate() { return }
+            if activateEnclosingCell(for: view) { return true }
             if let control = firstControl(in: view), control.isEnabled {
                 control.sendActions(for: .primaryActionTriggered)
-                return
+                return true
             }
+            if view.accessibilityActivate() { return true }
         }
         if let object = current as? NSObject {
-            _ = object.accessibilityActivate()
+            return object.accessibilityActivate()
         }
+        return false
     }
 
     static func performBack(onBackToTabs: (() -> Void)?) {
@@ -107,7 +172,18 @@ enum TVRemoteNavigator {
         onBackToTabs?()
     }
 
-    // MARK: - Focus Tree Discovery
+    /// Keeps tvOS's visible `UISearchBar` synchronized when text arrives from the iPhone remote keyboard.
+    static func applySearchText(_ text: String) {
+        guard let window = activeKeyWindow() else { return }
+        for bar in findSearchBars(in: window) where !bar.isHidden && bar.alpha > 0.01 {
+            if bar.text != text {
+                bar.text = text
+                bar.delegate?.searchBar?(bar, textDidChange: text)
+            }
+        }
+    }
+
+    // MARK: - Focus Tree Discovery & Redirection
 
     private static func moveWithinVisibleTree(
         rootView: UIView,
@@ -129,7 +205,7 @@ enum TVRemoteNavigator {
 
         let target = candidates[bestIndex]
 
-        // Ensure target is scrolled into view if it lives inside a UIScrollView
+        // Ensure target is scrolled into view if it lives inside a UIScrollView.
         if let view = target.item as? UIView, let scrollView = nearestScrollView(containing: view) {
             let localRect = scrollView.convert(target.rect, from: window)
             if !scrollView.bounds.contains(localRect) {
@@ -137,11 +213,56 @@ enum TVRemoteNavigator {
             }
         }
 
-        focusSystem.requestFocusUpdate(to: target.item)
-        focusSystem.updateFocusIfNeeded()
-        let afterID = focusSystem.focusedItem.map { ObjectIdentifier($0 as AnyObject) }
         let beforeID = currentItem.map { ObjectIdentifier($0 as AnyObject) }
+
+        // UIKit ONLY honors `requestFocusUpdate(to:)` when the passed environment
+        // CONTAINS the currently focused item. Route through our ancestor focus host!
+        if let host = resolveFocusHost(in: window, currentItem: currentItem) {
+            host.pendingRemoteFocusTarget = target.item
+            focusSystem.requestFocusUpdate(to: host)
+            focusSystem.updateFocusIfNeeded()
+            host.pendingRemoteFocusTarget = nil
+        } else {
+            focusSystem.requestFocusUpdate(to: target.item)
+            focusSystem.updateFocusIfNeeded()
+        }
+
+        let afterID = focusSystem.focusedItem.map { ObjectIdentifier($0 as AnyObject) }
         return afterID != beforeID
+    }
+
+    private static func resolveFocusHost(
+        in window: UIWindow,
+        currentItem: (any UIFocusItem)?
+    ) -> (any TVRemoteFocusHost)? {
+        if let current = currentItem {
+            var env: (any UIFocusEnvironment)? = current
+            while let candidate = env {
+                if let host = candidate as? (any TVRemoteFocusHost) {
+                    return host
+                }
+                env = candidate.parentFocusEnvironment
+            }
+        }
+        if let rootHost = window.rootViewController as? (any TVRemoteFocusHost) {
+            return rootHost
+        }
+        if let childHost = findFocusHost(in: window.rootViewController) {
+            return childHost
+        }
+        if let active = TVRemoteFocusBridge.shared.activeHost, active.viewIfLoaded?.window === window {
+            return active
+        }
+        return nil
+    }
+
+    private static func findFocusHost(in controller: UIViewController?) -> (any TVRemoteFocusHost)? {
+        guard let controller else { return nil }
+        if let host = controller as? (any TVRemoteFocusHost) { return host }
+        for child in controller.children {
+            if let found = findFocusHost(in: child) { return found }
+        }
+        return nil
     }
 
     private static func discoverFocusableItems(
@@ -211,7 +332,44 @@ enum TVRemoteNavigator {
         return nil
     }
 
-    // MARK: - Scroll & Controller Helpers
+    // MARK: - Cell, Control, Scroll & Controller Helpers
+
+    private static func activateEnclosingCell(for view: UIView) -> Bool {
+        var current: UIView? = view
+        while let candidate = current {
+            if let cell = candidate as? UICollectionViewCell {
+                var parent = cell.superview
+                while let p = parent {
+                    if let collection = p as? UICollectionView, let indexPath = collection.indexPath(for: cell) {
+                        collection.delegate?.collectionView?(collection, didSelectItemAt: indexPath)
+                        return true
+                    }
+                    parent = p.superview
+                }
+            }
+            if let cell = candidate as? UITableViewCell {
+                var parent = cell.superview
+                while let p = parent {
+                    if let table = p as? UITableView, let indexPath = table.indexPath(for: cell) {
+                        table.delegate?.tableView?(table, didSelectRowAt: indexPath)
+                        return true
+                    }
+                    parent = p.superview
+                }
+            }
+            current = candidate.superview
+        }
+        return false
+    }
+
+    private static func findSearchBars(in view: UIView) -> [UISearchBar] {
+        var bars: [UISearchBar] = []
+        if let bar = view as? UISearchBar { bars.append(bar) }
+        for subview in view.subviews {
+            bars.append(contentsOf: findSearchBars(in: subview))
+        }
+        return bars
+    }
 
     private static func activeKeyWindow() -> UIWindow? {
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }

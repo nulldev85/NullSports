@@ -1825,6 +1825,7 @@ struct GuideSidebarButton: View {
             }
         }
         .contentShape(shape).focusable().focused(focus, equals: focusID).focusEffectDisabled().tvSelectAction(action)
+        .tvRemoteTrackFocus(isFocused, select: action)
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
     }
 }
@@ -1844,6 +1845,7 @@ private struct GuideHeaderButton: View {
             .background(GuidePalette.surface, in: shape)
             .lineupFocusLayer(isFocused, in: shape, lifts: false)
             .contentShape(shape).focusable().focused($isFocused).focusEffectDisabled().tvSelectAction(action)
+            .tvRemoteTrackFocus(isFocused, select: action)
             .focusLift(isFocused, scale: LineupStyle.controlLift)
             .onMoveCommand { direction in if direction == .down { onMoveDown?() } }
     }
@@ -2259,6 +2261,12 @@ private struct GuideChannelListRow: View, Equatable {
         .contentShape(shape)
         .focusable().focused(gridFocus, equals: focusID).focusEffectDisabled()
         .tvSelectAction(onPlay)
+        .tvRemoteTrackFocus(isFocused, select: onPlay, move: { dir in
+            guard dir == .up || dir == .down else { return false }
+            let before = gridFocus.wrappedValue
+            onMoveFocus(dir, focusID)
+            return gridFocus.wrappedValue != before
+        })
         .onMoveCommand { onMoveFocus($0, focusID) }
         .onChange(of: isFocused) { _, focused in if focused { onFocus() } }
         .modifier(GuideChannelListMenu(stream: stream, favoritesMode: favoritesMode,
@@ -2626,6 +2634,11 @@ private struct GuideProgramCell: View {
         .zIndex(isFocused ? 2 : 0)
         .animation(.spring(response: 0.24, dampingFraction: 0.8), value: isFocused)
         .contentShape(Rectangle()).focusable().focused(gridFocus, equals: focusID).focusEffectDisabled().tvSelectAction(onPlay)
+        .tvRemoteTrackFocus(isFocused, select: onPlay, move: { dir in
+            let before = gridFocus.wrappedValue
+            onMove(dir)
+            return gridFocus.wrappedValue != before
+        })
         .onMoveCommand(perform: onMove)
         .accessibilityValue(isOnNow ? "On now" : "")
         // Keep the focused block in timeline coordinates so its fill stays aligned.
