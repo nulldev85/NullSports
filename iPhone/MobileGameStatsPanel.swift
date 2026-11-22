@@ -258,9 +258,9 @@ struct MobileGameStatsPanel: View {
             case .reading(.noPicture): return "Auto Sync isn't getting a picture"
             case .reading(.noScoreboard): return "Auto Sync is looking for the scoreboard…"
             case .reading(.matching(let clock?, let agreeing, let needed)):
-                return "Auto Sync · \(MobileAutoSync.clock(clock)) · \(agreeing) of \(needed) plays matched"
+                return "Auto Sync · \(MobileAutoSync.clock(clock)) · \(agreeing) of \(needed) matched"
             case .reading(.matching(nil, let agreeing, let needed)):
-                return "Auto Sync · score read · \(agreeing) of \(needed) plays matched"
+                return "Auto Sync · score read · \(agreeing) of \(needed) matched"
             case .resting: return "Auto Sync paused: iPhone is warm"
             case .off, .synced: break
             }
