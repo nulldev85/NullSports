@@ -268,10 +268,77 @@ final class MobileGameStats: ObservableObject {
         }
     }
 
-    /// The codes a scoreboard calls each side by.
+    /// The codes a scoreboard calls each side by, including common broadcast
+    /// aliases and unique team words so scorebugs match across networks.
     var autoSyncTeams: (away: [String], home: [String])? {
         guard let game else { return nil }
-        return ([game.awayAbbreviation], [game.homeAbbreviation])
+        return ScoreboardTeamAliases.pair(awayAbbreviation: game.awayAbbreviation, awayTeam: game.awayTeam,
+                                          homeAbbreviation: game.homeAbbreviation, homeTeam: game.homeTeam)
+    }
+
+    /// ESPN's latest known live clock in scoreboard seconds (remaining for
+    /// football/basketball/hockey; elapsed for soccer), used to disambiguate
+    /// the game clock from shot clocks, play clocks, penalty clocks, or tickers.
+    var autoSyncReferenceClock: Int? {
+        guard let sport = autoSyncSport else { return nil }
+        let kind = AutoSyncClock.forSport(sport)
+        guard kind != .none else { return nil }
+        if let latest = timeline.snapshots.last, latest.state == "in",
+           let display = latest.clock, let parsed = Self.preciseClockSeconds(display) {
+            return parsed
+        }
+        if let play = timeline.timedPlays(in: syncGroup).last, let seconds = play.clockSeconds {
+            switch kind {
+            case .remaining, .continuous:
+                return Int(seconds.rounded())
+            case .remainingOfPeriods:
+                let periodLength = play.period == "OT" ? 300.0 : 1200.0
+                return max(0, Int((periodLength - seconds).rounded()))
+            case .none:
+                return nil
+            }
+        }
+        return nil
+    }
+
+    /// Verified live runs of ESPN's own header clock across recent fetches,
+    /// allowing Auto Sync to lock in seconds without waiting for delayed
+    /// play-by-play entries.
+    var autoSyncClockRuns: [AutoSyncClockRun] {
+        guard let sport = autoSyncSport else { return [] }
+        let kind = AutoSyncClock.forSport(sport)
+        guard kind != .none else { return [] }
+        let countsUp = kind == .continuous
+        let cutoff = Date().addingTimeInterval(-AutoSyncTracker.memory)
+        let live = timeline.snapshots.filter { $0.receivedAt >= cutoff && $0.state == "in" && $0.period > 0 }
+        guard live.count >= 2 else { return [] }
+
+        var runs: [AutoSyncClockRun] = []
+        for idx in 1..<live.count {
+            let prev = live[idx - 1]
+            let curr = live[idx]
+            guard prev.period == curr.period,
+                  let prevDisplay = prev.clock, let currDisplay = curr.clock,
+                  let prevSec = Self.preciseClockSeconds(prevDisplay),
+                  let currSec = Self.preciseClockSeconds(currDisplay) else { continue }
+            let wallElapsed = curr.receivedAt.timeIntervalSince(prev.receivedAt)
+            guard wallElapsed >= 2.0, wallElapsed <= 45.0 else { continue }
+            let clockDelta = countsUp ? (currSec - prevSec) : (prevSec - currSec)
+            guard clockDelta >= 2,
+                  clockDelta <= Int(wallElapsed.rounded(.up)) + 4,
+                  abs(wallElapsed - Double(clockDelta)) <= 6.0 else { continue }
+            let endAt = curr.receivedAt.addingTimeInterval(-min(curr.staleness, 10) * 0.5)
+            runs.append(AutoSyncClockRun(endAt: endAt, endClock: currSec, duration: clockDelta, period: curr.period))
+        }
+        return runs
+    }
+
+    /// Parses only second-precision display clocks ("9:12", "45.2"), ignoring
+    /// minute-only soccer displays like "24'" which lack second accuracy.
+    private static func preciseClockSeconds(_ display: String) -> Int? {
+        guard display.contains(":") || display.contains("."),
+              let seconds = GameStatsTimeline.gameSeconds(display) else { return nil }
+        return Int(seconds.rounded())
     }
 
     /// The delay the scoreboard on screen says, set as a sync would set it.
@@ -308,10 +375,12 @@ final class MobileGameStats: ObservableObject {
                 await self.untilForeground()
                 guard !Task.isCancelled else { return }
                 await self.fetch(target)
-                // A game on now every ten seconds -- ESPN's own refresh is
-                // five -- and one not yet started or finished once a minute.
+                // Poll every 4 seconds while live and calibrating so Auto Sync
+                // locks quickly on fresh header clock runs and plays; relax to
+                // 8 seconds once synced and 60 seconds when not live.
                 let live = self.timeline.snapshots.last?.state == "in" || (self.game?.isLive ?? false)
-                do { try await Task.sleep(for: .seconds(live ? 10 : 60)) } catch { return }
+                let interval = live ? (self.calibrated ? 8 : 4) : 60
+                do { try await Task.sleep(for: .seconds(interval)) } catch { return }
             }
         }
         ticker = Task { [weak self] in
@@ -340,13 +409,14 @@ final class MobileGameStats: ObservableObject {
         var request = URLRequest(url: target.summaryURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 8)
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         guard let (data, response) = try? await session.data(for: request),
-              (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+              let http = response as? HTTPURLResponse, http.statusCode == 200 else { return nil }
         // Stamped as it lands, before the work of reading it: the totals in
         // it are as of then.
         let received = Date()
+        let staleness = GameStatsBoardParser.staleness(http.value(forHTTPHeaderField: "Cache-Control"))
         let sport = target.sport
         return await Task.detached(priority: .utility) {
-            GameStatsParser.parse(data, sport: sport, receivedAt: received)
+            GameStatsParser.parse(data, sport: sport, receivedAt: received, staleness: staleness)
         }.value
     }
 

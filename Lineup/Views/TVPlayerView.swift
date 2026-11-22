@@ -528,6 +528,25 @@ struct PlayerView: View {
     @AppStorage("Lineup.tv.liveStats.v1") private var statsWanted = false
     /// The remote on the stats' sync chip, as it comes into the panel.
     @FocusState private var statsEntryFocused: Bool
+    @State private var remotePlayerID = UUID()
+
+    private var remotePlayerSnapshot: TVRemotePlayerSnapshot {
+        let displayTitle = controller.activeChannelName ?? chosenTitle ?? synopsis?.title ?? title
+        let displaySubtitle = channelProgram?.title ?? synopsis?.subtitle
+        return TVRemotePlayerSnapshot(
+            isPlaying: controller.isPlaying,
+            isLive: isLive,
+            isMuted: controller.isMuted,
+            title: displayTitle,
+            subtitle: displaySubtitle,
+            elapsed: controller.elapsed,
+            duration: controller.duration,
+            engine: controller.engineKind,
+            statsAvailable: statsGame != nil,
+            statsShown: statsShown,
+            lastChannelName: lastChannel?.name
+        )
+    }
 
     init(urls: [URL], title: String = "Live TV", program: CurrentProgram? = nil, isLive: Bool = true,
          initialPosition: TimeInterval? = nil, expectedDuration: TimeInterval? = nil,
@@ -796,8 +815,47 @@ struct PlayerView: View {
             if isLive, let currentChannel { library.recordRecentChannel(currentChannel) }
             if continuesPreview { controller.lentToFullScreen = true }
             revealControls(focus: true)
+            TVRemoteHost.shared.attachPlayer(
+                id: remotePlayerID,
+                bridge: TVRemotePlayerBridge(
+                    playPause: { controller.togglePlayback() },
+                    seekBy: { seconds in controller.seek(by: seconds) },
+                    goLive: { controller.goLive() },
+                    toggleMute: { controller.toggleMute() },
+                    toggleStats: { if statsGame != nil { toggleStats() } },
+                    switchEngine: { engine in controller.switchEngine(to: engine) },
+                    lastChannel: { if let lastChannel { tune(lastChannel) } },
+                    closePlayer: { close(because: "Closed from iPhone remote") },
+                    back: {
+                        if playbackOptionsOpen {
+                            closePlaybackOptions()
+                        } else if episodesShown {
+                            closeEpisodes()
+                        } else if statsShown {
+                            closeStats()
+                        } else if controlsVisible && controller.error == nil {
+                            hideControls()
+                        } else {
+                            close(because: "Back pressed from iPhone remote")
+                        }
+                    },
+                    revealControls: { revealControls(focus: true) },
+                    toggleOptions: {
+                        if playbackOptionsOpen {
+                            closePlaybackOptions()
+                        } else if controller.error == nil {
+                            openPlaybackOptions()
+                        }
+                    },
+                    hasVisibleOverlay: {
+                        controlsVisible || playbackOptionsOpen || episodesShown || statsShown || controller.error != nil
+                    }
+                ),
+                snapshot: remotePlayerSnapshot
+            )
         }
         .onDisappear {
+            TVRemoteHost.shared.detachPlayer(id: remotePlayerID)
             if let token = liveSessionToken {
                 liveSessionToken = nil
                 library.endLivePlaybackSession(token)
@@ -853,6 +911,17 @@ struct PlayerView: View {
         // the panel leaves the remote on the picture.
         .onChange(of: statsShown) { _, shown in
             if !shown, !controlsVisible { surfaceFocused = true }
+            TVRemoteHost.shared.updatePlayer(id: remotePlayerID, snapshot: remotePlayerSnapshot)
+        }
+        .onChange(of: remotePlayerSnapshot) { _, snapshot in
+            TVRemoteHost.shared.updatePlayer(id: remotePlayerID, snapshot: snapshot)
+        }
+        .task(id: controller.isPlaying && !isLive) {
+            guard !isLive && controller.isPlaying else { return }
+            while !Task.isCancelled {
+                TVRemoteHost.shared.updatePlayer(id: remotePlayerID, snapshot: remotePlayerSnapshot)
+                do { try await Task.sleep(for: .seconds(2)) } catch { return }
+            }
         }
         // The channel's recording, once the server's time zone is known:
         // Start Over, rewinding, and pausing live all need it.

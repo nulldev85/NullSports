@@ -46,11 +46,11 @@
 		<key>NSAllowsArbitraryLoads</key>
 		<true/>
 	</dict>
-	<!-- Set Up with iPhone: the TV advertises itself on the local network
-	     while its code is on screen, for the phone to find it. -->
+	<!-- Set Up with iPhone and Apple TV Remote advertise this TV on the local network. -->
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_lineup-setup._tcp</string>
+		<string>_lineup-remote._tcp</string>
 	</array>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Let Lineup on your iPhone find this Apple TV to set it up, and connect to IPTV providers and media servers on your network.</string>

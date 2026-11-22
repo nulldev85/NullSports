@@ -108,6 +108,7 @@ struct MobileGuideCategoryList: View {
             Spacer(minLength: 6)
 
             HStack(spacing: 8) {
+                MobileTVRemoteButton()
                 Button(action: changeViewMode) {
                     Image(systemName: viewModeSymbol)
                         .font(.system(size: 14, weight: .bold, design: .rounded))

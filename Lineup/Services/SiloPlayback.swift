@@ -395,7 +395,7 @@ final class SiloPlaybackSession {
         // conversion off -- or 4K conversion off, as most are -- refused,
         // while the same film played at 1080p, in SDR.
         let context: [String: Any] = ["protocol_version": 3, "form_factor": form,
-            "app_version": Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.19.0",
+            "app_version": Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.20.0",
             "app_build": Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "",
             "device": ["platform": platform, "manufacturer": "Apple", "model": UIDevice.current.model, "os_version": UIDevice.current.systemVersion],
             "output": [:], "deliveries": ["original_http": delivery(containers, claims: ["client_managed_dynamic_range_v1"]),

@@ -178,6 +178,77 @@ struct MobileAutoSyncChecks {
         precondition(mixed.delay == 31, "30.5 agreed by three, not 10 or 55")
         precondition(mixed.agreeing == 3)
         precondition(AutoSyncTracker(clock: .none, margin: 0).needed == 2)
+
+        // Sub-minute tenths/colon clocks in crunch time, without matching stats.
+        let crunch = [Self.line("Q4 :42.8"), Self.line("59.4"), Self.line("45.2%"), Self.line("98.5 MPH"), Self.line("0.0")]
+        precondition(ScoreboardReader.clocks(in: crunch, maxMinutes: 20, allowSubMinute: false).isEmpty)
+        precondition(ScoreboardReader.clocks(in: crunch, maxMinutes: 20, allowSubMinute: true) == [42, 59],
+                     "Recognizes sub-minute clocks and rejects percentages, speeds, and 0.0")
+
+        // Preferred clocks keep the scorebug band and drop opposite-edge tickers.
+        let topTeam = ScoreboardText(text: "BOS 88 LAL 84", x: 0.05, y: 0.88, width: 0.25, height: 0.03)
+        let topClock = ScoreboardText(text: "Q4 4:52", x: 0.32, y: 0.88, width: 0.1, height: 0.03)
+        let bottomTicker = ScoreboardText(text: "NYK 91 MIA 90 11:20", x: 0.1, y: 0.04, width: 0.3, height: 0.03)
+        let allClocks = ScoreboardReader.clockLines(in: [topTeam, topClock, bottomTicker], maxMinutes: 20)
+        let preferred = ScoreboardReader.preferredClocks(from: allClocks, in: [topTeam, topClock, bottomTicker],
+                                                         teams: ["BOS", "LAL"])
+        precondition(preferred.map(\.seconds) == [292], "Keeps scorebug clock near team codes over distant ticker")
+
+        // Team aliases expand broadcast codes and unique names without cross-side collisions.
+        let aliasPair = ScoreboardTeamAliases.pair(awayAbbreviation: "GS", awayTeam: "Golden State Warriors",
+                                                   homeAbbreviation: "WSH", homeTeam: "Washington Wizards")
+        precondition(aliasPair.away.contains("GSW") && aliasPair.away.contains("WARRIORS"))
+        precondition(aliasPair.home.contains("WAS") && aliasPair.home.contains("WIZARDS"))
+        let laClash = ScoreboardTeamAliases.pair(awayAbbreviation: "LAR", awayTeam: "Los Angeles Rams",
+                                                 homeAbbreviation: "LAC", homeTeam: "Los Angeles Chargers")
+        precondition(!laClash.away.contains("ANGELES") && !laClash.home.contains("ANGELES"),
+                     "Shared city words are excluded")
+        precondition(laClash.away.contains("RAMS") && laClash.home.contains("CHARGERS"))
+
+        // Live ESPN header clock runs allow fast locking in 3 running frames
+        // even before play-by-play entries are posted, and a single multi-second
+        // jump cannot self-lock.
+        let headerRun = [AutoSyncClockRun(endAt: at(10), endClock: 590, duration: 10, period: 1)]
+        var fastLock = AutoSyncTracker(clock: .remaining, margin: 1)
+        // Single 4s jump creates only 1 anchor estimate (per-frame dedup).
+        fastLock.observe(clocks: [600], score: nil, at: at(25), playerLag: 0, plays: [], clockRuns: headerRun, referenceClock: 580)
+        fastLock.observe(clocks: [596], score: nil, at: at(29), playerLag: 0, plays: [], clockRuns: headerRun, referenceClock: 580)
+        precondition(fastLock.agreeing == 1 && fastLock.delay == nil, "One jump cannot self-lock")
+        fastLock.observe(clocks: [595], score: nil, at: at(30), playerLag: 0, plays: [], clockRuns: headerRun, referenceClock: 580)
+        fastLock.observe(clocks: [594], score: nil, at: at(31), playerLag: 0, plays: [], clockRuns: headerRun, referenceClock: 580)
+        // Header run puts 595 at at(5), seen at at(30) => 25s + 2s header buffer + 1s margin = 28s.
+        precondition(fastLock.delay == 28, "Locked in 3 running frames from ESPN header clock")
+        // Once exact plays arrive (happened 25s earlier), exact plays take precedence (25s + 1s = 26s).
+        let exactPlays = [
+            AutoSyncPlay(wallclock: at(4), clockSeconds: 596, period: "Q1", awayScore: 0, homeScore: 0),
+            AutoSyncPlay(wallclock: at(5), clockSeconds: 595, period: "Q1", awayScore: 0, homeScore: 0),
+            AutoSyncPlay(wallclock: at(6), clockSeconds: 594, period: "Q1", awayScore: 0, homeScore: 0)
+        ]
+        fastLock.observe(clocks: [593], score: nil, at: at(32), playerLag: 0, plays: exactPlays, clockRuns: headerRun, referenceClock: 580)
+        precondition(fastLock.delay == 26, "Exact play-by-play refines initial header-clock lock")
+
+        // Multi-clock disambiguation ignores shot clocks and power-play clocks when
+        // ESPN's live reference clock is known.
+        var multiClock = AutoSyncTracker(clock: .remaining, margin: 0)
+        multiClock.observe(clocks: [293, 24], score: nil, at: at(29), playerLag: 0, plays: basketball, referenceClock: 265)
+        multiClock.observe(clocks: [292, 23], score: nil, at: at(30), playerLag: 0, plays: basketball, referenceClock: 264)
+        multiClock.observe(clocks: [280, 11], score: nil, at: at(42), playerLag: 0, plays: basketball, referenceClock: 252)
+        multiClock.observe(clocks: [270, 1], score: nil, at: at(52), playerLag: 0, plays: basketball, referenceClock: 242)
+        precondition(multiClock.delay == 30, "Disambiguated game clock alongside shot clock")
+
+        // Soccer matches within the same half up to 10 minutes, without crossing halftime.
+        let quietSoccer = [AutoSyncPlay(wallclock: at(0), clockSeconds: 1000, period: "1H", awayScore: 0, homeScore: 0)]
+        var quietPitch = AutoSyncTracker(clock: .continuous, margin: 1)
+        for step in 0..<4 {
+            quietPitch.observe(clocks: [1500 + step], score: nil, at: at(525 + Double(step)), playerLag: 0, plays: quietSoccer)
+        }
+        precondition(quietPitch.delay == 26, "Matches 500s later within the same half")
+        var crossHalf = AutoSyncTracker(clock: .continuous, margin: 0)
+        let firstHalfPlay = [AutoSyncPlay(wallclock: at(0), clockSeconds: 2500, period: "1H", awayScore: 0, homeScore: 0)]
+        for step in 0..<4 {
+            crossHalf.observe(clocks: [2800 + step], score: nil, at: at(325 + Double(step)), playerLag: 0, plays: firstHalfPlay)
+        }
+        precondition(crossHalf.estimates.isEmpty, "Does not extrapolate across halftime")
         print("Auto Sync checks passed")
     }
 }

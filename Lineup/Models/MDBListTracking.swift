@@ -87,7 +87,7 @@ struct MDBListTrackingWrite: Codable, Equatable, Sendable {
         var value = target.scrobbleBody
         value["progress"] = min(100, max(0, progress))
         value["app_name"] = "Lineup"
-        value["app_version"] = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.19.0"
+        value["app_version"] = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.20.0"
         return value
     }
 }

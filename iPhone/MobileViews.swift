@@ -62,6 +62,15 @@ struct MainView: View {
         .lineupFullScreenCover(item: $playing) { stream in
             MobilePlayerView(name: stream.name, urls: library.playbackURLs(for: stream), isLive: true)
         }
+        .onChange(of: scenePhase, initial: true) { _, phase in
+            MobileTVRemoteClient.shared.setSceneActive(phase == .active)
+        }
+        .lineupSheet(isPresented: Binding(
+            get: { MobileTVRemoteClient.shared.isPresented },
+            set: { MobileTVRemoteClient.shared.isPresented = $0 }
+        )) {
+            MobileTVRemoteSheet().environment(library)
+        }
         .task(id: MobileScheduleRefreshContext(scenePhase: scenePhase, tab: tab)) {
             // Live scores are only visible on the first two tabs. Keeping this
             // loop alive in Library or Account made those tabs absorb a full
@@ -1070,12 +1079,15 @@ struct MobileAccountView: View {
 
             Spacer(minLength: 8)
 
-            Text("v\(shortVersion)")
-                .font(.interDigits(11, .heavy))
-                .foregroundStyle(Color.white.opacity(0.66))
-                .padding(.horizontal, 10).padding(.vertical, 5)
-                .background(Color.white.opacity(0.07), in: Capsule())
-                .overlay(Capsule().strokeBorder(Color.white.opacity(0.09), lineWidth: 0.7))
+            HStack(spacing: 8) {
+                MobileTVRemoteButton()
+                Text("v\(shortVersion)")
+                    .font(.interDigits(11, .heavy))
+                    .foregroundStyle(Color.white.opacity(0.66))
+                    .padding(.horizontal, 10).padding(.vertical, 5)
+                    .background(Color.white.opacity(0.07), in: Capsule())
+                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.09), lineWidth: 0.7))
+            }
         }
         .padding(.horizontal, 4)
     }

@@ -45,10 +45,11 @@
 		<key>NSAllowsArbitraryLoads</key>
 		<true/>
 	</dict>
-	<!-- Set Up Apple TV finds the TV by the name in its code. -->
+	<!-- Set Up Apple TV and Apple TV Remote find the TV on the local network. -->
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_lineup-setup._tcp</string>
+		<string>_lineup-remote._tcp</string>
 	</array>
 	<key>NSCameraUsageDescription</key>
 	<string>Scan the setup code on your Apple TV to set it up from this iPhone.</string>

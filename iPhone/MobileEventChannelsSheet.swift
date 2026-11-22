@@ -164,7 +164,11 @@ struct MobileEventChannelRow: View {
                                 Text("Live now").foregroundStyle(LineupStyle.liveStatus)
                             }
                         }
-                        if let label = channel.quality.label {
+                        if let verified = ChannelQualityStore.shared.quality(
+                            for: channel.stream, serverURL: source.profile.serverURL
+                        ) {
+                            ChannelQualityBadges(quality: verified, limit: 2)
+                        } else if let label = channel.quality.label {
                             Text(label).foregroundStyle(LineupPresentationStyle.secondary)
                                 .accessibilityLabel("Provider quality: \(label)")
                         }
