@@ -24,6 +24,8 @@ final class NetworkActivity: @unchecked Sendable {
         let lastHour: Int
         let busiestMinute: Int
         let last: Date?
+        /// What failed last and how, in the same safe words as the feed.
+        var lastFailure: String? = nil
         var id: String { host }
     }
 
@@ -62,6 +64,7 @@ final class NetworkActivity: @unchecked Sendable {
         var recent: [TimeInterval] = []
         var busiestMinute = 0
         var last: Date?
+        var lastFailure: String?
     }
 
     private let lock = NSLock()
@@ -88,7 +91,10 @@ final class NetworkActivity: @unchecked Sendable {
         if events.count > Self.eventLimit { events.removeLast(events.count - Self.eventLimit) }
         var record = records[host] ?? Record()
         record.total += 1
-        if failed { record.failed += 1 }
+        if failed {
+            record.failed += 1
+            record.lastFailure = what + " · " + (status.map { "Error \($0)" } ?? "No answer")
+        }
         record.bytes += Int64(max(0, bytes))
         record.last = now
         record.recent.append(uptime)
@@ -107,7 +113,7 @@ final class NetworkActivity: @unchecked Sendable {
             Server(host: host, total: record.total, failed: record.failed, bytes: record.bytes,
                    lastMinute: Self.count(record.recent, after: uptime - 60),
                    lastHour: Self.count(record.recent, after: uptime - 3600),
-                   busiestMinute: record.busiestMinute, last: record.last)
+                   busiestMinute: record.busiestMinute, last: record.last, lastFailure: record.lastFailure)
         }.sorted { ($0.lastHour, $0.total, $1.host) > ($1.lastHour, $1.total, $0.host) }
         var perSecond = Array(repeating: 0, count: 60)
         let start = uptime - 60

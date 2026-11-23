@@ -20,9 +20,9 @@ struct MobileNetworkActivityView: View {
             Form {
                 Section {
                     summary(report)
-                    MobileNetworkActivityGraph(perSecond: report.snapshot.perSecond)
-                        .frame(height: 64)
-                        .padding(.vertical, 4)
+                    NetworkActivityChart(perSecond: report.snapshot.perSecond)
+                        .frame(height: 132)
+                        .padding(.vertical, 6)
                     Label {
                         Text(report.headline).font(.inter(14)).foregroundStyle(LineupStyle.text)
                     } icon: {
@@ -142,6 +142,10 @@ struct MobileNetworkActivityView: View {
             Text("\(NetworkActivityReport.count(server.total)) total · busiest minute \(server.busiestMinute) · \(server.failed) failed · \(NetworkActivityReport.size(server.bytes)) · \(NetworkActivityReport.ago(server.last, now: now))")
                 .font(.inter(12)).monospacedDigit().foregroundStyle(LineupPanelStyle.listValue)
                 .lineLimit(2)
+            if let failure = server.lastFailure {
+                Text("Last failed: \(failure)")
+                    .font(.inter(12, .medium)).foregroundStyle(LineupIconTile.red).lineLimit(1)
+            }
         }
         .padding(.vertical, 4)
         .accessibilityElement(children: .combine)
@@ -165,29 +169,5 @@ private struct MobileNetworkActivityLiveHeader: View {
             Text("\(now)/s now · peak \(peak)/s").lineupSettingsHeader().monospacedDigit()
         }
         .accessibilityElement(children: .combine)
-    }
-}
-
-/// Requests in each of the last sixty seconds, newest on the right.
-private struct MobileNetworkActivityGraph: View {
-    let perSecond: [Int]
-
-    var body: some View {
-        let peak = max(perSecond.max() ?? 0, 4)
-        GeometryReader { geometry in
-            let gap: CGFloat = 2
-            let width = max(1, (geometry.size.width - gap * CGFloat(perSecond.count - 1)) / CGFloat(max(perSecond.count, 1)))
-            HStack(alignment: .bottom, spacing: gap) {
-                ForEach(perSecond.indices, id: \.self) { index in
-                    let value = perSecond[index]
-                    RoundedRectangle(cornerRadius: 1.5, style: .continuous)
-                        .fill(value == 0 ? Color.white.opacity(0.08) : LineupStyle.highlight)
-                        .frame(width: width, height: value == 0 ? 2 : max(3, geometry.size.height * CGFloat(value) / CGFloat(peak)))
-                }
-            }
-            .frame(maxHeight: .infinity, alignment: .bottom)
-            .animation(.easeOut(duration: 0.3), value: perSecond)
-        }
-        .accessibilityLabel("Requests per second over the last minute")
     }
 }

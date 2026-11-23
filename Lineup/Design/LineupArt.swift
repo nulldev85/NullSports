@@ -77,11 +77,13 @@ enum LineupArt {
             guard let failure = failures[key] else { return false }
             return ProcessInfo.processInfo.systemUptime < failure.until
         }
-        /// Thirty seconds after the first failure, doubling to half an hour.
+        /// Thirty seconds after the first failure, doubling to five minutes:
+        /// long enough that a broken picture is not asked for over and over,
+        /// short enough that one a server was only briefly failing comes back.
         func failed(_ key: String) {
             lock.lock(); defer { lock.unlock() }
             let count = (failures[key]?.count ?? 0) + 1
-            let rest = min(1800, 30 * pow(2, Double(min(count - 1, 6))))
+            let rest = min(300, 30 * pow(2, Double(min(count - 1, 6))))
             failures[key] = (count, ProcessInfo.processInfo.systemUptime + rest)
         }
         func succeeded(_ key: String) {

@@ -268,11 +268,13 @@ struct SiloClient: MediaServerClient {
                 productionYear: nil, primaryImageAspectRatio: nil, childCount: nil)
         }
     }
-    private func catalog(_ query: [URLQueryItem], limit: Int, pages: Int = 1) async throws -> [MediaItem] {
+    private func catalog(_ query: [URLQueryItem], limit: Int, pages: Int = 1,
+                         pause: Duration? = nil) async throws -> [MediaItem] {
         var all: [MediaItem] = [], ids: Set<String> = [], cursors: Set<String> = []
         var cursor: String?
-        for _ in 0..<max(1, min(pages, 125)) {
+        for page in 0..<max(1, min(pages, 125)) {
             try Task.checkCancellation()
+            if page > 0, let pause { try await Task.sleep(for: pause) }
             var parameters = query + [.init(name: "limit", value: String(min(200, max(1, limit)))), .init(name: "poster_width", value: "500")]
             if let cursor { parameters.append(.init(name: "cursor", value: cursor)) }
             let page: SiloPage<SiloTitle> = try await transport.get(["catalog"], query: parameters)
@@ -390,8 +392,12 @@ struct SiloClient: MediaServerClient {
         return page.items.map { $0.media(http: http, forcedType: "Episode", series: series) }
     }
     func allTitles(userID: String, pageSize: Int, maxPages: Int) async throws -> [MediaItem] {
+        // The whole library, a page at a time, a little apart: a large
+        // library is over a hundred pages, and asked for back to back they
+        // were a burst at the server every time the app opened.
         try await catalog([.init(name: "type", value: "video"), .init(name: "sort", value: "title")],
-            limit: min(200, pageSize), pages: min(125, maxPages * max(1, (pageSize + 199) / 200)))
+            limit: min(200, pageSize), pages: min(125, maxPages * max(1, (pageSize + 199) / 200)),
+            pause: .milliseconds(400))
     }
     func item(userID: String, itemID: String) async throws -> MediaItem {
         let title: SiloTitle = try await transport.get(["catalog", "items", itemID], query: [.init(name: "image_size", value: "large")])

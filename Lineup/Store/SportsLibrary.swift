@@ -191,7 +191,6 @@ final class SportsLibrary {
     // after the fresh schedule and channel list confirm their inputs.
     private var fastValidatedGameIDs: Set<String> = []
     @ObservationIgnored private var restoredMatchGameIDs: Set<String> = []
-    @ObservationIgnored private var lastUnmatchedProviderRefresh: Date?
     @ObservationIgnored private var gameMatchSignatures: [String: String] = [:]
     private var matchedGameIdentities: [String: [String]] = [:]
     private var preparedMatches: [String: PreparedLiveMatch] = [:] {
@@ -300,7 +299,10 @@ final class SportsLibrary {
     private var guideUpdatedAt: Date?
     private var libraryUpdatedAt: Date?
     @ObservationIgnored private var tomorrowScheduleUpdatedAt: Date?
-    private let guideLifetime: TimeInterval = 3 * 60 * 60
+    /// A provider's guide covers days ahead and is often over 100 MB. Twelve
+    /// hours, and a new one each day, keeps it current without fetching it
+    /// eight times a day for someone who opens the app all day.
+    private let guideLifetime: TimeInterval = 12 * 60 * 60
     private let libraryLifetime: TimeInterval = 6 * 60 * 60
     private let tomorrowScheduleLifetime: TimeInterval = 3 * 60 * 60
 
@@ -377,24 +379,6 @@ final class SportsLibrary {
         case let (library?, nil): return library
         case let (nil, guide?): return guide
         case (nil, nil): return nil
-        }
-    }
-
-    private var hasUnmatchedGameNeedingProviderData: Bool {
-        let now = Date()
-        let fetchedAt = providerFetchedAt
-        return gamesByLeague.values.contains { games in
-            games.contains { game in
-                (game.isLive || game.isUpcoming) && gameStreamCache[game.id] == nil
-                    // A day of tennis starts a match somewhere every few
-                    // minutes, and most never get a channel of their own:
-                    // counted, they would download the provider again every
-                    // two minutes from first ball to last. A followed
-                    // player's match is worth it; the rest are not.
-                    && (!game.league.isTennis || isFollowing(game))
-                    && ProviderRefreshPolicy.needsRefresh(gameStart: game.start,
-                        providerFetchedAt: fetchedAt, now: now)
-            }
         }
     }
 
@@ -1776,11 +1760,14 @@ final class SportsLibrary {
                     #else
                     guard !self.isLivePlaybackActive else { return }
                     #endif
-                    if !self.bootstrapInFlight, self.hasUnmatchedGameNeedingProviderData,
-                       Date().timeIntervalSince(self.lastUnmatchedProviderRefresh ?? .distantPast) > 120 {
-                        self.lastUnmatchedProviderRefresh = Date()
-                        self.refreshInBackground(topUp: true)
-                    }
+                    // No provider download here. A game without a channel
+                    // used to fetch the provider's whole channel list and
+                    // guide every two minutes from five minutes before its
+                    // start to half an hour after -- and a busy night always
+                    // has a game the provider does not carry, so it ran all
+                    // evening, over 100 MB a time. Games are matched from the
+                    // regular refresh, and the pregame page and the Channels
+                    // list during a game show what the provider has.
                     await self.promoteCachedMatchesIfSafe()
                 }
             }
@@ -4806,7 +4793,6 @@ final class SportsLibrary {
         didCompleteMatching = false
         fastValidatedGameIDs = []
         restoredMatchGameIDs = []
-        lastUnmatchedProviderRefresh = nil
         channelsValidatedThisSession = false
         guideValidatedThisSession = false
         scheduleValidatedLeagues = []

@@ -999,7 +999,9 @@ private struct TVNetworkActivityView: View {
                         stat(report.snapshot.total, "Total")
                         stat(report.snapshot.failed, "Failed")
                     }
-                    TVNetworkActivityGraph(perSecond: report.snapshot.perSecond).frame(height: 110)
+                    NetworkActivityChart(perSecond: report.snapshot.perSecond,
+                                         lineWidth: 4, dotSize: 16, labelSize: 17)
+                        .frame(height: 200)
                     Label {
                         Text(report.headline).font(.inter(22)).foregroundStyle(LineupStyle.text)
                             .fixedSize(horizontal: false, vertical: true)
@@ -1099,6 +1101,10 @@ private struct TVNetworkActivityView: View {
                     .font(.inter(17)).foregroundStyle(TVSettingsPalette.secondary).lineLimit(1)
                 Text("\(NetworkActivityReport.count(server.total)) total · busiest minute \(server.busiestMinute) · \(server.failed) failed · \(NetworkActivityReport.size(server.bytes)) · \(NetworkActivityReport.ago(server.last, now: now))")
                     .font(.interDigits(17)).foregroundStyle(TVSettingsPalette.secondary).lineLimit(1)
+                if let failure = server.lastFailure {
+                    Text("Last failed: \(failure)")
+                        .font(.inter(17, .medium)).foregroundStyle(LineupIconTile.red).lineLimit(1)
+                }
             }
             .padding(.horizontal, 18).padding(.vertical, 14)
             .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
@@ -1122,29 +1128,5 @@ private struct TVNetworkActivityLive: View {
             Text("\(now)/s · peak \(peak)/s").font(.interDigits(18)).foregroundStyle(TVSettingsPalette.secondary)
         }
         .accessibilityElement(children: .combine)
-    }
-}
-
-/// Requests in each of the last sixty seconds, newest on the right.
-private struct TVNetworkActivityGraph: View {
-    let perSecond: [Int]
-
-    var body: some View {
-        let peak = max(perSecond.max() ?? 0, 4)
-        GeometryReader { geometry in
-            let gap: CGFloat = 4
-            let width = max(1, (geometry.size.width - gap * CGFloat(perSecond.count - 1)) / CGFloat(max(perSecond.count, 1)))
-            HStack(alignment: .bottom, spacing: gap) {
-                ForEach(perSecond.indices, id: \.self) { index in
-                    let value = perSecond[index]
-                    RoundedRectangle(cornerRadius: 3, style: .continuous)
-                        .fill(value == 0 ? Color.white.opacity(0.08) : LineupStyle.highlight)
-                        .frame(width: width, height: value == 0 ? 3 : max(6, geometry.size.height * CGFloat(value) / CGFloat(peak)))
-                }
-            }
-            .frame(maxHeight: .infinity, alignment: .bottom)
-            .animation(.easeOut(duration: 0.3), value: perSecond)
-        }
-        .accessibilityLabel("Requests per second over the last minute")
     }
 }

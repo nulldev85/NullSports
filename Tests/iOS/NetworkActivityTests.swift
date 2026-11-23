@@ -20,6 +20,8 @@ final class NetworkActivityTests: XCTestCase {
         XCTAssertEqual(server?.lastMinute, 1, "Only the request at 1100 is within the last minute")
         XCTAssertEqual(server?.lastHour, 31)
         XCTAssertEqual(server?.busiestMinute, 30)
+        XCTAssertEqual(server?.lastFailure, "player_api.php · get_live_streams · Error 513",
+                       "A server's card says what failed last, in the same safe words as the feed")
         XCTAssertEqual(snapshot.total, 32)
         XCTAssertEqual(snapshot.perSecond.count, 60)
         XCTAssertEqual(snapshot.perSecond.reduce(0, +), 2)
