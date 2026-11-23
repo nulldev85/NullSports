@@ -671,7 +671,7 @@ struct GuideView: View {
         switch direction {
         case .up, .down:
             let targetRow = direction == .up ? row - 1 : row + 1
-            guard filtered.indices.contains(targetRow) else { return false }
+            guard filtered.indices.contains(targetRow) else { return stayPut(source, from: cell, proxy: proxy) }
             let stream = filtered[targetRow]
             let programs = visibleGuidePrograms(for: stream)
             let onAir = programs.first { $0.start <= guideNow && guideNow < $0.end }
@@ -682,7 +682,7 @@ struct GuideView: View {
             let stream = filtered[row]
             let programs = visibleGuidePrograms(for: stream)
             guard !programs.isEmpty else {
-                guard direction == .left else { return false }
+                guard direction == .left else { return stayPut(source, from: cell, proxy: proxy) }
                 openSidebar()
                 return true
             }
@@ -691,7 +691,7 @@ struct GuideView: View {
             } ?? 0
             let target = direction == .left ? current - 1 : current + 1
             guard programs.indices.contains(target) else {
-                guard direction == .left else { return false }
+                guard direction == .left else { return stayPut(source, from: cell, proxy: proxy) }
                 openSidebar()
                 return true
             }
@@ -703,29 +703,30 @@ struct GuideView: View {
         }
     }
 
+    /// A press with nowhere to go in the guide -- right off the end of a
+    /// row -- leaves focus where it was. If the focus engine had already
+    /// taken it into another row, it goes back.
+    private func stayPut(_ origin: GuideGridFocus, from cell: GuideGridFocus, proxy: ScrollViewProxy) -> Bool {
+        guard origin != cell else { return false }
+        send(origin, proxy: proxy)
+        return true
+    }
+
     /// Where a press starts from.
     ///
     /// The focus engine moves on a press as well as this guide does, and
     /// it can move first: the press then reaches the cell focus has just
-    /// arrived on, and taken from there it went one channel further than
-    /// the press meant -- down once, two rows down. A cell focus reached a
-    /// moment ago, one step the way the press is going, is that same press
-    /// arriving late, so it is taken from the cell focus left.
+    /// arrived on, and taken from there it went one step further than the
+    /// press meant. Down once went two rows down; right, when the engine
+    /// judged a programme in the row below the nearest thing to the right,
+    /// went down a row and then right along it. A cell focus reached a
+    /// moment ago, by whatever path, is that same press arriving late, so
+    /// it is taken from the cell focus left, and the guide puts focus where
+    /// the press meant it to go.
     private func pressOrigin(_ direction: MoveCommandDirection, at cell: GuideGridFocus) -> GuideGridFocus {
         if let heading = navigation.headingTo() { return heading }
-        guard let left = navigation.justLeft(for: cell) else { return cell }
-        switch direction {
-        case .up, .down:
-            guard let from = channelPosition(left.streamID), let to = channelPosition(cell.streamID),
-                  to == from + (direction == .down ? 1 : -1) else { return cell }
-            return left
-        case .left, .right:
-            guard left.streamID == cell.streamID, let from = left.programStart, let to = cell.programStart,
-                  direction == .right ? to > from : to < from else { return cell }
-            return left
-        default:
-            return cell
-        }
+        guard let left = navigation.justLeft(for: cell), channelPosition(left.streamID) != nil else { return cell }
+        return left
     }
 
     /// In List mode the remote moves between channels only. Horizontal
