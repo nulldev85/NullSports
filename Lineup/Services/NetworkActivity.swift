@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 /// Every request Lineup sends over the internet from this device, counted by
 /// the server it went to, since the app opened.
