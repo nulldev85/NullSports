@@ -262,16 +262,24 @@ private struct MobilePreferredChannelsView: View {
                     .lineupSettingsFooter()
             }
             .lineupSettingsRows()
-            if !library.recentStreams.isEmpty {
-                Section {
-                    SettingsRow("Recently Watched", symbol: "clock", value: library.recentStreams.count.formatted())
+            Section {
+                Toggle(isOn: Binding(get: { library.remembersRecentChannels },
+                                     set: { library.remembersRecentChannels = $0 })) {
+                    SettingsRow("Recently Watched", symbol: "clock",
+                                value: library.recentStreams.isEmpty ? nil : library.recentStreams.count.formatted())
+                }
+                .tint(LineupIconTile.green)
+                if !library.recentStreams.isEmpty {
                     Button(role: .destructive) { library.clearRecentChannels() } label: {
                         SettingsRow("Clear Recent Channels", symbol: "clock.arrow.circlepath",
                                     titleColor: LineupIconTile.red)
                     }
                 }
-                .lineupSettingsRows()
+            } footer: {
+                Text("When this is off, channels you watch on this iPhone are not kept and Recently Watched leaves TV Guide.")
+                    .lineupSettingsFooter()
             }
+            .lineupSettingsRows()
         }
         .lineupSettingsList()
         .lineupChoices("Remove every preferred channel?", symbol: "trash",

@@ -142,4 +142,34 @@ final class FailoverAndRecentsTests: XCTestCase {
         XCTAssertEqual(defaults.array(forKey: key(second)) as? [Int], [21])
         XCTAssertNil(defaults.array(forKey: key(UUID())), "An unknown provider has no recent channels")
     }
+
+    /// Turned off, nothing kept is shown again: not this provider's list,
+    /// another provider's, or the combined guide's. Turned back on, the
+    /// list starts empty.
+    @MainActor
+    func testTurningRecentlyWatchedOffForgetsEveryList() throws {
+        let suite = "FailoverAndRecentsTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let other = "NullSports.recentChannels." + UUID().uuidString
+        defaults.set([11, 12], forKey: other)
+        defaults.set([3], forKey: "Lineup.combinedGuide.recents.v1")
+        defaults.set([4], forKey: "NullSports.favoriteStreams." + UUID().uuidString)
+
+        let library = SportsLibrary(profileDefaults: defaults, automaticRefreshes: false)
+        XCTAssertTrue(library.remembersRecentChannels, "On unless the viewer turns it off")
+
+        library.remembersRecentChannels = false
+        XCTAssertFalse(library.remembersRecentChannels)
+        XCTAssertFalse(SportsLibrary(profileDefaults: defaults, automaticRefreshes: false).remembersRecentChannels,
+                       "The choice is kept")
+        XCTAssertNil(defaults.array(forKey: other))
+        XCTAssertNil(defaults.array(forKey: "Lineup.combinedGuide.recents.v1"))
+        XCTAssertTrue(library.recentStreamOrder.isEmpty)
+        XCTAssertEqual(defaults.dictionaryRepresentation().keys.filter { $0.hasPrefix("NullSports.favoriteStreams.") }.count, 1,
+                       "Favorites are not touched")
+
+        library.remembersRecentChannels = true
+        XCTAssertTrue(library.recentStreamOrder.isEmpty)
+    }
 }

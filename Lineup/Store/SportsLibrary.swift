@@ -3652,6 +3652,7 @@ final class SportsLibrary {
     /// the player surfaces. Opening a channel that never decodes must not push
     /// a dead feed to the top of the list.
     func recordRecentChannel(_ stream: XtreamStream) {
+        guard Self.remembersRecentChannels(in: profileDefaults) else { return }
         #if os(iOS)
         guard canUseProviderStream(stream) else { return }
         if let source = combinedSources[stream.id] { source.library.recordRecentChannel(source.stream) }
@@ -3671,6 +3672,39 @@ final class SportsLibrary {
         // In the order they were watched, leaving out any the provider no
         // longer has.
         recentStreamOrder.compactMap { streamIndex[$0] }
+    }
+
+    nonisolated static let remembersRecentChannelsKey = "Lineup.recentChannels.enabled.v1"
+
+    nonisolated static func remembersRecentChannels(in defaults: UserDefaults) -> Bool {
+        defaults.object(forKey: remembersRecentChannelsKey) as? Bool ?? true
+    }
+
+    /// Whether watching a channel adds it to Recently Watched, on this device.
+    /// Turned off, what was kept is forgotten for every provider, so a channel
+    /// one person watched is not shown to the next, and nothing new is kept.
+    var remembersRecentChannels: Bool {
+        get {
+            access(keyPath: \.remembersRecentChannels)
+            return Self.remembersRecentChannels(in: profileDefaults)
+        }
+        set {
+            guard newValue != Self.remembersRecentChannels(in: profileDefaults) else { return }
+            withMutation(keyPath: \.remembersRecentChannels) {
+                profileDefaults.set(newValue, forKey: Self.remembersRecentChannelsKey)
+            }
+            if !newValue { forgetEveryRecentChannel() }
+        }
+    }
+
+    /// Every provider's list, not only the active one's: switching provider
+    /// must not bring back what was watched before the list was turned off.
+    private func forgetEveryRecentChannel() {
+        clearRecentChannels()
+        for key in profileDefaults.dictionaryRepresentation().keys
+        where key.hasPrefix(recentsKey + ".") || key == "Lineup.combinedGuide.recents.v1" {
+            profileDefaults.removeObject(forKey: key)
+        }
     }
 
     func clearRecentChannels() {
@@ -3707,7 +3741,7 @@ final class SportsLibrary {
     }
 
     private func restoreRecentChannels() {
-        guard let profile = activeProfile,
+        guard Self.remembersRecentChannels(in: profileDefaults), let profile = activeProfile,
               let saved = profileDefaults.array(forKey: recentsKey + "." + profile.id.uuidString) as? [Int] else {
             recentStreamOrder = []
             return
@@ -4565,6 +4599,10 @@ final class SportsLibrary {
         let favoriteSet = Set(favorites), savedSet = Set(saved)
         let order = saved.filter { favoriteSet.contains($0) } + favorites.filter { !savedSet.contains($0) }
         if favoriteStreamOrder != order { favoriteStreamOrder = order }
+        guard Self.remembersRecentChannels(in: profileDefaults) else {
+            if !recentStreamOrder.isEmpty { recentStreamOrder = [] }
+            return
+        }
         let savedRecents = (profileDefaults.array(forKey: "Lineup.combinedGuide.recents.v1") as? [Int] ?? []).filter { valid.contains($0) }
         let nativeRecents = enabledProfiles.flatMap { profile in
             (combinedProviderContexts[profile.id]?.recentStreamOrder ?? []).compactMap {

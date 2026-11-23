@@ -487,7 +487,8 @@ struct GuideView: View {
                 }
                 // The one place the remote's position is read from the focus
                 // engine. The cells take it from the model, each on its own.
-                .onChange(of: gridFocus) { _, place in
+                .onChange(of: gridFocus) { old, place in
+                    navigation.focusMoved(from: old, to: place)
                     if focus.current != place { focus.current = place }
                     if let row = channelPosition(place?.streamID) { navigation.landed(on: row) }
                 }
@@ -661,58 +662,91 @@ struct GuideView: View {
     /// the guide it had just come down. A row not yet built is scrolled in
     /// first and focused once it is there; asked for before, focus had
     /// nowhere to go and fell back to a row on screen.
+    @discardableResult
     private func moveGuideFocus(_ direction: MoveCommandDirection, from cell: GuideGridFocus,
-                                proxy: ScrollViewProxy) {
-        let source = navigation.headingTo() ?? cell
-        guard let row = channelPosition(source.streamID) else { return }
+                                proxy: ScrollViewProxy) -> Bool {
+        let source = pressOrigin(direction, at: cell)
+        guard let row = channelPosition(source.streamID) else { return false }
 
         switch direction {
         case .up, .down:
             let targetRow = direction == .up ? row - 1 : row + 1
-            guard filtered.indices.contains(targetRow) else { return }
+            guard filtered.indices.contains(targetRow) else { return false }
             let stream = filtered[targetRow]
             let programs = visibleGuidePrograms(for: stream)
             let onAir = programs.first { $0.start <= guideNow && guideNow < $0.end }
             send(GuideGridFocus(streamID: stream.id, programStart: (onAir ?? programs.first)?.start), proxy: proxy)
+            return true
 
         case .left, .right:
             let stream = filtered[row]
             let programs = visibleGuidePrograms(for: stream)
             guard !programs.isEmpty else {
-                if direction == .left { openSidebar() }
-                return
+                guard direction == .left else { return false }
+                openSidebar()
+                return true
             }
             let current = source.programStart.flatMap { start in
                 programs.firstIndex(where: { $0.start == start })
             } ?? 0
             let target = direction == .left ? current - 1 : current + 1
             guard programs.indices.contains(target) else {
-                if direction == .left { openSidebar() }
-                return
+                guard direction == .left else { return false }
+                openSidebar()
+                return true
             }
             send(GuideGridFocus(streamID: stream.id, programStart: programs[target].start), proxy: proxy)
+            return true
 
         default:
-            return
+            return false
+        }
+    }
+
+    /// Where a press starts from.
+    ///
+    /// The focus engine moves on a press as well as this guide does, and
+    /// it can move first: the press then reaches the cell focus has just
+    /// arrived on, and taken from there it went one channel further than
+    /// the press meant -- down once, two rows down. A cell focus reached a
+    /// moment ago, one step the way the press is going, is that same press
+    /// arriving late, so it is taken from the cell focus left.
+    private func pressOrigin(_ direction: MoveCommandDirection, at cell: GuideGridFocus) -> GuideGridFocus {
+        if let heading = navigation.headingTo() { return heading }
+        guard let left = navigation.justLeft(for: cell) else { return cell }
+        switch direction {
+        case .up, .down:
+            guard let from = channelPosition(left.streamID), let to = channelPosition(cell.streamID),
+                  to == from + (direction == .down ? 1 : -1) else { return cell }
+            return left
+        case .left, .right:
+            guard left.streamID == cell.streamID, let from = left.programStart, let to = cell.programStart,
+                  direction == .right ? to > from : to < from else { return cell }
+            return left
+        default:
+            return cell
         }
     }
 
     /// In List mode the remote moves between channels only. Horizontal
     /// movement opens the existing category/favorites sidebar, just as it
     /// does at the left edge of the TV Guide grid.
+    @discardableResult
     private func moveGuideListFocus(_ direction: MoveCommandDirection, from cell: GuideGridFocus,
-                                    proxy: ScrollViewProxy) {
-        let source = navigation.headingTo() ?? cell
-        guard let row = channelPosition(source.streamID) else { return }
+                                    proxy: ScrollViewProxy) -> Bool {
+        let source = pressOrigin(direction, at: cell)
+        guard let row = channelPosition(source.streamID) else { return false }
         switch direction {
         case .left:
             openSidebar()
+            return true
         case .up, .down:
             let targetRow = direction == .up ? row - 1 : row + 1
-            guard filtered.indices.contains(targetRow) else { return }
+            guard filtered.indices.contains(targetRow) else { return false }
             send(GuideGridFocus(streamID: filtered[targetRow].id, programStart: nil), proxy: proxy)
+            return true
         default:
-            break
+            return false
         }
     }
 
@@ -2018,9 +2052,28 @@ private final class GuideNavigation {
     private var rows: ClosedRange<Int>?
     private var origin = 0
 
+    /// The last time focus went from one cell to another.
+    private var lastMove: (from: GuideGridFocus, to: GuideGridFocus, at: TimeInterval)?
+
     func clearTarget() {
         target = nil
         rows = nil
+    }
+
+    func focusMoved(from old: GuideGridFocus?, to new: GuideGridFocus?) {
+        guard let old, let new, old != new else {
+            lastMove = nil
+            return
+        }
+        lastMove = (old, new, ProcessInfo.processInfo.systemUptime)
+    }
+
+    /// The cell focus left for `cell` a moment ago, if it has only just
+    /// arrived: soon enough that it came with the press now being handled.
+    func justLeft(for cell: GuideGridFocus) -> GuideGridFocus? {
+        guard let lastMove, lastMove.to == cell,
+              ProcessInfo.processInfo.systemUptime - lastMove.at < 0.2 else { return nil }
+        return lastMove.from
     }
 
     /// - Parameters:
@@ -2095,7 +2148,7 @@ private struct GuideChannelRow: View, Equatable {
     /// programmes: for a channel the provider records.
     let onStartOver: () -> Void
     let onCatchUp: () -> Void
-    let onMoveFocus: (MoveCommandDirection, GuideGridFocus) -> Void
+    let onMoveFocus: (MoveCommandDirection, GuideGridFocus) -> Bool
     let onFocusProgram: (CurrentProgram) -> Void
     var body: some View {
         // Worked out once for the row rather than for each of its cells.
@@ -2206,7 +2259,7 @@ private struct GuideChannelListRow: View, Equatable {
     let onReorderFavorites: () -> Void
     let onStartOver: () -> Void
     let onCatchUp: () -> Void
-    let onMoveFocus: (MoveCommandDirection, GuideGridFocus) -> Void
+    let onMoveFocus: (MoveCommandDirection, GuideGridFocus) -> Bool
     let onFocus: () -> Void
 
     private var focusID: GuideGridFocus { GuideGridFocus(streamID: stream.id, programStart: nil) }
@@ -2261,13 +2314,14 @@ private struct GuideChannelListRow: View, Equatable {
         .contentShape(shape)
         .focusable().focused(gridFocus, equals: focusID).focusEffectDisabled()
         .tvSelectAction(onPlay)
+        // The press is the guide's once it moves focus itself. Asked whether
+        // focus had changed, it said no -- focus changes after this returns --
+        // and the iPhone remote moved focus a second time on top.
         .tvRemoteTrackFocus(isFocused, select: onPlay, move: { dir in
             guard dir == .up || dir == .down else { return false }
-            let before = gridFocus.wrappedValue
-            onMoveFocus(dir, focusID)
-            return gridFocus.wrappedValue != before
+            return onMoveFocus(dir, focusID)
         })
-        .onMoveCommand { onMoveFocus($0, focusID) }
+        .onMoveCommand { _ = onMoveFocus($0, focusID) }
         .onChange(of: isFocused) { _, focused in if focused { onFocus() } }
         .modifier(GuideChannelListMenu(stream: stream, favoritesMode: favoritesMode,
                                        isPrimary: multiviewPrimaryID == stream.id,
@@ -2603,7 +2657,7 @@ private struct GuideProgramCell: View {
     let gridFocus: FocusState<GuideGridFocus?>.Binding
     let focus: GuideFocusModel
     let focusID: GuideGridFocus
-    let onMove: (MoveCommandDirection) -> Void
+    let onMove: (MoveCommandDirection) -> Bool
     private var isFocused: Bool { focus.current == focusID }
 
     private var isOnNow: Bool {
@@ -2634,12 +2688,8 @@ private struct GuideProgramCell: View {
         .zIndex(isFocused ? 2 : 0)
         .animation(.spring(response: 0.24, dampingFraction: 0.8), value: isFocused)
         .contentShape(Rectangle()).focusable().focused(gridFocus, equals: focusID).focusEffectDisabled().tvSelectAction(onPlay)
-        .tvRemoteTrackFocus(isFocused, select: onPlay, move: { dir in
-            let before = gridFocus.wrappedValue
-            onMove(dir)
-            return gridFocus.wrappedValue != before
-        })
-        .onMoveCommand(perform: onMove)
+        .tvRemoteTrackFocus(isFocused, select: onPlay, move: onMove)
+        .onMoveCommand { _ = onMove($0) }
         .accessibilityValue(isOnNow ? "On now" : "")
         // Keep the focused block in timeline coordinates so its fill stays aligned.
         .onChange(of: isFocused) { _, focused in if focused { onFocus() } }
