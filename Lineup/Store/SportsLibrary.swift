@@ -738,7 +738,13 @@ final class SportsLibrary {
                 }
                 let existing = Set(streams.map(\.id))
                 streams = streams.map { byID[$0.id] ?? $0 } + byID.values.filter { !existing.contains($0.id) }
-                categories = groups.values.sorted { $0.id < $1.id }
+                // In the provider's order, as the list was saved. Sorted by
+                // id, a playlist's categories -- ids made from their names --
+                // came back scrambled, and stayed so until the provider
+                // changed its list.
+                let known = Set(categories.map(\.id))
+                categories = categories.map { groups[$0.id] ?? $0 }
+                    + groups.values.filter { !known.contains($0.id) }.sorted { $0.id < $1.id }
             }
             hasFullCatalog = true
             guideListCache = nil
