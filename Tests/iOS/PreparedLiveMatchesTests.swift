@@ -247,7 +247,11 @@ final class PreparedLiveMatchesTests: XCTestCase {
         let guide = cache.appendingPathComponent(prefix + "-guide.json")
         let state = cache.appendingPathComponent(prefix + "-state.json")
         defer { for file in [channels, guide, state] { try? FileManager.default.removeItem(at: file) } }
-        try JSONEncoder().encode(Channels(categories: [.init(categoryID: "sports", categoryName: "Sports")],
+        // In the provider's order, which sorting by id would change.
+        let providerOrder: [XtreamCategory] = [.init(categoryID: "9", categoryName: "⭐ Zulu"),
+                                               .init(categoryID: "sports", categoryName: "Sports"),
+                                               .init(categoryID: "10", categoryName: "🎬 Alpha")]
+        try JSONEncoder().encode(Channels(categories: providerOrder,
                                          streams: f.match.streams)).write(to: channels, options: .atomic)
         try JSONEncoder().encode(Guide(programsByChannel: f.match.programs)).write(to: guide, options: .atomic)
         try JSONEncoder().encode(Schedule(savedAt: Date(), games: f.snapshot.games))
@@ -261,6 +265,8 @@ final class PreparedLiveMatchesTests: XCTestCase {
             .write(to: state, options: .atomic)
         let library = f.library()
         await library.bootstrap()
+        XCTAssertEqual(library.categories.map(\.id), ["9", "sports", "10"],
+                       "Restored categories keep the provider's order")
         XCTAssertFalse(library.automaticMatchingReady)
         XCTAssertEqual(library.preparedPlaybackStream(for: f.game)?.id, 1)
         XCTAssertEqual(PreparedLiveStore.read(profile: f.profile, directory: f.directory)?.matches[f.game.id]?.primary?.id, 1)

@@ -313,6 +313,13 @@ struct AccountView: View {
                 .disabled(library.channelsAreSyncing || library.isSwitchingProfile)
                 TVSettingsAction(symbol: "list.bullet.rectangle", title: "Open TV Guide",
                                  detail: "Browse channels and listings from your connected TV source.") { selectedTab = 1 }
+                TVSettingsAction(symbol: "clock.arrow.circlepath", title: "Recently Watched",
+                                 detail: library.remembersRecentChannels
+                                    ? "Turn off to stop keeping the channels you watch on this Apple TV and hide Recently Watched in TV Guide."
+                                    : "Turn on to keep the channels you watch on this Apple TV in TV Guide.",
+                                 value: library.remembersRecentChannels ? "On" : "Off") {
+                    library.remembersRecentChannels.toggle()
+                }
                 TVSettingsAction(symbol: "trash", title: "Remove TV Source",
                                  detail: "Remove the active provider from this Apple TV.", destructive: true) { library.removeActiveProfile() }
             }

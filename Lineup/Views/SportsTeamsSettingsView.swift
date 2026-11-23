@@ -99,13 +99,25 @@ struct SportsTeamsSettingsView: View {
         .onExitCommand { dismiss() }
     }
 
+    private func choose(_ league: SportsLeague?) {
+        guard league != selectedLeague else { return }
+        selectedLeague = league
+        query = ""
+        soccerCompetition = nil
+    }
+
     private func leagueChoice(_ league: SportsLeague?) -> some View {
         let chosen = league == selectedLeague
         let count = league.map { value in library.followedTeams.teams.filter { $0.league == value.rawValue.uppercased() }.count }
             ?? library.followedTeams.count
+        // The league the remote is on is the one shown, as in the system's
+        // own sidebars. Chosen only by Select, the outline stayed on the
+        // last league chosen while the remote went on down the list, with
+        // nothing but a faint lift to say where it was.
         return TVSelectable(scale: 1.02, fillRadius: 14, action: {
-            selectedLeague = league
-            query = ""
+            choose(league)
+        }, onFocusChange: { focused in
+            if focused { choose(league) }
         }, requestInitialFocus: league == .nfl) {
             HStack(spacing: 14) {
                 if let league { SportsTeamLeagueLogo(league: league, size: 42) }

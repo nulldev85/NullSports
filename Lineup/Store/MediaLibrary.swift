@@ -739,6 +739,17 @@ final class MediaLibrary {
         // resume point is the current episode and must not be displaced by a
         // newer generated Up Next record from the same series.
         var selected: [String: LocalMediaPlayback] = [:]
+        #if os(iOS)
+        // Shows with an episode finished on this phone. An AIOStreams
+        // server's Resume shelf lists what is part way through, never the
+        // episode after one finished, so the next episode Lineup queues for
+        // such a show is kept as the phone's own: held to the shelf, Up Next
+        // never showed for anything played from AIOStreams.
+        let finishedHere: Set<String> = aioResumeShelves.isEmpty ? [] : Set(playbackForConnectedServers.compactMap {
+            $0.completed && $0.nativeDuration != nil && $0.item.type == "Episode"
+                ? $0.profileID.uuidString + "|" + Self.seriesKey(for: $0.item) : nil
+        })
+        #endif
         for var record in candidates {
             var listedByServer = false
             #if os(iOS)
@@ -747,10 +758,12 @@ final class MediaLibrary {
                 // flight or offline. History imported by another tracker cannot.
                 let localEdit = record.updatedAt >= shelf.requestedAt
                     && (record.nativeDuration != nil || record.explicitlyUnwatched == true)
+                let queuedHere = record.isUpNext == true && record.position < 5
+                    && finishedHere.contains(record.profileID.uuidString + "|" + Self.seriesKey(for: record.item))
                 if let date = shelf.date(for: record.item) {
                     listedByServer = true
                     if !localEdit { record.updatedAt = date }
-                } else if !localEdit { continue }
+                } else if !localEdit && !queuedHere { continue }
             }
             #endif
             if !listedByServer, let series = series(of: record.item), let key = episodeOrderKey(for: record.item),
@@ -2560,6 +2573,7 @@ final class MediaLibrary {
 
     private func storePlayedMark(_ played: Bool, for item: MediaItem, profileID: UUID) {
         let previousDuration = localPlaybackRecord(for: item)?.duration
+        let previousNativeDuration = localPlaybackRecord(for: item)?.nativeDuration
         // A queued progress sample must not undo an explicit watched change
         // when the player or app later flushes its pending write.
         if let held = heldPlayback, held.profileID == profileID, Self.samePlaybackItem(held.item, item) { heldPlayback = nil }
@@ -2569,9 +2583,11 @@ final class MediaLibrary {
         localPlayback.removeAll { $0.profileID == profileID && Self.samePlaybackItem($0.item, item) }
         let duration = item.runTimeTicks.map { max(1, Double($0) / 10_000_000) }
             ?? previousDuration.map { max(1, $0) } ?? 1
+        // Finished here, it stays a title played on this device.
         localPlayback.append(LocalMediaPlayback(profileID: profileID, item: item.servedBy(profileID),
             position: played ? duration : 0, duration: duration, updatedAt: Date(),
-            completed: played, explicitlyUnwatched: played ? nil : true))
+            completed: played, explicitlyUnwatched: played ? nil : true,
+            nativeDuration: played ? previousNativeDuration : nil))
     }
 
     /// A real end-of-file is authoritative even when a stream reported no
