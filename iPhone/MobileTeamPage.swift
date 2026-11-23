@@ -291,10 +291,12 @@ struct MobileTeamPage: View {
     }
 
     private func headshot(_ player: TeamPagePlayer) -> some View {
-        AsyncImage(url: player.headshot.flatMap(URL.init(string:))) { image in
-            image.resizable().scaledToFill()
-        } placeholder: {
-            Image(systemName: "person.fill").font(.system(size: 14)).foregroundStyle(LineupPresentationStyle.secondary)
+        LineupArtView(url: player.headshot.flatMap(URL.init(string:)), width: 34) { image in
+            if let image {
+                image.resizable().scaledToFill()
+            } else {
+                Image(systemName: "person.fill").font(.system(size: 14)).foregroundStyle(LineupPresentationStyle.secondary)
+            }
         }
         .frame(width: 34, height: 34)
         .background(LineupPresentationStyle.row)
@@ -364,9 +366,13 @@ struct MobileTeamPage: View {
                     }
                     Spacer(minLength: 4)
                     if let image = article.image.flatMap(URL.init(string:)) {
-                        AsyncImage(url: image) { picture in
-                            picture.resizable().scaledToFill()
-                        } placeholder: { LineupPresentationStyle.row }
+                        LineupArtView(url: image, width: 96) { picture in
+                            if let picture {
+                                picture.resizable().scaledToFill()
+                            } else {
+                                LineupPresentationStyle.row
+                            }
+                        }
                         .frame(width: 96, height: 54)
                         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                         .accessibilityHidden(true)

@@ -351,7 +351,7 @@ final class StreamBadgeStore {
     private func download(_ url: URL) async -> Download {
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        guard let (data, response) = try? await session.data(for: request) else {
+        guard let (data, response) = try? await session.countedData(for: request) else {
             return .failure("That address didn't answer.")
         }
         if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {

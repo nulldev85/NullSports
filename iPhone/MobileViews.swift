@@ -296,6 +296,7 @@ private struct MobilePreferredChannelsView: View {
 /// wrong rather than browsed, so they sit one tap in rather than inline.
 private struct MobileDiagnosticsView: View {
     @Environment(SportsLibrary.self) private var library
+    @Environment(MediaLibrary.self) private var media
     @ObservedObject private var playbackDiagnostics = PlaybackDiagnostics.shared
 
     var body: some View {
@@ -310,6 +311,11 @@ private struct MobileDiagnosticsView: View {
                 NavigationLink { DeviceReportsView() } label: {
                     SettingsRow("Device Reports", symbol: "speedometer")
                 }
+                NavigationLink {
+                    MobileNetworkActivityView().environment(library).environment(media)
+                } label: {
+                    SettingsRow("Network Activity", symbol: "antenna.radiowaves.left.and.right")
+                }
             }
             .lineupSettingsRows()
             Section {
@@ -323,7 +329,7 @@ private struct MobileDiagnosticsView: View {
                     }
                 }
             } footer: {
-                Text("Launch timing is always recorded and shows where the last start spent its time. Device reports are Apple's daily account of launches, hangs, battery-heavy work and data use on this phone. Playback diagnostics records what the player does while it is on — leave that off unless you are chasing a problem.")
+                Text("Network activity is a live view of every request this phone sends, by server, so you can see exactly how hard Lineup is working your providers and servers. Launch timing is always recorded and shows where the last start spent its time. Device reports are Apple's daily account of launches, hangs, battery-heavy work and data use on this phone. Playback diagnostics records what the player does while it is on — leave that off unless you are chasing a problem.")
                     .lineupSettingsFooter()
             }
             .lineupSettingsRows()
@@ -1501,6 +1507,7 @@ struct MobileAccountView: View {
             NavigationLink {
                 MobileDiagnosticsView()
                     .environment(library)
+                    .environment(media)
             } label: {
                 cardRow("Diagnostics", symbol: "waveform.path.ecg",
                         tint: Color(red: 0.96, green: 0.56, blue: 0.22))

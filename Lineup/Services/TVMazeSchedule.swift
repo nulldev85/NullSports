@@ -63,7 +63,7 @@ enum TVMazeSchedule {
 
     private static func fetch<T: Decodable>(_ url: URL) async -> T? {
         let request = URLRequest(url: url, timeoutInterval: 12)
-        guard let (data, response) = try? await URLSession.shared.data(for: request),
+        guard let (data, response) = try? await URLSession.shared.countedData(for: request),
               (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
         return try? JSONDecoder().decode(T.self, from: data)
     }

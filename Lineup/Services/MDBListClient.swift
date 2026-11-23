@@ -145,7 +145,7 @@ struct MDBListClient: Sendable {
         var request = URLRequest(url: url)
         request.timeoutInterval = 20
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await session.countedData(for: request)
         guard let http = response as? HTTPURLResponse else { throw MDBListError.invalidResponse }
         guard (200..<300).contains(http.statusCode) else {
             if http.statusCode == 401 || http.statusCode == 403 { throw MDBListError.invalidAPIKey }
@@ -198,7 +198,7 @@ enum MDBListPublicList {
         var request = URLRequest(url: url)
         request.timeoutInterval = 20
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await session.countedData(for: request)
         guard let http = response as? HTTPURLResponse else { throw MDBListError.invalidResponse }
         guard (200..<300).contains(http.statusCode) else {
             if http.statusCode == 429 { throw MDBListError.rateLimited }

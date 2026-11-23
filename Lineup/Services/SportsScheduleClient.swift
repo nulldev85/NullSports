@@ -156,7 +156,7 @@ struct SportsScheduleClient: Sendable {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "unknown"
         let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "unknown"
         request.setValue("\(version) (\(build))", forHTTPHeaderField: "X-Lineup-Version")
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await URLSession.shared.countedData(for: request)
         guard let http = response as? HTTPURLResponse else { throw ScheduleError.noHTTPResponse }
         guard http.statusCode == 200 else { throw ScheduleError.httpStatus(http.statusCode) }
         guard !data.isEmpty else { throw ScheduleError.emptyResponse }
@@ -205,7 +205,7 @@ struct SportsScheduleClient: Sendable {
         }
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await URLSession.shared.countedData(for: request)
         guard let http = response as? HTTPURLResponse else { throw ScheduleError.noHTTPResponse }
         guard http.statusCode == 200 else { throw ScheduleError.httpStatus(http.statusCode) }
         return try Self.ufcGames(data: data)
@@ -338,7 +338,7 @@ struct SportsScheduleClient: Sendable {
         }
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await URLSession.shared.countedData(for: request)
         guard let http = response as? HTTPURLResponse else { throw ScheduleError.noHTTPResponse }
         guard http.statusCode == 200 else { throw ScheduleError.httpStatus(http.statusCode) }
         return try JSONDecoder().decode(TennisEnvelope.self, from: data).events.map { (tour: tour, event: $0) }

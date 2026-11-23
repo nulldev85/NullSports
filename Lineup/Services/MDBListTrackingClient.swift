@@ -90,7 +90,7 @@ struct MDBListTrackingClient: Sendable {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = try JSONSerialization.data(withJSONObject: body)
         }
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await session.countedData(for: request)
         guard let response = response as? HTTPURLResponse else { throw MDBListTrackingFailure.invalidResponse }
         if response.statusCode == 401 || response.statusCode == 403 { throw MDBListTrackingFailure.credentials }
         if response.statusCode == 429 {

@@ -74,7 +74,7 @@ actor MobileSeekPreviewImages {
     private var lastRequest = -Double.infinity
     init(source: MobileSeekPreviewSource, fetch: Fetch? = nil) {
         self.source = source
-        self.fetch = fetch ?? { request in try await MobileSeekPreviewTransport.shared.data(for: request) }
+        self.fetch = fetch ?? { request in try await MobileSeekPreviewTransport.shared.countedData(for: request) }
     }
 
     func frame(at index: Int) async throws -> MobileSeekPreviewFrame? {

@@ -6621,11 +6621,13 @@ private struct ServerPlaybackReport {
     var positionTicks: Int64 = 0
     var durationTicks: Int64 = 0
     var lastSent = Date.distantPast
+    var lastStateChange = Date.distantPast
 }
 
 extension MediaLibrary {
     /// How often a playing title's position goes to its server.
     static let serverProgressInterval: TimeInterval = 10
+    static let serverStateChangeGap: TimeInterval = 3
 
     /// A household account's progress stays with that account, even when
     /// another connected server can supply a stream for the same title.
@@ -6699,10 +6701,16 @@ extension MediaLibrary {
             report.started = true
             event = nil
             send = { try await $0.reportPlaybackStarted($1) }
-        } else if paused != report.paused {
+        } else if paused != report.paused, now.timeIntervalSince(report.lastStateChange) >= Self.serverStateChangeGap {
+            // A stream stalling and recovering flips between playing and
+            // paused every second or two, and each flip told every server
+            // at once. A pause is still sent at once; the next flip waits a
+            // few seconds after it, and one that has passed by then is
+            // never sent.
             event = paused ? "Pause" : "Unpause"
+            report.lastStateChange = now
             send = { try await $0.reportPlaybackProgress($1) }
-        } else if !paused, now.timeIntervalSince(report.lastSent) >= Self.serverProgressInterval {
+        } else if !paused, !report.paused, now.timeIntervalSince(report.lastSent) >= Self.serverProgressInterval {
             event = "TimeUpdate"
             send = { try await $0.reportPlaybackProgress($1) }
         } else {

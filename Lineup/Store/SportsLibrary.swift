@@ -214,6 +214,9 @@ final class SportsLibrary {
     @ObservationIgnored private var hasFullGuide = false
     @ObservationIgnored private var preparedPlaylistURLs: [Int: URL] = [:]
     @ObservationIgnored private var lastBackgroundRefreshAttempt: Date?
+    /// Background refreshes in a row that came back without the channels or
+    /// guide they went for. Each one doubles the wait before the next.
+    @ObservationIgnored private var failedBackgroundRefreshes = 0
     @ObservationIgnored private var providerGeneration = UUID()
     private let preparedCacheDirectory: URL?
     private let automaticRefreshes: Bool
@@ -1061,7 +1064,7 @@ final class SportsLibrary {
               let profileID = activeProfile?.id else { return }
         let now = Date()
         if let attempted = lastBackgroundRefreshAttempt, attempted <= now,
-           now.timeIntervalSince(attempted) < 120 { return }
+           now.timeIntervalSince(attempted) < Self.backgroundRefreshWait(afterFailures: failedBackgroundRefreshes) { return }
         let dailyDue = PreparedMatchPolicy.needsRefresh(preparedAt: dailyPreparedAt, now: Date())
         let plan = ProviderPreparationPlan(topUp: topUp, libraryFresh: isLibraryFresh,
             guideFresh: isGuideFresh, dailyDue: dailyDue, indexReady: sportsIndexReady)
@@ -1072,6 +1075,10 @@ final class SportsLibrary {
         backgroundRefresh = Task { [weak self] in
             if channelsDue || guideDue {
                 await self?.refreshLibrary(forceGuide: guideDue, refreshChannels: channelsDue, invalidatesSession: !topUp)
+                if let self, self.providerGeneration == requestGeneration {
+                    let missed = (channelsDue && !self.isLibraryFresh) || (guideDue && !self.isGuideFresh)
+                    self.failedBackgroundRefreshes = missed ? self.failedBackgroundRefreshes + 1 : 0
+                }
             } else if let self {
                 // Daily preparation uses fresh local inputs. It neither opens
                 // another provider request nor announces a data download.
@@ -1081,6 +1088,15 @@ final class SportsLibrary {
             guard let self, self.providerGeneration == requestGeneration, self.activeProfile?.id == profileID else { return }
             self.backgroundRefresh = nil
         }
+    }
+
+    /// How long a background refresh waits after the last one. Two minutes,
+    /// doubling with each that failed, to an hour. A provider that kept
+    /// failing -- down, overloaded, or unhappy with the account -- was asked
+    /// for its whole channel list and guide every two minutes for as long as
+    /// the app stayed open, which is how an account gets flagged.
+    nonisolated static func backgroundRefreshWait(afterFailures failures: Int) -> TimeInterval {
+        min(3600, 120 * pow(2, Double(min(max(failures, 0), 5))))
     }
 
     /// Maintenance runs while active and on resume. Suspension never makes
@@ -4804,6 +4820,7 @@ final class SportsLibrary {
         hasFullGuide = false
         preparedPlaylistURLs = [:]
         lastBackgroundRefreshAttempt = nil
+        failedBackgroundRefreshes = 0
         lastSavedMatchIdentities = [:]
         lastSavedMatchDay = nil
         programsByChannel = [:]

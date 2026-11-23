@@ -55,7 +55,7 @@ final class MediaIntegrationHTTP: @unchecked Sendable {
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         if body != nil { request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
         for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await session.countedData(for: request)
         try Task.checkCancellation()
         guard let response = response as? HTTPURLResponse else { throw MediaIntegrationError.invalidResponse }
         guard (200..<300).contains(response.statusCode) else {

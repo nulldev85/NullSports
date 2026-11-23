@@ -601,7 +601,7 @@ struct JellyfinClient: Sendable {
               MobileSeekPreviewSource.versionKey(mediaSourceID) != nil else { return nil }
         let metadata = try request(path: "users/\(userID)/items/\(itemID)",
             query: [.init(name: "Fields", value: "Trickplay")], timeout: 6)
-        let (data, response) = try await session.data(for: metadata)
+        let (data, response) = try await session.countedData(for: metadata)
         try Task.checkCancellation()
         try Self.check(response)
         guard let (version, info) = MobileSeekPreviewSource.select(data, mediaSourceID: mediaSourceID) else { return nil }
@@ -650,12 +650,12 @@ struct JellyfinClient: Sendable {
     }
 
     private func sendIgnoringBody(_ request: URLRequest) async throws {
-        let (_, response) = try await session.data(for: request)
+        let (_, response) = try await session.countedData(for: request)
         try Self.check(response)
     }
 
     private func send<T: Decodable>(_ request: URLRequest) async throws -> T {
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await session.countedData(for: request)
         try Self.check(response)
         do { return try JSONDecoder().decode(T.self, from: data) }
         catch { throw JellyfinError.invalidResponse }

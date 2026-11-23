@@ -18,6 +18,7 @@ SHARED = (
     "Lineup/Services/LivePreparationWork.swift",
     "Lineup/Services/GuideChannelList.swift",
     "Lineup/Services/XtreamDownload.swift",
+    "Lineup/Services/NetworkActivity.swift",
     "Lineup/Models/LibraryCast.swift",
     "Lineup/Design/LineupPresentationStyle.swift",
     "Lineup/Services/MediaIntegrationHTTP.swift",

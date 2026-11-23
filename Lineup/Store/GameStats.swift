@@ -408,7 +408,7 @@ final class MobileGameStats: ObservableObject {
         // Never the phone's own copy: a summary is a moment of a live game.
         var request = URLRequest(url: target.summaryURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 8)
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        guard let (data, response) = try? await session.data(for: request),
+        guard let (data, response) = try? await session.countedData(for: request),
               let http = response as? HTTPURLResponse, http.statusCode == 200 else { return nil }
         // Stamped as it lands, before the work of reading it: the totals in
         // it are as of then.
@@ -454,7 +454,7 @@ final class MobileGameStats: ObservableObject {
         // up to ten seconds, and a change would seem to come later than it did.
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 8)
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        guard let (data, response) = try? await session.data(for: request),
+        guard let (data, response) = try? await session.countedData(for: request),
               let http = response as? HTTPURLResponse, http.statusCode == 200 else { return nil }
         let received = Date()
         let staleness = GameStatsBoardParser.staleness(http.value(forHTTPHeaderField: "Cache-Control"))
@@ -540,7 +540,7 @@ final class MobileGameStats: ObservableObject {
             parts.queryItems! += [URLQueryItem(name: "groups", value: "80"), URLQueryItem(name: "limit", value: "400")]
         }
         guard let url = parts.url,
-              let (data, response) = try? await session.data(for: URLRequest(url: url, timeoutInterval: 8)),
+              let (data, response) = try? await session.countedData(for: URLRequest(url: url, timeoutInterval: 8)),
               (response as? HTTPURLResponse)?.statusCode == 200,
               let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let events = root["events"] as? [[String: Any]] else { return nil }

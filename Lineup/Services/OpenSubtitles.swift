@@ -134,7 +134,7 @@ actor MobileOpenSubtitles {
         guard let link = try? JSONDecoder().decode(Download.self, from: reply).link,
               Self.allowedDownload(link) else { throw MobileSubtitleFailure.invalidFile }
         // This request deliberately has no application API key or user token.
-        let (data, response) = try await session.data(for: URLRequest(url: link, timeoutInterval: 15))
+        let (data, response) = try await session.countedData(for: URLRequest(url: link, timeoutInterval: 15))
         try Task.checkCancellation()
         guard (response as? HTTPURLResponse)?.statusCode == 200,
               let normalized = Self.normalizedSubtitle(data) else { throw MobileSubtitleFailure.invalidFile }
@@ -156,7 +156,7 @@ actor MobileOpenSubtitles {
             request.httpMethod = "POST"; request.httpBody = body
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         }
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await session.countedData(for: request)
         try Task.checkCancellation()
         guard let http = response as? HTTPURLResponse, data.count <= 5_000_000 else { throw MobileSubtitleFailure.unavailable }
         if http.statusCode == 406 { throw MobileSubtitleFailure.quota }

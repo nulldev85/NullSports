@@ -200,7 +200,7 @@ actor PlaylistDownloads {
             request.timeoutInterval = 45
             request.cachePolicy = .reloadIgnoringLocalCacheData
             let download: (Data, URLResponse)
-            do { download = try await URLSession.shared.data(for: request) }
+            do { download = try await URLSession.shared.countedData(for: request) }
             catch { throw PlaylistError.download }
             let (data, response) = download
             guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { throw PlaylistError.download }
