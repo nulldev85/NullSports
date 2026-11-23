@@ -782,7 +782,12 @@ final class SportsLibrary {
                     restoredPrograms[id] = entries
                 }
             }
-            if patchedGuide { guideDigest = nil; guideUpdatedAt = nil }
+            // The kept guide, with today's matched games' listings laid
+            // over it, is still as old as it was: its time is kept. Clearing
+            // it made every launch on a game day download the provider's
+            // whole guide again -- over 100 MB from each provider. The digest
+            // goes, so the next real refresh reads the guide in full.
+            if patchedGuide { guideDigest = nil }
             if patchedGuide { programsByChannel = restoredPrograms }
             guideListCache = nil
             savedChannelsDigest = channelsSignature

@@ -333,9 +333,58 @@ struct JellyfinClient: Sendable {
     /// which can hold up the page. PlaybackInfo requests sources at Play.
     /// Keep the timeout for servers that build new catalog items on demand.
     func item(userID: String, itemID: String) async throws -> MediaItem {
-        try await send(try request(path: "users/\(userID)/items/\(itemID)", query: [
-            URLQueryItem(name: "Fields", value: Self.fields)
-        ], timeout: 40))
+        // A title the server said it does not have -- removed since it was
+        // watched, favourited or listed -- is not asked for again for a
+        // while. History and favourites keep pointing at it, and every
+        // launch asked for each one again and got the same 404.
+        let key = (serverURL.host ?? "") + "|" + userID + "|" + itemID
+        if Self.missingItems.contains(key) { throw JellyfinError.server(404) }
+        do {
+            return try await send(try request(path: "users/\(userID)/items/\(itemID)", query: [
+                URLQueryItem(name: "Fields", value: Self.fields)
+            ], timeout: 40))
+        } catch JellyfinError.server(let status) where status == 404 {
+            Self.missingItems.insert(key)
+            throw JellyfinError.server(404)
+        }
+    }
+
+    private static let missingItems = MissingItems()
+
+    /// Titles a server answered 404 for, each kept six hours, and kept
+    /// across launches: a memory that lasted only while the app was open
+    /// still asked for every one of them again at each launch. Tests keep
+    /// it in memory alone, so one test's server cannot answer for another's.
+    private final class MissingItems: @unchecked Sendable {
+        private static let storeKey = "Lineup.missingServerItems.v1"
+        private static let persists = NSClassFromString("XCTestCase") == nil
+        private var until: [String: Date]
+        private let lock = NSLock()
+
+        init() {
+            let saved = Self.persists
+                ? UserDefaults.standard.dictionary(forKey: Self.storeKey) as? [String: Date] ?? [:] : [:]
+            until = saved.filter { $0.value > Date() }
+        }
+
+        func contains(_ key: String) -> Bool {
+            lock.lock(); defer { lock.unlock() }
+            guard let date = until[key] else { return false }
+            if date > Date() { return true }
+            until[key] = nil
+            return false
+        }
+
+        func insert(_ key: String) {
+            lock.lock(); defer { lock.unlock() }
+            until[key] = Date().addingTimeInterval(6 * 60 * 60)
+            let now = Date()
+            until = until.filter { $0.value > now }
+            if until.count > 2000, let cut = until.values.sorted().dropLast(2000).last {
+                until = until.filter { $0.value > cut }
+            }
+            if Self.persists { UserDefaults.standard.set(until, forKey: Self.storeKey) }
+        }
     }
 
     func similarItems(userID: String, itemID: String) async throws -> [MediaItem] {
