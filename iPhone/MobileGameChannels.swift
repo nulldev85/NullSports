@@ -43,13 +43,25 @@ enum MobileGameChannels {
         }
         let active = root.activeProfile.flatMap { profile in order[profile.id] == nil ? nil : profile }
         #if os(tvOS)
-        let prepared = root.preparedEventChannels(for: game) ?? []
+        var prepared = root.preparedEventChannels(for: game) ?? []
         #else
-        let prepared: [LiveEventChannel]
+        var prepared: [LiveEventChannel]
         if active != nil { prepared = await root.eventChannels(for: game) }
         else { prepared = [] }
         #endif
         guard !Task.isCancelled else { return }
+        // Nothing matched: the provider may have named the game's channel
+        // since its channels were last read. Asked once a game, from here,
+        // because the viewer opened this list.
+        if active != nil, prepared.isEmpty, await root.checkProviderOnce(for: game) {
+            guard !Task.isCancelled else { return }
+            #if os(tvOS)
+            prepared = root.preparedEventChannels(for: game) ?? []
+            #else
+            prepared = await root.eventChannels(for: game)
+            #endif
+            guard !Task.isCancelled else { return }
+        }
         if let active, !prepared.isEmpty {
             results.confirmed = prepared.map { MobileProviderChannel(profile: active, channel: $0) }
             publish()

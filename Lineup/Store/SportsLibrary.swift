@@ -216,6 +216,8 @@ final class SportsLibrary {
     /// Background refreshes in a row that came back without the channels or
     /// guide they went for. Each one doubles the wait before the next.
     @ObservationIgnored private var failedBackgroundRefreshes = 0
+    /// Games whose channel list has already asked the provider once.
+    @ObservationIgnored private var providerChecks: Set<String> = []
     @ObservationIgnored private var providerGeneration = UUID()
     private let preparedCacheDirectory: URL?
     private let automaticRefreshes: Bool
@@ -1077,6 +1079,39 @@ final class SportsLibrary {
             guard let self, self.providerGeneration == requestGeneration, self.activeProfile?.id == profileID else { return }
             self.backgroundRefresh = nil
         }
+    }
+
+    /// A game's channel list came up empty while the viewer is looking at
+    /// it: ask the provider once for its channel list -- and its guide, if
+    /// that is over an hour old -- and match again. A provider often renames
+    /// an event channel ("NBA 05") for the game only shortly before it
+    /// starts. Only for a game live or starting within half an hour, only
+    /// once a game, and only because someone opened the list: nothing asks
+    /// on its own. Returns whether it asked.
+    @discardableResult
+    func checkProviderOnce(for game: SportsGame) async -> Bool {
+        let current = gamesByLeague[game.league]?.first { $0.id == game.id } ?? game
+        #if os(iOS)
+        // Combined playlists: each provider is asked from its own context,
+        // as `eventChannels(for:)` looks through each.
+        if combinedRoot != nil {
+            var asked = false
+            for context in enabledProfiles.compactMap({ combinedProviderContexts[$0.id] }) {
+                if await context.checkProviderOnce(for: current) { asked = true }
+            }
+            return asked
+        }
+        #endif
+        let now = Date()
+        guard current.isLive || (current.isUpcoming && current.start.timeIntervalSince(now) < 30 * 60),
+              activeProfile != nil, !libraryRefreshInFlight,
+              providerChecks.insert(game.id).inserted else { return false }
+        #if os(iOS)
+        guard !preparationSuspended else { return false }
+        #endif
+        let guideIsOld = guideUpdatedAt.map { now.timeIntervalSince($0) > 60 * 60 } ?? true
+        await refreshLibrary(forceGuide: guideIsOld, refreshChannels: true, invalidatesSession: false)
+        return true
     }
 
     /// How long a background refresh waits after the last one. Two minutes,
