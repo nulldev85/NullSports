@@ -66,7 +66,9 @@ def main():
             match_model.write_text(text, encoding="utf-8")
         if args.phone:
             for name in ("iPhone/MobileCombinedCatalog.swift", "iPhone/MobileAudioSessionWork.swift", "Lineup/Services/ExpandedSportsChannelMatcher.swift",
-                         "Lineup/Services/EventChannelEvidence.swift", "Lineup/Services/ChannelLanguage.swift"):
+                         "Lineup/Services/EventChannelEvidence.swift", "Lineup/Services/ChannelLanguage.swift",
+                         # The schedule clients count their requests in Network Activity.
+                         "Lineup/Services/NetworkActivity.swift"):
                 shutil.copyfile(ROOT / name, source / Path(name).name)
             expanded = (ROOT / "Lineup/Services/ExpandedSportsScheduleClient.swift").read_text(encoding="utf-8")
             (source / "ExpandedSportsScheduleClient.swift").write_text(

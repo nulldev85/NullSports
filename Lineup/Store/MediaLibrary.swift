@@ -437,9 +437,27 @@ final class MediaLibrary {
     @ObservationIgnored private var streamingShelfMemo: (key: String, shelf: MediaCatalog?)?
     @ObservationIgnored private var trendingShelvesMemo: (key: String, shelves: [MediaCatalog])?
     @ObservationIgnored private var streamingTitlesMemo: (key: String, titles: [String: StreamingServiceTitles]) = ("", [:])
-    /// Every server's films and shows, as last fetched, kept a few minutes so
-    /// the MDBList shelves and the Streaming Services row share one fetch.
+    /// Every server's films and shows, as last fetched, so the MDBList
+    /// shelves, the trending rows, the hero list and tracking share one fetch.
     @ObservationIgnored private var inventoryMemo: (sources: [UUID], at: Date, items: [MediaItem])?
+    /// Set by Refresh Library: the next inventory is fetched, not read from
+    /// the copy kept on the device.
+    @ObservationIgnored private var inventoryMustRefetch = false
+    /// How long the kept inventory stands. Fetching it walks every server's
+    /// whole catalog -- a large Silo library is 125 requests -- and it was
+    /// fetched again at every launch.
+    nonisolated static let inventoryLifetime: TimeInterval = 6 * 60 * 60
+
+    private struct KeptInventory: Codable {
+        let sources: [UUID]
+        let at: Date
+        let items: [MediaItem]
+    }
+
+    nonisolated private static var inventoryURL: URL {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("lineup-title-inventory.json")
+    }
     @ObservationIgnored private var inventoryLoad: (id: UUID, profiles: [MediaServerProfile], task: Task<(items: [MediaItem], failure: Error?), Never>)?
     @ObservationIgnored private var inventoryGeneration = UUID()
     @ObservationIgnored private let serverClientFactory: ((MediaServerProfile) throws -> any MediaServerClient)?
@@ -1253,6 +1271,9 @@ final class MediaLibrary {
     }
 
     func reload() async {
+        // Refresh Library is a fresh look at everything, the title list
+        // behind the MDBList and trending rows included.
+        inventoryMustRefetch = true
         await reload(servers: profiles)
         refreshStreamingServicesIfNeeded(force: true)
     }
@@ -2001,8 +2022,21 @@ final class MediaLibrary {
     /// were added, with the first failure for when none of them answered.
     func combinedInventory() async -> (items: [MediaItem], failure: Error?) {
         let sources = profiles.map(\.id)
-        if let memo = inventoryMemo, memo.sources == sources, Date().timeIntervalSince(memo.at) < 10 * 60 {
+        if let memo = inventoryMemo, memo.sources == sources, Date().timeIntervalSince(memo.at) < Self.inventoryLifetime {
             return (memo.items, nil)
+        }
+        // The copy kept on the device, for the real app only: tests run on a
+        // store of their own and must not see one another's.
+        if !inventoryMustRefetch, defaults === UserDefaults.standard {
+            let kept = await Task.detached(priority: .utility) { () -> KeptInventory? in
+                guard let data = try? Data(contentsOf: Self.inventoryURL) else { return nil }
+                return try? JSONDecoder().decode(KeptInventory.self, from: data)
+            }.value
+            if let kept, kept.sources == sources, profiles.map(\.id) == sources,
+               Date().timeIntervalSince(kept.at) < Self.inventoryLifetime, kept.at <= Date() {
+                inventoryMemo = (sources, kept.at, kept.items)
+                return (kept.items, nil)
+            }
         }
         let requested = profiles
         let generation = inventoryGeneration
@@ -2019,7 +2053,16 @@ final class MediaLibrary {
         }
         if inventoryLoad?.id == load.id { inventoryLoad = nil }
         if fetched.failure == nil {
-            inventoryMemo = (sources, Date(), fetched.items)
+            let at = Date()
+            inventoryMemo = (sources, at, fetched.items)
+            inventoryMustRefetch = false
+            if defaults === UserDefaults.standard {
+                let kept = KeptInventory(sources: sources, at: at, items: fetched.items)
+                Task.detached(priority: .utility) {
+                    guard let data = try? JSONEncoder().encode(kept) else { return }
+                    try? data.write(to: Self.inventoryURL, options: .atomic)
+                }
+            }
         }
         return fetched
     }
@@ -6621,11 +6664,13 @@ private struct ServerPlaybackReport {
     var positionTicks: Int64 = 0
     var durationTicks: Int64 = 0
     var lastSent = Date.distantPast
+    var lastStateChange = Date.distantPast
 }
 
 extension MediaLibrary {
     /// How often a playing title's position goes to its server.
     static let serverProgressInterval: TimeInterval = 10
+    static let serverStateChangeGap: TimeInterval = 3
 
     /// A household account's progress stays with that account, even when
     /// another connected server can supply a stream for the same title.
@@ -6699,10 +6744,16 @@ extension MediaLibrary {
             report.started = true
             event = nil
             send = { try await $0.reportPlaybackStarted($1) }
-        } else if paused != report.paused {
+        } else if paused != report.paused, now.timeIntervalSince(report.lastStateChange) >= Self.serverStateChangeGap {
+            // A stream stalling and recovering flips between playing and
+            // paused every second or two, and each flip told every server
+            // at once. A pause is still sent at once; the next flip waits a
+            // few seconds after it, and one that has passed by then is
+            // never sent.
             event = paused ? "Pause" : "Unpause"
+            report.lastStateChange = now
             send = { try await $0.reportPlaybackProgress($1) }
-        } else if !paused, now.timeIntervalSince(report.lastSent) >= Self.serverProgressInterval {
+        } else if !paused, !report.paused, now.timeIntervalSince(report.lastSent) >= Self.serverProgressInterval {
             event = "TimeUpdate"
             send = { try await $0.reportPlaybackProgress($1) }
         } else {

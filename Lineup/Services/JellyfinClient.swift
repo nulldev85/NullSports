@@ -338,6 +338,59 @@ struct JellyfinClient: Sendable {
         ], timeout: 40))
     }
 
+    private static let missingItems = MissingItems()
+
+    /// Only a lookup of library items and shows is remembered: never a
+    /// sign-in, Quick Connect, or a playback report. The key is the request
+    /// without its access token.
+    static func rememberedMissingKey(for request: URLRequest) -> String? {
+        guard (request.httpMethod ?? "GET").uppercased() == "GET", let url = request.url,
+              var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
+        let path = parts.path.lowercased()
+        guard path.contains("/items") || path.contains("/shows/") else { return nil }
+        parts.queryItems = parts.queryItems?.filter { $0.name.lowercased() != "api_key" }
+        return parts.string
+    }
+
+    /// Titles a server answered 404 for, each kept six hours, and kept
+    /// across launches: a memory that lasted only while the app was open
+    /// still asked for every one of them again at each launch. Off under
+    /// tests, whose stand-in servers answer 404 for anything they do not
+    /// expect: one test's answer must never stand for another's.
+    private final class MissingItems: @unchecked Sendable {
+        private static let storeKey = "Lineup.missingServerItems.v1"
+        private static let persists = NSClassFromString("XCTestCase") == nil
+        private var until: [String: Date]
+        private let lock = NSLock()
+
+        init() {
+            let saved = Self.persists
+                ? UserDefaults.standard.dictionary(forKey: Self.storeKey) as? [String: Date] ?? [:] : [:]
+            until = saved.filter { $0.value > Date() }
+        }
+
+        func contains(_ key: String) -> Bool {
+            guard Self.persists else { return false }
+            lock.lock(); defer { lock.unlock() }
+            guard let date = until[key] else { return false }
+            if date > Date() { return true }
+            until[key] = nil
+            return false
+        }
+
+        func insert(_ key: String) {
+            guard Self.persists else { return }
+            lock.lock(); defer { lock.unlock() }
+            until[key] = Date().addingTimeInterval(6 * 60 * 60)
+            let now = Date()
+            until = until.filter { $0.value > now }
+            if until.count > 2000, let cut = until.values.sorted().dropLast(2000).last {
+                until = until.filter { $0.value > cut }
+            }
+            if Self.persists { UserDefaults.standard.set(until, forKey: Self.storeKey) }
+        }
+    }
+
     func similarItems(userID: String, itemID: String) async throws -> [MediaItem] {
         let query = [
             URLQueryItem(name: "UserId", value: userID),
@@ -601,7 +654,7 @@ struct JellyfinClient: Sendable {
               MobileSeekPreviewSource.versionKey(mediaSourceID) != nil else { return nil }
         let metadata = try request(path: "users/\(userID)/items/\(itemID)",
             query: [.init(name: "Fields", value: "Trickplay")], timeout: 6)
-        let (data, response) = try await session.data(for: metadata)
+        let (data, response) = try await session.countedData(for: metadata)
         try Task.checkCancellation()
         try Self.check(response)
         guard let (version, info) = MobileSeekPreviewSource.select(data, mediaSourceID: mediaSourceID) else { return nil }
@@ -650,12 +703,22 @@ struct JellyfinClient: Sendable {
     }
 
     private func sendIgnoringBody(_ request: URLRequest) async throws {
-        let (_, response) = try await session.data(for: request)
+        let (_, response) = try await session.countedData(for: request)
         try Self.check(response)
     }
 
     private func send<T: Decodable>(_ request: URLRequest) async throws -> T {
-        let (data, response) = try await session.data(for: request)
+        // A title or show the server said it does not have -- removed since
+        // it was watched, favourited or listed -- is not asked for again for
+        // a while. History and favourites keep pointing at it, and every
+        // launch asked again for each one, its episodes, its similar titles,
+        // and got the same 404s back.
+        let missingKey = Self.rememberedMissingKey(for: request)
+        if let missingKey, Self.missingItems.contains(missingKey) { throw JellyfinError.server(404) }
+        let (data, response) = try await session.countedData(for: request)
+        if let missingKey, (response as? HTTPURLResponse)?.statusCode == 404 {
+            Self.missingItems.insert(missingKey)
+        }
         try Self.check(response)
         do { return try JSONDecoder().decode(T.self, from: data) }
         catch { throw JellyfinError.invalidResponse }

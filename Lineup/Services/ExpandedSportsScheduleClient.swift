@@ -20,7 +20,7 @@ actor ExpandedSportsScheduleClient {
          transport: @escaping Transport = { url in
              var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
              request.setValue("application/json", forHTTPHeaderField: "Accept")
-             let (data, response) = try await URLSession.shared.data(for: request)
+             let (data, response) = try await URLSession.shared.countedData(for: request)
              guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
                  throw ExpandedSportsError.invalidResponse
              }

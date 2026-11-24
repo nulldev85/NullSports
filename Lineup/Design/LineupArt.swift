@@ -54,6 +54,13 @@ enum LineupArt {
 
     private final class Missing: @unchecked Sendable {
         private var keys: Set<String> = []
+        /// Art that failed for a reason that may pass -- a server error, an
+        /// expired sign-in, a dropped connection -- and is left alone for a
+        /// while before it is asked for again. Without it a picture that kept
+        /// failing was asked for on every turn of a carousel, every four
+        /// seconds, for as long as it was on screen: a steady stream of
+        /// requests at the viewer's own server for nothing.
+        private var failures: [String: (count: Int, until: TimeInterval)] = [:]
         private let lock = NSLock()
         func contains(_ key: String) -> Bool {
             lock.lock(); defer { lock.unlock() }
@@ -62,6 +69,26 @@ enum LineupArt {
         func insert(_ key: String) {
             lock.lock(); defer { lock.unlock() }
             keys.insert(key)
+        }
+        /// Missing for good, or resting after a failure.
+        func isHeldBack(_ key: String) -> Bool {
+            lock.lock(); defer { lock.unlock() }
+            if keys.contains(key) { return true }
+            guard let failure = failures[key] else { return false }
+            return ProcessInfo.processInfo.systemUptime < failure.until
+        }
+        /// Thirty seconds after the first failure, doubling to five minutes:
+        /// long enough that a broken picture is not asked for over and over,
+        /// short enough that one a server was only briefly failing comes back.
+        func failed(_ key: String) {
+            lock.lock(); defer { lock.unlock() }
+            let count = (failures[key]?.count ?? 0) + 1
+            let rest = min(300, 30 * pow(2, Double(min(count - 1, 6))))
+            failures[key] = (count, ProcessInfo.processInfo.systemUptime + rest)
+        }
+        func succeeded(_ key: String) {
+            lock.lock(); defer { lock.unlock() }
+            failures[key] = nil
         }
     }
 
@@ -162,7 +189,7 @@ enum LineupArt {
     /// confirmed it has no picture. A missing image must not stop rotation.
     static func isResolved(_ url: URL?, pixels: Int) -> Bool {
         guard let url else { return true }
-        return ready(url, pixels: pixels) != nil || missing.contains(key(url, pixels) as String)
+        return ready(url, pixels: pixels) != nil || missing.isHeldBack(key(url, pixels) as String)
     }
 
     /// Fetches and keeps a picture nobody is drawing yet -- the shelf above
@@ -172,15 +199,20 @@ enum LineupArt {
     static func prefetch(_ url: URL?, pixels: Int) {
         guard let url else { return }
         let key = key(url, pixels)
-        guard cache.object(forKey: key) == nil, !missing.contains(key as String) else { return }
+        guard cache.object(forKey: key) == nil, !missing.isHeldBack(key as String) else { return }
         Task(priority: .low) { _ = await load(url, pixels: pixels) }
     }
 
     static func load(_ url: URL, pixels: Int) async -> UIImage? {
         let key = key(url, pixels) as String
         if let held = cache.object(forKey: key as NSString) { return held }
-        if missing.contains(key) { return nil }
-        return await running.task(key) { await fetch(url, pixels: pixels, key: key) }.value
+        if missing.isHeldBack(key) { return nil }
+        return await running.task(key) {
+            let image = await fetch(url, pixels: pixels, key: key)
+            if image != nil { missing.succeeded(key) }
+            else if !Task.isCancelled, !missing.contains(key) { missing.failed(key) }
+            return image
+        }.value
     }
 
     /// One trip (with one automatic retry on transient failure) for one
@@ -189,7 +221,7 @@ enum LineupArt {
         for attempt in 0..<2 {
             do {
                 // A file:// or data: URL reaches this too; URLSession handles both.
-                let (data, response) = try await session.data(from: url)
+                let (data, response) = try await session.countedData(from: url)
                 if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
                     // Only an answer that will not change is worth remembering.
                     // The server saying it has no such picture is one; the server
@@ -282,7 +314,7 @@ extension LineupArt {
     static func animation(_ url: URL, pixels: Int) async -> UIImage? {
         let key = "\(url.absoluteString)|\(pixels)|animated" as NSString
         if let held = animations.object(forKey: key) { return held }
-        guard let fetched = try? await session.data(from: url),
+        guard let fetched = try? await session.countedData(from: url),
               (fetched.1 as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? true,
               !Task.isCancelled else { return nil }
         let data = fetched.0

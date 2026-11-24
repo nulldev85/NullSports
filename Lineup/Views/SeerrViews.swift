@@ -326,8 +326,10 @@ struct SeerrTitleView: View {
         IntegrationPage(title: title?.displayName ?? initialTitle, symbol: kind == .movie ? "film" : "tv") {
             if let title {
                 if let url = title.posterURL {
-                    AsyncImage(url: url) { image in image.resizable().scaledToFit() }
-                        placeholder: { RoundedRectangle(cornerRadius: 18).fill(LineupPresentationStyle.card) }
+                    LineupArtView(url: url, width: posterHeight * 2 / 3) { image in
+                        if let image { image.resizable().scaledToFit() }
+                        else { RoundedRectangle(cornerRadius: 18).fill(LineupPresentationStyle.card) }
+                    }
                         .frame(height: posterHeight)
                         .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
                         .frame(maxWidth: .infinity, alignment: .leading)

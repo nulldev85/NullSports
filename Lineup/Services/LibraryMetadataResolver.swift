@@ -462,7 +462,7 @@ actor LibraryMetadataResolver {
             request.httpBody = body
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         }
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await session.countedData(for: request)
         guard let http = response as? HTTPURLResponse else { throw Failure.unavailable }
         if http.statusCode == 429 {
             let seconds = http.value(forHTTPHeaderField: "Retry-After").flatMap(Double.init) ?? 60

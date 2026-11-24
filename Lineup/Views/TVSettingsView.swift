@@ -21,6 +21,8 @@ struct AccountView: View {
     @State private var category: TVSettingsCategory
     @FocusState private var sidebarFocus: TVSettingsCategory?
     @State private var sidebarTracker = TVSettingsSidebarFocusTracker()
+    /// Whether Settings' own screen is up, rather than a page opened from it.
+    @State private var rootShowing = true
     @Namespace private var settingsFocus
     @State private var addingProvider = false
     @State private var choosingProvider = false
@@ -58,6 +60,8 @@ struct AccountView: View {
         NavigationStack {
             settingsCanvas
             .tvBackToTabs()
+            .onAppear { rootShowing = true }
+            .onDisappear { rootShowing = false }
             .onAppear {
                 media.loadShelvesIfNeeded()
                 media.loadMDBListIntegrationIfNeeded()
@@ -180,7 +184,10 @@ struct AccountView: View {
             if category != value { category = value }
         }
         .onChange(of: tabBar?.focusSettingsSidebar ?? 0) { _, token in
-            guard token > 0, tabIsActive, sidebarFocus == nil else { return }
+            // Only while the sidebar is on screen. With a page open over it --
+            // Network Activity, say -- focus was sent to a sidebar that wasn't
+            // there, fell back up to the tabs, and landed on Sports.
+            guard token > 0, tabIsActive, rootShowing, sidebarFocus == nil else { return }
             sidebarFocus = category
         }
     }
@@ -580,6 +587,8 @@ struct AccountView: View {
                            detail: "See where the last start spent its time.") { TVStartupTraceView() }
             TVSettingsLink(symbol: "gauge.with.dots.needle.bottom.50percent", title: "Screen Stalls",
                            detail: "See each moment the screen stood still, and what was running.") { TVFrameStallView() }
+            TVSettingsLink(symbol: "antenna.radiowaves.left.and.right", title: "Network Activity",
+                           detail: "Watch every request Lineup sends, live, and how often each server is asked.") { TVNetworkActivityView() }
             TVSettingsLink(symbol: "list.bullet.rectangle.portrait", title: "Playback Log",
                            detail: "See what the player did and why it stopped.") { TVPlaybackJournalView() }
         }
@@ -964,5 +973,171 @@ private struct TVSportsShownRow: View {
         .lineupFocusLayer(focused, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .opacity(enabled ? 1 : 0.5)
         .animation(.easeOut(duration: 0.16), value: focused)
+    }
+}
+
+/// Settings › Activity › Network Activity on the television: a live monitor
+/// of every request this Apple TV sends, as it happens, beside the count by
+/// server since Lineup opened.
+private struct TVNetworkActivityView: View {
+    @Environment(SportsLibrary.self) private var library
+    @Environment(MediaLibrary.self) private var media
+    @Environment(\.dismiss) private var dismiss
+
+    private var yourServers: [String: NetworkActivityLabel] {
+        NetworkActivityLabel.yourServers(
+            providers: library.profiles.map { ($0.name, $0.serverURL, $0.isPlaylist) },
+            mediaServers: media.profiles.map { ($0.name, $0.serverURL, $0.software?.name ?? "media") })
+    }
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 0.5)) { context in
+            let report = NetworkActivityReport(NetworkActivity.shared.snapshot(), yours: yourServers)
+            HStack(alignment: .top, spacing: 48) {
+                VStack(alignment: .leading, spacing: 26) {
+                    HStack(alignment: .firstTextBaseline) {
+                        ScreenHeading(title: "Network Activity",
+                                      detail: "Every request this Apple TV sends, live")
+                        Spacer()
+                        TVNetworkActivityLive(now: report.lastSecond, peak: report.peakPerSecond)
+                    }
+                    HStack(spacing: 18) {
+                        stat(report.snapshot.lastMinute, "Last minute")
+                        stat(report.snapshot.lastHour, "Last hour")
+                        stat(report.snapshot.total, "Total")
+                        stat(report.snapshot.failed, "Failed")
+                    }
+                    NetworkActivityChart(perSecond: report.snapshot.perSecond,
+                                         lineWidth: 4, dotSize: 16, labelSize: 17)
+                        .frame(height: 200)
+                    Label {
+                        Text(report.headline).font(.inter(22)).foregroundStyle(LineupStyle.text)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } icon: {
+                        Image(systemName: report.isBusy ? "exclamationmark.triangle.fill" : "checkmark.seal.fill")
+                            .foregroundStyle(report.isBusy ? LineupIconTile.red : LineupIconTile.green)
+                    }
+                    Text("AS IT HAPPENS").font(.inter(16, .heavy)).tracking(1.3).foregroundStyle(TVSettingsPalette.secondary)
+                    VStack(spacing: 6) {
+                        if report.snapshot.events.isEmpty {
+                            Text("Waiting for the next request…").font(.inter(20)).foregroundStyle(TVSettingsPalette.secondary)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        ForEach(report.snapshot.events.prefix(8)) { event in
+                            eventRow(event, label: report.label(for: event))
+                        }
+                    }
+                    .animation(.easeOut(duration: 0.25), value: report.snapshot.events.first?.id)
+                    Spacer(minLength: 0)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 12) {
+                        if !report.yours.isEmpty {
+                            TVSettingsSection("Your providers and servers")
+                            ForEach(report.yours) { row($0, now: context.date) }
+                        }
+                        if !report.others.isEmpty {
+                            TVSettingsSection("Services Lineup uses")
+                            ForEach(report.others) { row($0, now: context.date) }
+                        }
+                        TVSettingsSection("About")
+                        TVSettingsAction(symbol: "arrow.counterclockwise", title: "Start Counting Again",
+                                         detail: "The counts go back to zero. Nothing else changes.") {
+                            NetworkActivity.shared.reset()
+                        }
+                        Text(NetworkActivityReport.footnote)
+                            .font(.inter(19)).foregroundStyle(TVSettingsPalette.secondary).lineSpacing(5)
+                            .padding(.horizontal, 18).padding(.top, 8)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(.vertical, 12)
+                }
+                .frame(width: 760)
+                .focusSection()
+            }
+            .padding(.horizontal, 80).padding(.vertical, 56)
+        }
+        .background(LineupPresentationStyle.ground.ignoresSafeArea())
+        // Back always returns to Settings from here, whichever row the
+        // remote is on as the list re-sorts under it twice a second.
+        .onExitCommand { dismiss() }
+    }
+
+    private func stat(_ value: Int, _ title: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(NetworkActivityReport.count(value))
+                .font(.interDigits(40, .bold)).foregroundStyle(LineupStyle.text)
+                .contentTransition(.numericText())
+                .animation(.easeOut(duration: 0.2), value: value)
+            Text(title).font(.inter(17, .medium)).foregroundStyle(TVSettingsPalette.secondary)
+        }
+        .padding(.horizontal, 22).padding(.vertical, 16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+    }
+
+    private func eventRow(_ event: NetworkActivity.Event, label: NetworkActivityLabel) -> some View {
+        HStack(spacing: 16) {
+            Circle().fill(event.failed ? LineupIconTile.red : LineupIconTile.green).frame(width: 10, height: 10)
+            Text(NetworkActivityReport.time(event.time))
+                .font(.interDigits(18)).foregroundStyle(TVSettingsPalette.secondary)
+            Text(label.name).font(.inter(20, .semibold)).foregroundStyle(LineupStyle.text).lineLimit(1)
+            Text(event.what).font(.inter(18)).foregroundStyle(TVSettingsPalette.secondary).lineLimit(1)
+            Spacer(minLength: 12)
+            Text(event.failed ? NetworkActivityReport.outcome(event) : NetworkActivityReport.size(Int64(event.bytes)))
+                .font(.interDigits(18, .semibold))
+                .foregroundStyle(event.failed ? LineupIconTile.red : LineupStyle.text)
+        }
+        .padding(.horizontal, 16).padding(.vertical, 8)
+        .background(Color.white.opacity(0.03), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .transition(.asymmetric(insertion: .move(edge: .top).combined(with: .opacity), removal: .opacity))
+    }
+
+    private func row(_ row: NetworkActivityReport.Row, now: Date) -> some View {
+        let server = row.server
+        return TVSelectable(scale: 1.01, fillRadius: 16, action: {}) {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    Text(row.label.name).font(.inter(23, .semibold)).foregroundStyle(LineupStyle.text).lineLimit(1)
+                    if row.wasBusy {
+                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(LineupIconTile.red)
+                    }
+                    Spacer(minLength: 12)
+                    Text("\(NetworkActivityReport.count(server.lastHour)) this hour")
+                        .font(.interDigits(20, .semibold)).foregroundStyle(LineupStyle.text)
+                }
+                Text(row.label.name == server.host ? row.label.purpose : "\(row.label.purpose) · \(server.host)")
+                    .font(.inter(17)).foregroundStyle(TVSettingsPalette.secondary).lineLimit(1)
+                Text("\(NetworkActivityReport.count(server.total)) total · busiest minute \(server.busiestMinute) · \(server.failed) failed · \(NetworkActivityReport.size(server.bytes)) · \(NetworkActivityReport.ago(server.last, now: now))")
+                    .font(.interDigits(17)).foregroundStyle(TVSettingsPalette.secondary).lineLimit(1)
+                if let failure = server.lastFailure {
+                    Text("Last failed: \(failure)")
+                        .font(.inter(17, .medium)).foregroundStyle(LineupIconTile.red).lineLimit(1)
+                }
+            }
+            .padding(.horizontal, 18).padding(.vertical, 14)
+            .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+private struct TVNetworkActivityLive: View {
+    let now: Int
+    let peak: Int
+    @State private var pulsing = false
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Circle().fill(LineupIconTile.red).frame(width: 12, height: 12)
+                .opacity(pulsing ? 0.25 : 1)
+                .animation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true), value: pulsing)
+                .onAppear { pulsing = true }
+            Text("LIVE").font(.inter(18, .heavy)).tracking(1.4).foregroundStyle(LineupStyle.text)
+            Text("\(now)/s · peak \(peak)/s").font(.interDigits(18)).foregroundStyle(TVSettingsPalette.secondary)
+        }
+        .accessibilityElement(children: .combine)
     }
 }

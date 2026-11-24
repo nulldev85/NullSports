@@ -715,4 +715,25 @@ private final class PreparedRefreshProtocol: URLProtocol {
         client?.urlProtocolDidFinishLoading(self)
     }
     override func stopLoading() {}
+
+    /// After a launch, a matched channel keeps its whole day in the Guide:
+    /// the saved proof of its game replaces only the listing it overlaps.
+    func testSavedGameListingKeepsTheRestOfTheChannelsDay() {
+        let hour: TimeInterval = 3600
+        let base = Date(timeIntervalSince1970: 1_800_000_000)
+        func listing(_ title: String, _ from: Double, _ to: Double) -> CurrentProgram {
+            CurrentProgram(channelID: "espn", title: title, detail: "",
+                           start: base.addingTimeInterval(from * hour), end: base.addingTimeInterval(to * hour))
+        }
+        let day = [listing("SportsCenter", 0, 1), listing("Old title", 1, 3), listing("Highlights", 3, 4)]
+        let proof = [listing("Bears at Packers", 1, 4.5)]
+        let laid = SportsLibrary.layEvidence(proof, over: day)
+        XCTAssertEqual(laid.map(\.title), ["SportsCenter", "Bears at Packers"],
+                       "Only listings the game overlaps give way to it")
+        XCTAssertEqual(SportsLibrary.layEvidence([], over: day), day)
+        XCTAssertEqual(SportsLibrary.layEvidence(proof, over: []), proof,
+                       "A channel the kept guide has nothing for still gets the game")
+        XCTAssertEqual(SportsLibrary.layEvidence(proof, over: SportsLibrary.layEvidence(proof, over: day)).count, 2,
+                       "Laying the same proof again changes nothing")
+    }
 }

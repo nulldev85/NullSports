@@ -50,6 +50,9 @@ private struct LibraryState: Codable, Sendable {
     /// "nothing changed" would keep it that way until the provider happened
     /// to change its list; a different number throws the digest away.
     var channelFormat: Int? = nil
+    /// How many channels the last guide downloaded in full had listings
+    /// for: what a complete guide looks like for this provider.
+    var guideChannelCount: Int? = nil
 }
 
 /// The channels worth offering, and which league each belongs to.
@@ -191,7 +194,6 @@ final class SportsLibrary {
     // after the fresh schedule and channel list confirm their inputs.
     private var fastValidatedGameIDs: Set<String> = []
     @ObservationIgnored private var restoredMatchGameIDs: Set<String> = []
-    @ObservationIgnored private var lastUnmatchedProviderRefresh: Date?
     @ObservationIgnored private var gameMatchSignatures: [String: String] = [:]
     private var matchedGameIdentities: [String: [String]] = [:]
     private var preparedMatches: [String: PreparedLiveMatch] = [:] {
@@ -214,6 +216,11 @@ final class SportsLibrary {
     @ObservationIgnored private var hasFullGuide = false
     @ObservationIgnored private var preparedPlaylistURLs: [Int: URL] = [:]
     @ObservationIgnored private var lastBackgroundRefreshAttempt: Date?
+    /// Background refreshes in a row that came back without the channels or
+    /// guide they went for. Each one doubles the wait before the next.
+    @ObservationIgnored private var failedBackgroundRefreshes = 0
+    /// Games whose channel list has already asked the provider once.
+    @ObservationIgnored private var providerChecks: Set<String> = []
     @ObservationIgnored private var providerGeneration = UUID()
     private let preparedCacheDirectory: URL?
     private let automaticRefreshes: Bool
@@ -275,6 +282,18 @@ final class SportsLibrary {
     @ObservationIgnored private var categoriesDigest: String?
     @ObservationIgnored private var streamsDigest: String?
     @ObservationIgnored private var guideDigest: String?
+    /// Channels with listings in the last guide downloaded in full. A guide
+    /// holding far fewer is only part of one -- the listings kept with
+    /// today's matched games -- and is neither saved over a whole one nor
+    /// trusted as current.
+    @ObservationIgnored private var guideChannelCount: Int?
+
+    /// The guide in hand is a fraction of what a full one is for this
+    /// provider.
+    private var guideIsPartial: Bool {
+        guard let expected = guideChannelCount, expected >= 20 else { return false }
+        return programsByChannel.count < expected / 2
+    }
     /// What is already on disk, so a write can be skipped when it would put
     /// back exactly what is there. Set when a file is read and when one is
     /// written; nil means "unknown", which writes.
@@ -297,8 +316,13 @@ final class SportsLibrary {
     private var guideUpdatedAt: Date?
     private var libraryUpdatedAt: Date?
     @ObservationIgnored private var tomorrowScheduleUpdatedAt: Date?
-    private let guideLifetime: TimeInterval = 3 * 60 * 60
-    private let libraryLifetime: TimeInterval = 6 * 60 * 60
+    /// A provider's guide covers days ahead and is often over 100 MB. Twelve
+    /// hours, and a new one each day, keeps it current without fetching it
+    /// eight times a day for someone who opens the app all day.
+    private let guideLifetime: TimeInterval = 12 * 60 * 60
+    /// The same as the guide's: the two are fetched together, so a channel
+    /// list never outlives the guide it was read against, or the reverse.
+    private let libraryLifetime: TimeInterval = 12 * 60 * 60
     private let tomorrowScheduleLifetime: TimeInterval = 3 * 60 * 60
 
     init(profileDefaults: UserDefaults = .standard, credentials: ProviderCredentialStore = .keychain,
@@ -374,24 +398,6 @@ final class SportsLibrary {
         case let (library?, nil): return library
         case let (nil, guide?): return guide
         case (nil, nil): return nil
-        }
-    }
-
-    private var hasUnmatchedGameNeedingProviderData: Bool {
-        let now = Date()
-        let fetchedAt = providerFetchedAt
-        return gamesByLeague.values.contains { games in
-            games.contains { game in
-                (game.isLive || game.isUpcoming) && gameStreamCache[game.id] == nil
-                    // A day of tennis starts a match somewhere every few
-                    // minutes, and most never get a channel of their own:
-                    // counted, they would download the provider again every
-                    // two minutes from first ball to last. A followed
-                    // player's match is worth it; the rest are not.
-                    && (!game.league.isTennis || isFollowing(game))
-                    && ProviderRefreshPolicy.needsRefresh(gameStart: game.start,
-                        providerFetchedAt: fetchedAt, now: now)
-            }
         }
     }
 
@@ -755,6 +761,7 @@ final class SportsLibrary {
             // A list read with older fields is read again, in full.
             streamsDigest = state?.channelFormat == Self.channelFormat ? state?.streamsDigest : nil
             guideDigest = state?.guideDigest
+            guideChannelCount = state?.guideChannelCount
             if patchedCatalog {
                 categoriesDigest = nil
                 streamsDigest = nil
@@ -791,12 +798,29 @@ final class SportsLibrary {
             var patchedGuide = false
             for match in preparedMatches.values {
                 for (id, entries) in match.programs {
-                    if restoredPrograms[id] != entries { patchedGuide = true }
-                    restoredPrograms[id] = entries
+                    let laid = Self.layEvidence(entries, over: restoredPrograms[id] ?? [])
+                    if restoredPrograms[id] != laid { patchedGuide = true }
+                    restoredPrograms[id] = laid
                 }
             }
-            if patchedGuide { guideDigest = nil; guideUpdatedAt = nil }
+            // The kept guide, with today's matched games' listings laid
+            // over it, is still as old as it was: its time is kept. Clearing
+            // it made every launch on a game day download the provider's
+            // whole guide again -- over 100 MB from each provider. The digest
+            // goes, so the next real refresh reads the guide in full.
+            if patchedGuide { guideDigest = nil }
             if patchedGuide { programsByChannel = restoredPrograms }
+            // A kept guide missing most of its channels, or one from before
+            // its size was recorded, is fetched again in full: once, after
+            // which a whole guide and its size are what is kept.
+            // Once, too, after the fix above: a guide written over by that
+            // copy can still hold most of its channels.
+            let repairKey = "Lineup.guideRepaired.v2." + profile.id.uuidString
+            if guideChannelCount == nil || guideIsPartial || !profileDefaults.bool(forKey: repairKey) {
+                guideUpdatedAt = nil
+                guideDigest = nil
+                profileDefaults.set(true, forKey: repairKey)
+            }
             guideListCache = nil
             savedChannelsDigest = channelsSignature
             savedGuideDigest = guideSignature
@@ -1061,17 +1085,26 @@ final class SportsLibrary {
               let profileID = activeProfile?.id else { return }
         let now = Date()
         if let attempted = lastBackgroundRefreshAttempt, attempted <= now,
-           now.timeIntervalSince(attempted) < 120 { return }
+           now.timeIntervalSince(attempted) < Self.backgroundRefreshWait(afterFailures: failedBackgroundRefreshes) { return }
         let dailyDue = PreparedMatchPolicy.needsRefresh(preparedAt: dailyPreparedAt, now: Date())
         let plan = ProviderPreparationPlan(topUp: topUp, libraryFresh: isLibraryFresh,
             guideFresh: isGuideFresh, dailyDue: dailyDue, indexReady: sportsIndexReady)
-        let channelsDue = plan.channels, guideDue = plan.guide
+        // The channel list and the guide come together, every time. A channel finds its
+        // listings by the guide id the channel list gives it, and providers
+        // change those ids: a new guide read against a channel list hours
+        // older left about a tenth of the channels with nothing, until a
+        // refresh by hand fetched both.
+        let guideDue = plan.guide || plan.channels, channelsDue = plan.channels || plan.guide
         guard channelsDue || guideDue || plan.prepare else { return }
         lastBackgroundRefreshAttempt = now
         let requestGeneration = providerGeneration
         backgroundRefresh = Task { [weak self] in
             if channelsDue || guideDue {
                 await self?.refreshLibrary(forceGuide: guideDue, refreshChannels: channelsDue, invalidatesSession: !topUp)
+                if let self, self.providerGeneration == requestGeneration {
+                    let missed = (channelsDue && !self.isLibraryFresh) || (guideDue && !self.isGuideFresh)
+                    self.failedBackgroundRefreshes = missed ? self.failedBackgroundRefreshes + 1 : 0
+                }
             } else if let self {
                 // Daily preparation uses fresh local inputs. It neither opens
                 // another provider request nor announces a data download.
@@ -1081,6 +1114,48 @@ final class SportsLibrary {
             guard let self, self.providerGeneration == requestGeneration, self.activeProfile?.id == profileID else { return }
             self.backgroundRefresh = nil
         }
+    }
+
+    /// A game's channel list came up empty while the viewer is looking at
+    /// it: ask the provider once for its channel list -- and its guide, if
+    /// that is over an hour old -- and match again. A provider often renames
+    /// an event channel ("NBA 05") for the game only shortly before it
+    /// starts. Only for a game live or starting within half an hour, only
+    /// once a game, and only because someone opened the list: nothing asks
+    /// on its own. Returns whether it asked.
+    @discardableResult
+    func checkProviderOnce(for game: SportsGame) async -> Bool {
+        let current = gamesByLeague[game.league]?.first { $0.id == game.id } ?? game
+        #if os(iOS)
+        // Combined playlists: each provider is asked from its own context,
+        // as `eventChannels(for:)` looks through each.
+        if combinedRoot != nil {
+            var asked = false
+            for context in enabledProfiles.compactMap({ combinedProviderContexts[$0.id] }) {
+                if await context.checkProviderOnce(for: current) { asked = true }
+            }
+            return asked
+        }
+        #endif
+        let now = Date()
+        guard current.isLive || (current.isUpcoming && current.start.timeIntervalSince(now) < 30 * 60),
+              activeProfile != nil, !libraryRefreshInFlight,
+              providerChecks.insert(game.id).inserted else { return false }
+        #if os(iOS)
+        guard !preparationSuspended else { return false }
+        #endif
+        let guideIsOld = guideUpdatedAt.map { now.timeIntervalSince($0) > 60 * 60 } ?? true
+        await refreshLibrary(forceGuide: guideIsOld, refreshChannels: true, invalidatesSession: false)
+        return true
+    }
+
+    /// How long a background refresh waits after the last one. Two minutes,
+    /// doubling with each that failed, to an hour. A provider that kept
+    /// failing -- down, overloaded, or unhappy with the account -- was asked
+    /// for its whole channel list and guide every two minutes for as long as
+    /// the app stayed open, which is how an account gets flagged.
+    nonisolated static func backgroundRefreshWait(afterFailures failures: Int) -> TimeInterval {
+        min(3600, 120 * pow(2, Double(min(max(failures, 0), 5))))
     }
 
     /// Maintenance runs while active and on resume. Suspension never makes
@@ -1366,7 +1441,10 @@ final class SportsLibrary {
             }.value
             guard await self.installProviderEvidence(programs: incoming?.value,
                 generation: requestGeneration, checkGuide: true, install: {
-                    if let incoming { self.guideDigest = incoming.digest }
+                    if let incoming {
+                        self.guideDigest = incoming.digest
+                        self.guideChannelCount = incoming.value.count
+                    }
                     if changed, let incoming {
                         self.programsByChannel = incoming.value
                         self.sportsIndexReady = false
@@ -1416,6 +1494,12 @@ final class SportsLibrary {
         guard activeProfile?.id == profileID else { return }
         #if os(iOS)
         if combinedRoot != nil { return }
+        // The playing provider's context in a combined guide only mirrors
+        // the root, which owns that provider's files. Saving, it wrote the
+        // copy it took at launch -- the guide from before the root's new one
+        // arrived -- over the new one, and the next launch read a guide that
+        // left part of the provider's channels empty until a refresh by hand.
+        if let owner = providerOwner, owner.activeProfile?.id == profileID { return }
         #endif
         let now = Date()
         let identities = matchIdentities(now: now)
@@ -1432,7 +1516,8 @@ final class SportsLibrary {
             categoriesDigest: categoriesDigest,
             streamsDigest: streamsDigest,
             guideDigest: guideDigest,
-            channelFormat: Self.channelFormat
+            channelFormat: Self.channelFormat,
+            guideChannelCount: guideChannelCount
         )
         lastSavedMatchIdentities = identities
         lastSavedMatchDay = now
@@ -1447,7 +1532,10 @@ final class SportsLibrary {
             #endif
             channels = ChannelCache(categories: categories, streams: streams, sportsIndex: index)
         }
-        let guide: GuideCache? = LibraryCachePolicy.needsWriting(
+        // Never a partial guide over a whole one: a copy holding only the
+        // matched games' listings, saved, came back at the next launch as
+        // the guide, with most channels empty and nothing due to fix it.
+        let guide: GuideCache? = !guideIsPartial && LibraryCachePolicy.needsWriting(
             signature: guideSignature, lastWritten: savedGuideDigest)
             ? GuideCache(programsByChannel: programsByChannel) : nil
         savedChannelsDigest = channelsSignature
@@ -1499,6 +1587,21 @@ final class SportsLibrary {
                 guide: legacy.programsByChannel
             )
         }.value
+    }
+
+    /// A matched game's saved listing laid over a channel's kept listings.
+    /// A prepared match keeps only the one programme that proves its game,
+    /// and putting that in place of the channel's whole day left every
+    /// matched channel -- most sports channels, on both providers -- with a
+    /// single show and empty hours in the Guide after each launch, until a
+    /// refresh by hand downloaded the guide again. The rest of the day stays;
+    /// only listings the saved one overlaps give way to it.
+    nonisolated static func layEvidence(_ evidence: [CurrentProgram], over listings: [CurrentProgram]) -> [CurrentProgram] {
+        guard !evidence.isEmpty else { return listings }
+        let kept = listings.filter { listing in
+            !evidence.contains { $0.start < listing.end && listing.start < $0.end }
+        }
+        return (kept + evidence).sorted { $0.start < $1.start }
     }
 
     nonisolated private static func readGuide(profileID: UUID) async -> [String: [CurrentProgram]]? {
@@ -1760,11 +1863,14 @@ final class SportsLibrary {
                     #else
                     guard !self.isLivePlaybackActive else { return }
                     #endif
-                    if !self.bootstrapInFlight, self.hasUnmatchedGameNeedingProviderData,
-                       Date().timeIntervalSince(self.lastUnmatchedProviderRefresh ?? .distantPast) > 120 {
-                        self.lastUnmatchedProviderRefresh = Date()
-                        self.refreshInBackground(topUp: true)
-                    }
+                    // No provider download here. A game without a channel
+                    // used to fetch the provider's whole channel list and
+                    // guide every two minutes from five minutes before its
+                    // start to half an hour after -- and a busy night always
+                    // has a game the provider does not carry, so it ran all
+                    // evening, over 100 MB a time. Games are matched from the
+                    // regular refresh, and the pregame page and the Channels
+                    // list during a game show what the provider has.
                     await self.promoteCachedMatchesIfSafe()
                 }
             }
@@ -4261,6 +4367,10 @@ final class SportsLibrary {
             context.categories = snapshot.categories
             context.streams = snapshot.streams
             context.programsByChannel = snapshot.programs
+            // What a whole guide is for this provider goes with it, so a
+            // copy taken while the root still held only part of one is never
+            // saved over the whole one on disk.
+            context.guideChannelCount = usesPrimary ? guideChannelCount : snapshot.programs.count
             context.libraryUpdatedAt = snapshot.fetchedAt
             context.guideUpdatedAt = snapshot.fetchedAt
             context.categoriesDigest = nil; context.streamsDigest = nil; context.guideDigest = nil
@@ -4790,7 +4900,6 @@ final class SportsLibrary {
         didCompleteMatching = false
         fastValidatedGameIDs = []
         restoredMatchGameIDs = []
-        lastUnmatchedProviderRefresh = nil
         channelsValidatedThisSession = false
         guideValidatedThisSession = false
         scheduleValidatedLeagues = []
@@ -4804,6 +4913,7 @@ final class SportsLibrary {
         hasFullGuide = false
         preparedPlaylistURLs = [:]
         lastBackgroundRefreshAttempt = nil
+        failedBackgroundRefreshes = 0
         lastSavedMatchIdentities = [:]
         lastSavedMatchDay = nil
         programsByChannel = [:]

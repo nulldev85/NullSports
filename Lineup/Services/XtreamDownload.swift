@@ -19,7 +19,7 @@ enum XtreamDownload {
 
     static func data(for request: URLRequest, session: URLSession,
                      progress: Progress?) async throws -> (Data, URLResponse) {
-        guard let progress else { return try await session.data(for: request) }
+        guard let progress else { return try await session.countedData(for: request) }
         let watcher = XtreamDownloadWatcher()
         let ticker = Task.detached(priority: .utility) {
             while !Task.isCancelled {
@@ -34,7 +34,9 @@ enum XtreamDownload {
         let answer: (Data, URLResponse)
         do {
             answer = try await session.data(for: request, delegate: watcher)
+            NetworkActivity.record(request.url, response: answer.1, bytes: answer.0.count)
         } catch {
+            NetworkActivity.record(request.url, error: error)
             ticker.cancel()
             throw error
         }

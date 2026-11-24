@@ -41,7 +41,7 @@ actor MobileFanart {
         let session = session
         let task = Task<Entry, Never> {
             do {
-                let (data, response) = try await session.data(for: request)
+                let (data, response) = try await session.countedData(for: request)
                 guard let http = response as? HTTPURLResponse, http.url?.scheme == "https",
                       http.url?.host == "webservice.fanart.tv" else {
                     return Entry(logo: nil, expiry: Date().addingTimeInterval(60))
