@@ -21,6 +21,8 @@ struct AccountView: View {
     @State private var category: TVSettingsCategory
     @FocusState private var sidebarFocus: TVSettingsCategory?
     @State private var sidebarTracker = TVSettingsSidebarFocusTracker()
+    /// Whether Settings' own screen is up, rather than a page opened from it.
+    @State private var rootShowing = true
     @Namespace private var settingsFocus
     @State private var addingProvider = false
     @State private var choosingProvider = false
@@ -58,6 +60,8 @@ struct AccountView: View {
         NavigationStack {
             settingsCanvas
             .tvBackToTabs()
+            .onAppear { rootShowing = true }
+            .onDisappear { rootShowing = false }
             .onAppear {
                 media.loadShelvesIfNeeded()
                 media.loadMDBListIntegrationIfNeeded()
@@ -180,7 +184,10 @@ struct AccountView: View {
             if category != value { category = value }
         }
         .onChange(of: tabBar?.focusSettingsSidebar ?? 0) { _, token in
-            guard token > 0, tabIsActive, sidebarFocus == nil else { return }
+            // Only while the sidebar is on screen. With a page open over it --
+            // Network Activity, say -- focus was sent to a sidebar that wasn't
+            // there, fell back up to the tabs, and landed on Sports.
+            guard token > 0, tabIsActive, rootShowing, sidebarFocus == nil else { return }
             sidebarFocus = category
         }
     }
@@ -975,6 +982,7 @@ private struct TVSportsShownRow: View {
 private struct TVNetworkActivityView: View {
     @Environment(SportsLibrary.self) private var library
     @Environment(MediaLibrary.self) private var media
+    @Environment(\.dismiss) private var dismiss
 
     private var yourServers: [String: NetworkActivityLabel] {
         NetworkActivityLabel.yourServers(
@@ -1052,6 +1060,9 @@ private struct TVNetworkActivityView: View {
             .padding(.horizontal, 80).padding(.vertical, 56)
         }
         .background(LineupPresentationStyle.ground.ignoresSafeArea())
+        // Back always returns to Settings from here, whichever row the
+        // remote is on as the list re-sorts under it twice a second.
+        .onExitCommand { dismiss() }
     }
 
     private func stat(_ value: Int, _ title: String) -> some View {

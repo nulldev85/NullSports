@@ -268,6 +268,8 @@ private struct TVTabStrip: View {
 
 private final class TVTabsLeft {
     var at: TimeInterval = 0
+    /// The tab the remote was on when it left them.
+    var from: Int?
 }
 
 struct MainView: View {
@@ -296,6 +298,12 @@ struct MainView: View {
         TVTabItem(tag: 4, title: "Search", symbol: "magnifyingglass", chosenSymbol: "magnifyingglass"),
         TVTabItem(tag: 3, title: "Settings", symbol: "person.crop.circle", chosenSymbol: "person.crop.circle.fill")
     ]
+
+    private static func areNeighbours(_ one: Int, _ other: Int) -> Bool {
+        guard let first = tabs.firstIndex(where: { $0.tag == one }),
+              let second = tabs.firstIndex(where: { $0.tag == other }) else { return false }
+        return abs(first - second) == 1
+    }
 
     init(initialTab: Int = 0) {
         _selectedTab = State(initialValue: initialTab)
@@ -337,6 +345,7 @@ struct MainView: View {
             settingsEntryTask = nil
             guard let tab else {
                 tabsLeft.at = now
+                tabsLeft.from = from
                 if from == 3, selectedTab == 3, !tabBar.hidden,
                    media.errorMessage == nil, library.errorMessage == nil {
                     settingsEntryTask = Task { @MainActor in
@@ -354,7 +363,12 @@ struct MainView: View {
             // the tabs is. A move along them can pass through no tab for
             // an instant, so only a remote that has been away a while is
             // coming up from below.
-            guard from != nil || now - tabsLeft.at < 0.2 else { tabFocus = selectedTab; return }
+            // Moving along the tabs passes through no tab only on its way to
+            // the next one. Focus thrown back up from a screen in that moment
+            // -- a screen with nowhere for it to go -- could land on any tab,
+            // and Settings sent the remote to Sports that way.
+            let passingAlong = now - tabsLeft.at < 0.2 && tabsLeft.from.map { Self.areNeighbours($0, tab) } == true
+            guard from != nil || passingAlong else { tabFocus = selectedTab; return }
             selectedTab = tab
         }
         // A tab changed is a tab's own screen showing.
