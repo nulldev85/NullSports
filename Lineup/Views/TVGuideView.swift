@@ -413,7 +413,6 @@ struct GuideView: View {
                 }
                 }
                 }
-                .tvBackToTabs()
                 .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: browsing)
                 .ignoresSafeArea(.container, edges: .bottom)
                 .background(GuidePalette.background.ignoresSafeArea())
@@ -478,8 +477,16 @@ struct GuideView: View {
                 // channel rather than staying on a list that can't fill.
                 .onChange(of: library.remembersRecentChannels, initial: true) { _, remembers in
                     guard !remembers, recentsOnly else { return }
+                    // To the categories, where a guide is opened the usual
+                    // way. Switched to every channel behind the remote's
+                    // back, the guide could be reached only as far as its
+                    // Categories button.
                     selectCategory(.all)
                     if lastChosen == TVGuideCategoryChoice.recents.id { lastChosen = TVGuideCategoryChoice.all.id }
+                    gridFocus = nil
+                    focus.setBelowTop(false)
+                    navigation.clearTarget()
+                    browsing = true
                 }
                 .onChange(of: guideViewModeValue) { _, value in restoreGuideFocus(for: value) }
                 .onChange(of: library.guideRevision) { _, _ in
@@ -553,17 +560,16 @@ struct GuideView: View {
         gridFocus = GuideGridFocus(streamID: stream.id, programStart: current?.start)
     }
 
-    /// What Back does in the Guide: close the categories; from anywhere
-    /// below the first channel, go back to the top. Otherwise nothing here
-    /// takes it, and the system moves up to the tab bar -- so a long way
-    /// down the Guide, Back twice reaches the tabs, where it used to take
-    /// holding Up all the way.
+    /// What Back does in the Guide: close the categories sidebar; from
+    /// anywhere else in a guide, go back to the TV Guide's categories page.
+    /// On that page nothing here takes it, and it goes up to the tabs.
     private func backAction(belowTop: Bool) -> (() -> Void)? {
         if browsing { return nil }
         if sidebarVisible && !searchActive { return { closeSidebar() } }
-        if belowTop { return { topRequest &+= 1 } }
-        if searchActive { return nil }
-        return { browseCategories() }
+        return {
+            if searchActive { searchActive = false; query = "" }
+            browseCategories()
+        }
     }
 
     /// Back to the categories, from the top of a guide.
@@ -610,6 +616,7 @@ struct GuideView: View {
             onManageCategories: { managingCategories = true },
             favoritesCount: library.favoriteStreamOrder.count,
             recentsCount: library.recentStreamOrder.count,
+            remembersRecents: library.remembersRecentChannels,
             channelCount: visibleChannelCount,
             lastChosen: lastChosen,
             takesFocus: refocusCategories,
@@ -842,13 +849,17 @@ private struct GuideFocusItem: Equatable {
     }
 }
 
-/// Back in the Guide. Only this reads where the remote is.
+/// Back in the Guide. Only this reads where the remote is. With nothing
+/// for the Guide to do, Back goes up to the tabs. It is the Guide's one
+/// Back: a second handler for the tabs, nearer the remote, took every
+/// press first, so Back in a guide went to the tabs.
 private struct GuideBackAction: ViewModifier {
+    @Environment(\.tvShowTabs) private var showTabs
     let focus: GuideFocusModel
     let action: (Bool) -> (() -> Void)?
 
     func body(content: Content) -> some View {
-        content.onExitCommand(perform: action(focus.belowTop))
+        content.onExitCommand(perform: action(focus.belowTop) ?? showTabs)
     }
 }
 
@@ -1041,6 +1052,9 @@ private struct TVGuideCategoryList: View {
     let onManageCategories: () -> Void
     let favoritesCount: Int
     let recentsCount: Int
+    /// Whether Recently Watched is turned on in Settings: its card is there
+    /// whenever it is, empty or not, so turning it back on brings it back.
+    let remembersRecents: Bool
     let channelCount: Int
     /// The row chosen last, where the remote lands coming back.
     let lastChosen: String
@@ -1164,9 +1178,9 @@ private struct TVGuideCategoryList: View {
                       subtitle: hasFavorites ? "\(favoritesCount) \(favoritesCount == 1 ? "channel" : "channels")" : "None yet",
                       symbol: "star.fill",
                       tint: Color(red: 1.0, green: 0.76, blue: 0.18))
-            if hasRecents {
+            if remembersRecents || hasRecents {
                 quickCard(.recents, title: "Recently Watched",
-                          subtitle: "\(recentsCount) \(recentsCount == 1 ? "channel" : "channels")",
+                          subtitle: hasRecents ? "\(recentsCount) \(recentsCount == 1 ? "channel" : "channels")" : "None yet",
                           symbol: "clock.arrow.circlepath",
                           tint: Color(red: 0.36, green: 0.62, blue: 1.0))
             }
