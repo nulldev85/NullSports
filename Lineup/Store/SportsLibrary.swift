@@ -320,7 +320,9 @@ final class SportsLibrary {
     /// hours, and a new one each day, keeps it current without fetching it
     /// eight times a day for someone who opens the app all day.
     private let guideLifetime: TimeInterval = 12 * 60 * 60
-    private let libraryLifetime: TimeInterval = 6 * 60 * 60
+    /// The same as the guide's: the two are fetched together, so a channel
+    /// list never outlives the guide it was read against, or the reverse.
+    private let libraryLifetime: TimeInterval = 12 * 60 * 60
     private let tomorrowScheduleLifetime: TimeInterval = 3 * 60 * 60
 
     init(profileDefaults: UserDefaults = .standard, credentials: ProviderCredentialStore = .keychain,
@@ -1082,7 +1084,12 @@ final class SportsLibrary {
         let dailyDue = PreparedMatchPolicy.needsRefresh(preparedAt: dailyPreparedAt, now: Date())
         let plan = ProviderPreparationPlan(topUp: topUp, libraryFresh: isLibraryFresh,
             guideFresh: isGuideFresh, dailyDue: dailyDue, indexReady: sportsIndexReady)
-        let channelsDue = plan.channels, guideDue = plan.guide
+        // The channel list and the guide come together, every time. A channel finds its
+        // listings by the guide id the channel list gives it, and providers
+        // change those ids: a new guide read against a channel list hours
+        // older left about a tenth of the channels with nothing, until a
+        // refresh by hand fetched both.
+        let guideDue = plan.guide || plan.channels, channelsDue = plan.channels || plan.guide
         guard channelsDue || guideDue || plan.prepare else { return }
         lastBackgroundRefreshAttempt = now
         let requestGeneration = providerGeneration
