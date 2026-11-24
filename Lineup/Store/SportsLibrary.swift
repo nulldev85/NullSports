@@ -812,9 +812,13 @@ final class SportsLibrary {
             // A kept guide missing most of its channels, or one from before
             // its size was recorded, is fetched again in full: once, after
             // which a whole guide and its size are what is kept.
-            if guideChannelCount == nil || guideIsPartial {
+            // Once, too, after the fix above: a guide written over by that
+            // copy can still hold most of its channels.
+            let repairKey = "Lineup.guideRepaired.v2." + profile.id.uuidString
+            if guideChannelCount == nil || guideIsPartial || !profileDefaults.bool(forKey: repairKey) {
                 guideUpdatedAt = nil
                 guideDigest = nil
+                profileDefaults.set(true, forKey: repairKey)
             }
             guideListCache = nil
             savedChannelsDigest = channelsSignature
@@ -1489,6 +1493,12 @@ final class SportsLibrary {
         guard activeProfile?.id == profileID else { return }
         #if os(iOS)
         if combinedRoot != nil { return }
+        // The playing provider's context in a combined guide only mirrors
+        // the root, which owns that provider's files. Saving, it wrote the
+        // copy it took at launch -- the guide from before the root's new one
+        // arrived -- over the new one, and the next launch read a guide that
+        // left part of the provider's channels empty until a refresh by hand.
+        if let owner = providerOwner, owner.activeProfile?.id == profileID { return }
         #endif
         let now = Date()
         let identities = matchIdentities(now: now)
