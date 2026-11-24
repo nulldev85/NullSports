@@ -232,7 +232,6 @@ struct GuideView: View {
             multiviewTitle: multiviewPrimary?.name,
             now: guideNow,
             guideViewModeValue: $guideViewModeValue,
-            onBrowse: browseCategories,
             onCancelMultiview: { multiviewPrimary = nil }
         )
     }
@@ -268,7 +267,28 @@ struct GuideView: View {
                                             : showsRecents ? "Channels you watch will appear here."
                                             : "No channels in this category.",
                                         symbol: favoritesOnly ? "star" : showsRecents ? "clock.arrow.circlepath" : "rectangle.stack",
-                                        gridFocus: $gridFocus, focus: focus)
+                                        gridFocus: $gridFocus, focus: focus,
+                                        onAppear: {
+                                            // A guide opened on an empty list
+                                            // whose message was not up yet --
+                                            // still loading, or still coming
+                                            // in -- takes the remote now.
+                                            // Before, it was left on the
+                                            // categories that had gone, and
+                                            // nothing on screen answered.
+                                            let message = GuideGridFocus(streamID: -1, programStart: nil)
+                                            if takeGuideFocus {
+                                                restoreFilteredGuideFocus()
+                                            } else if gridFocus == message {
+                                                // Asked for before it was
+                                                // there: asked again.
+                                                gridFocus = nil
+                                                Task { @MainActor in
+                                                    await Task.yield()
+                                                    gridFocus = message
+                                                }
+                                            }
+                                        })
                                         .padding(.top, 20).padding(.leading, 4)
                                         .modifier(GuideLeftBoundary(enabled: !sidebarVisible && !searchActive, onOpen: openSidebar))
                                 }
@@ -494,7 +514,7 @@ struct GuideView: View {
                     // To the categories, where a guide is opened the usual
                     // way. Switched to every channel behind the remote's
                     // back, the guide could be reached only as far as its
-                    // Categories button.
+                    // header.
                     selectCategory(.all)
                     if lastChosen == TVGuideCategoryChoice.recents.id { lastChosen = TVGuideCategoryChoice.all.id }
                     gridFocus = nil
@@ -972,7 +992,6 @@ private struct GuideControlBar: View {
     let multiviewTitle: String?
     let now: Date
     @Binding var guideViewModeValue: String
-    let onBrowse: () -> Void
     let onCancelMultiview: () -> Void
 
     var body: some View {
@@ -992,9 +1011,6 @@ private struct GuideControlBar: View {
                 .background(GuidePalette.surface, in: Capsule())
             } else {
                 GuideTitleBlock(eyebrow: "TV GUIDE", title: title)
-            }
-            if !searchActive && multiviewTitle == nil {
-                GuideHeaderButton(title: "Categories", symbol: "list.bullet", action: onBrowse)
             }
             Spacer(minLength: 12)
             Text("\(channelCount) CHANNELS")
@@ -2151,6 +2167,7 @@ private struct GuideEmptyMessage: View {
     let symbol: String
     let gridFocus: FocusState<GuideGridFocus?>.Binding
     let focus: GuideFocusModel
+    let onAppear: () -> Void
     private static let focusID = GuideGridFocus(streamID: -1, programStart: nil)
     private var isFocused: Bool { focus.current == Self.focusID }
 
@@ -2165,6 +2182,10 @@ private struct GuideEmptyMessage: View {
             .contentShape(shape)
             .focusable().focused(gridFocus, equals: Self.focusID).focusEffectDisabled()
             .animation(.easeOut(duration: 0.14), value: isFocused)
+            .task {
+                await Task.yield()
+                onAppear()
+            }
     }
 }
 
