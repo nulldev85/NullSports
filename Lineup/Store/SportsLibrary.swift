@@ -798,8 +798,9 @@ final class SportsLibrary {
             var patchedGuide = false
             for match in preparedMatches.values {
                 for (id, entries) in match.programs {
-                    if restoredPrograms[id] != entries { patchedGuide = true }
-                    restoredPrograms[id] = entries
+                    let laid = Self.layEvidence(entries, over: restoredPrograms[id] ?? [])
+                    if restoredPrograms[id] != laid { patchedGuide = true }
+                    restoredPrograms[id] = laid
                 }
             }
             // The kept guide, with today's matched games' listings laid
@@ -1586,6 +1587,21 @@ final class SportsLibrary {
                 guide: legacy.programsByChannel
             )
         }.value
+    }
+
+    /// A matched game's saved listing laid over a channel's kept listings.
+    /// A prepared match keeps only the one programme that proves its game,
+    /// and putting that in place of the channel's whole day left every
+    /// matched channel -- most sports channels, on both providers -- with a
+    /// single show and empty hours in the Guide after each launch, until a
+    /// refresh by hand downloaded the guide again. The rest of the day stays;
+    /// only listings the saved one overlaps give way to it.
+    nonisolated static func layEvidence(_ evidence: [CurrentProgram], over listings: [CurrentProgram]) -> [CurrentProgram] {
+        guard !evidence.isEmpty else { return listings }
+        let kept = listings.filter { listing in
+            !evidence.contains { $0.start < listing.end && listing.start < $0.end }
+        }
+        return (kept + evidence).sorted { $0.start < $1.start }
     }
 
     nonisolated private static func readGuide(profileID: UUID) async -> [String: [CurrentProgram]]? {
