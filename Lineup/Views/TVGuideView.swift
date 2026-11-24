@@ -145,8 +145,11 @@ struct GuideView: View {
     private var showsRecents: Bool { recentsOnly && !favoritesOnly && selectedCategoryID == nil }
     private var presentedChannels: ChannelRequest? {
         let request = channelRequest
+        // A newer channel list for the same choice keeps the one on screen
+        // until it is read. Emptied meanwhile, the grid took the focused row
+        // away and the remote with it, out of the guide; the list came back
+        // with nothing on it, and Down had nowhere to go.
         guard let installedChannels, installedChannels.library == request.library,
-              installedChannels.revision == request.revision,
               installedChannels.query == request.query || sidebarVisible else { return nil }
         return installedChannels
     }
@@ -260,14 +263,13 @@ struct GuideView: View {
                                     ProgressView("Loading channels…")
                                         .padding(.top, 28).padding(.leading, 14)
                                 } else {
-                                    Label(favoritesOnly ? "Your favorite channels will appear here."
+                                    GuideEmptyMessage(
+                                        title: favoritesOnly ? "Your favorite channels will appear here."
                                             : showsRecents ? "Channels you watch will appear here."
                                             : "No channels in this category.",
-                                          systemImage: favoritesOnly ? "star" : showsRecents ? "clock.arrow.circlepath" : "rectangle.stack")
-                                        .font(.inter(22, .medium)).foregroundStyle(GuidePalette.secondary)
-                                        .padding(.top, 28).padding(.leading, 14)
-                                        .focusable()
-                                        .focused($gridFocus, equals: GuideGridFocus(streamID: -1, programStart: nil))
+                                        symbol: favoritesOnly ? "star" : showsRecents ? "clock.arrow.circlepath" : "rectangle.stack",
+                                        gridFocus: $gridFocus, focus: focus)
+                                        .padding(.top, 20).padding(.leading, 4)
                                         .modifier(GuideLeftBoundary(enabled: !sidebarVisible && !searchActive, onOpen: openSidebar))
                                 }
                             } else {
@@ -471,6 +473,14 @@ struct GuideView: View {
                     }
                 }
                 .task(id: channelRequest) { await loadChannels() }
+                // Turned off in Settings, Recently Watched is emptied and
+                // leaves the categories; a guide open on it goes to every
+                // channel rather than staying on a list that can't fill.
+                .onChange(of: library.remembersRecentChannels, initial: true) { _, remembers in
+                    guard !remembers, recentsOnly else { return }
+                    selectCategory(.all)
+                    if lastChosen == TVGuideCategoryChoice.recents.id { lastChosen = TVGuideCategoryChoice.all.id }
+                }
                 .onChange(of: guideViewModeValue) { _, value in restoreGuideFocus(for: value) }
                 .onChange(of: library.guideRevision) { _, _ in
                     guard channelRequest.active, guideViewMode == .tvGuide, !sidebarVisible,
@@ -2102,6 +2112,31 @@ private final class GuideNavigation {
     func landed(on row: Int) {
         guard target != nil, let rows, !rows.contains(row) else { return }
         clearTarget()
+    }
+}
+
+/// What an empty list says, where the remote can rest. It is drawn
+/// focused when it is: it used to take focus without showing it, so the
+/// remote seemed to have gone nowhere and Down to do nothing.
+private struct GuideEmptyMessage: View {
+    let title: String
+    let symbol: String
+    let gridFocus: FocusState<GuideGridFocus?>.Binding
+    let focus: GuideFocusModel
+    private static let focusID = GuideGridFocus(streamID: -1, programStart: nil)
+    private var isFocused: Bool { focus.current == Self.focusID }
+
+    var body: some View {
+        let shape = Capsule()
+        Label(title, systemImage: symbol)
+            .font(.inter(22, .medium))
+            .foregroundStyle(isFocused ? GuidePalette.text : GuidePalette.secondary)
+            .padding(.horizontal, 20).padding(.vertical, 12)
+            .background { if isFocused { shape.fill(GuidePalette.raised) } }
+            .overlay { if isFocused { shape.strokeBorder(Color.white.opacity(0.65), lineWidth: 2) } }
+            .contentShape(shape)
+            .focusable().focused(gridFocus, equals: Self.focusID).focusEffectDisabled()
+            .animation(.easeOut(duration: 0.14), value: isFocused)
     }
 }
 
