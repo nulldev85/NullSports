@@ -50,6 +50,9 @@ private struct LibraryState: Codable, Sendable {
     /// "nothing changed" would keep it that way until the provider happened
     /// to change its list; a different number throws the digest away.
     var channelFormat: Int? = nil
+    /// How many channels the last guide downloaded in full had listings
+    /// for: what a complete guide looks like for this provider.
+    var guideChannelCount: Int? = nil
 }
 
 /// The channels worth offering, and which league each belongs to.
@@ -279,6 +282,18 @@ final class SportsLibrary {
     @ObservationIgnored private var categoriesDigest: String?
     @ObservationIgnored private var streamsDigest: String?
     @ObservationIgnored private var guideDigest: String?
+    /// Channels with listings in the last guide downloaded in full. A guide
+    /// holding far fewer is only part of one -- the listings kept with
+    /// today's matched games -- and is neither saved over a whole one nor
+    /// trusted as current.
+    @ObservationIgnored private var guideChannelCount: Int?
+
+    /// The guide in hand is a fraction of what a full one is for this
+    /// provider.
+    private var guideIsPartial: Bool {
+        guard let expected = guideChannelCount, expected >= 20 else { return false }
+        return programsByChannel.count < expected / 2
+    }
     /// What is already on disk, so a write can be skipped when it would put
     /// back exactly what is there. Set when a file is read and when one is
     /// written; nil means "unknown", which writes.
@@ -744,6 +759,7 @@ final class SportsLibrary {
             // A list read with older fields is read again, in full.
             streamsDigest = state?.channelFormat == Self.channelFormat ? state?.streamsDigest : nil
             guideDigest = state?.guideDigest
+            guideChannelCount = state?.guideChannelCount
             if patchedCatalog {
                 categoriesDigest = nil
                 streamsDigest = nil
@@ -791,6 +807,13 @@ final class SportsLibrary {
             // goes, so the next real refresh reads the guide in full.
             if patchedGuide { guideDigest = nil }
             if patchedGuide { programsByChannel = restoredPrograms }
+            // A kept guide missing most of its channels, or one from before
+            // its size was recorded, is fetched again in full: once, after
+            // which a whole guide and its size are what is kept.
+            if guideChannelCount == nil || guideIsPartial {
+                guideUpdatedAt = nil
+                guideDigest = nil
+            }
             guideListCache = nil
             savedChannelsDigest = channelsSignature
             savedGuideDigest = guideSignature
@@ -1406,7 +1429,10 @@ final class SportsLibrary {
             }.value
             guard await self.installProviderEvidence(programs: incoming?.value,
                 generation: requestGeneration, checkGuide: true, install: {
-                    if let incoming { self.guideDigest = incoming.digest }
+                    if let incoming {
+                        self.guideDigest = incoming.digest
+                        self.guideChannelCount = incoming.value.count
+                    }
                     if changed, let incoming {
                         self.programsByChannel = incoming.value
                         self.sportsIndexReady = false
@@ -1472,7 +1498,8 @@ final class SportsLibrary {
             categoriesDigest: categoriesDigest,
             streamsDigest: streamsDigest,
             guideDigest: guideDigest,
-            channelFormat: Self.channelFormat
+            channelFormat: Self.channelFormat,
+            guideChannelCount: guideChannelCount
         )
         lastSavedMatchIdentities = identities
         lastSavedMatchDay = now
@@ -1487,7 +1514,10 @@ final class SportsLibrary {
             #endif
             channels = ChannelCache(categories: categories, streams: streams, sportsIndex: index)
         }
-        let guide: GuideCache? = LibraryCachePolicy.needsWriting(
+        // Never a partial guide over a whole one: a copy holding only the
+        // matched games' listings, saved, came back at the next launch as
+        // the guide, with most channels empty and nothing due to fix it.
+        let guide: GuideCache? = !guideIsPartial && LibraryCachePolicy.needsWriting(
             signature: guideSignature, lastWritten: savedGuideDigest)
             ? GuideCache(programsByChannel: programsByChannel) : nil
         savedChannelsDigest = channelsSignature
@@ -4304,6 +4334,10 @@ final class SportsLibrary {
             context.categories = snapshot.categories
             context.streams = snapshot.streams
             context.programsByChannel = snapshot.programs
+            // What a whole guide is for this provider goes with it, so a
+            // copy taken while the root still held only part of one is never
+            // saved over the whole one on disk.
+            context.guideChannelCount = usesPrimary ? guideChannelCount : snapshot.programs.count
             context.libraryUpdatedAt = snapshot.fetchedAt
             context.guideUpdatedAt = snapshot.fetchedAt
             context.categoriesDigest = nil; context.streamsDigest = nil; context.guideDigest = nil
