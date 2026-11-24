@@ -333,28 +333,30 @@ struct JellyfinClient: Sendable {
     /// which can hold up the page. PlaybackInfo requests sources at Play.
     /// Keep the timeout for servers that build new catalog items on demand.
     func item(userID: String, itemID: String) async throws -> MediaItem {
-        // A title the server said it does not have -- removed since it was
-        // watched, favourited or listed -- is not asked for again for a
-        // while. History and favourites keep pointing at it, and every
-        // launch asked for each one again and got the same 404.
-        let key = (serverURL.host ?? "") + "|" + userID + "|" + itemID
-        if Self.missingItems.contains(key) { throw JellyfinError.server(404) }
-        do {
-            return try await send(try request(path: "users/\(userID)/items/\(itemID)", query: [
-                URLQueryItem(name: "Fields", value: Self.fields)
-            ], timeout: 40))
-        } catch JellyfinError.server(let status) where status == 404 {
-            Self.missingItems.insert(key)
-            throw JellyfinError.server(404)
-        }
+        try await send(try request(path: "users/\(userID)/items/\(itemID)", query: [
+            URLQueryItem(name: "Fields", value: Self.fields)
+        ], timeout: 40))
     }
 
     private static let missingItems = MissingItems()
 
+    /// Only a lookup of library items and shows is remembered: never a
+    /// sign-in, Quick Connect, or a playback report. The key is the request
+    /// without its access token.
+    static func rememberedMissingKey(for request: URLRequest) -> String? {
+        guard (request.httpMethod ?? "GET").uppercased() == "GET", let url = request.url,
+              var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
+        let path = parts.path.lowercased()
+        guard path.contains("/items") || path.contains("/shows/") else { return nil }
+        parts.queryItems = parts.queryItems?.filter { $0.name.lowercased() != "api_key" }
+        return parts.string
+    }
+
     /// Titles a server answered 404 for, each kept six hours, and kept
     /// across launches: a memory that lasted only while the app was open
-    /// still asked for every one of them again at each launch. Tests keep
-    /// it in memory alone, so one test's server cannot answer for another's.
+    /// still asked for every one of them again at each launch. Off under
+    /// tests, whose stand-in servers answer 404 for anything they do not
+    /// expect: one test's answer must never stand for another's.
     private final class MissingItems: @unchecked Sendable {
         private static let storeKey = "Lineup.missingServerItems.v1"
         private static let persists = NSClassFromString("XCTestCase") == nil
@@ -368,6 +370,7 @@ struct JellyfinClient: Sendable {
         }
 
         func contains(_ key: String) -> Bool {
+            guard Self.persists else { return false }
             lock.lock(); defer { lock.unlock() }
             guard let date = until[key] else { return false }
             if date > Date() { return true }
@@ -376,6 +379,7 @@ struct JellyfinClient: Sendable {
         }
 
         func insert(_ key: String) {
+            guard Self.persists else { return }
             lock.lock(); defer { lock.unlock() }
             until[key] = Date().addingTimeInterval(6 * 60 * 60)
             let now = Date()
@@ -704,7 +708,17 @@ struct JellyfinClient: Sendable {
     }
 
     private func send<T: Decodable>(_ request: URLRequest) async throws -> T {
+        // A title or show the server said it does not have -- removed since
+        // it was watched, favourited or listed -- is not asked for again for
+        // a while. History and favourites keep pointing at it, and every
+        // launch asked again for each one, its episodes, its similar titles,
+        // and got the same 404s back.
+        let missingKey = Self.rememberedMissingKey(for: request)
+        if let missingKey, Self.missingItems.contains(missingKey) { throw JellyfinError.server(404) }
         let (data, response) = try await session.countedData(for: request)
+        if let missingKey, (response as? HTTPURLResponse)?.statusCode == 404 {
+            Self.missingItems.insert(missingKey)
+        }
         try Self.check(response)
         do { return try JSONDecoder().decode(T.self, from: data) }
         catch { throw JellyfinError.invalidResponse }

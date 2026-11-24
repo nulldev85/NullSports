@@ -91,4 +91,21 @@ final class NetworkActivityTests: XCTestCase {
         XCTAssertEqual(SportsLibrary.backgroundRefreshWait(afterFailures: 3), 960)
         XCTAssertEqual(SportsLibrary.backgroundRefreshWait(afterFailures: 50), 3600)
     }
+
+    /// A server's 404 is remembered only for looking up library items and
+    /// shows, never for signing in or reporting playback, and the key leaves
+    /// out the access token.
+    func testOnlyLibraryLookupsRememberANotFound() {
+        func request(_ path: String, _ method: String = "GET") -> URLRequest {
+            var request = URLRequest(url: URL(string: "https://jelly.example" + path)!)
+            request.httpMethod = method
+            return request
+        }
+        let lookup = JellyfinClient.rememberedMissingKey(for: request("/Users/u1/Items/abc?Fields=x&api_key=secret"))
+        XCTAssertEqual(lookup, "https://jelly.example/Users/u1/Items/abc?Fields=x")
+        XCTAssertNotNil(JellyfinClient.rememberedMissingKey(for: request("/Shows/abc/Episodes?UserId=u1")))
+        XCTAssertNil(JellyfinClient.rememberedMissingKey(for: request("/Users/AuthenticateByName", "POST")))
+        XCTAssertNil(JellyfinClient.rememberedMissingKey(for: request("/QuickConnect/Connect?secret=s")))
+        XCTAssertNil(JellyfinClient.rememberedMissingKey(for: request("/Sessions/Playing", "POST")))
+    }
 }
