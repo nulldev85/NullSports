@@ -425,6 +425,11 @@ struct GuideView: View {
                 }
                 .padding(.horizontal, GuideLayout.margin).padding(.top, 8)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                // One place for Down from the tabs to go, whatever is in it.
+                // Searched for straight below the tab, an empty guide --
+                // its message on the left, Search on the right -- had
+                // nothing under the TV Guide tab, and couldn't be reached.
+                .focusSection()
                 .transition(.opacity)
                 .task {
                     await Task.yield()
@@ -2179,7 +2184,10 @@ private struct GuideEmptyMessage: View {
             .padding(.horizontal, 20).padding(.vertical, 12)
             .background { if isFocused { shape.fill(GuidePalette.raised) } }
             .overlay { if isFocused { shape.strokeBorder(Color.white.opacity(0.65), lineWidth: 2) } }
-            .contentShape(shape)
+            // Reached from anywhere above it: the whole width of the guide,
+            // as a row of channels is.
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
             .focusable().focused(gridFocus, equals: Self.focusID).focusEffectDisabled()
             .animation(.easeOut(duration: 0.14), value: isFocused)
             .task {
