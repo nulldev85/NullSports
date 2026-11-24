@@ -475,6 +475,20 @@ struct GuideView: View {
                 // Turned off in Settings, Recently Watched is emptied and
                 // leaves the categories; a guide open on it goes to every
                 // channel rather than staying on a list that can't fill.
+                // The remote has left an open categories sidebar for somewhere
+                // other than the grid -- up to the tabs, or the header. The
+                // sidebar goes, without taking the remote back: left open, it
+                // kept the grid switched off, and Down from the tabs could not
+                // reach the guide again.
+                .onChange(of: sidebarFocus) { _, place in
+                    guard place == nil, sidebarVisible, !searchActive else { return }
+                    Task { @MainActor in
+                        await Task.yield()
+                        guard sidebarVisible, sidebarFocus == nil, gridFocus == nil else { return }
+                        closeSidebarWhenReady = false
+                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { sidebarVisible = false }
+                    }
+                }
                 .onChange(of: library.remembersRecentChannels, initial: true) { _, remembers in
                     guard !remembers, recentsOnly else { return }
                     // To the categories, where a guide is opened the usual
