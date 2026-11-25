@@ -491,6 +491,7 @@ final class MediaLibrary {
         let refreshedAt: Date
         let siloPlayback: [LocalMediaPlayback]?
         let siloFavorites: [MediaItem]?
+        var siloWatchlist: [MediaItem]? = nil
 
         nonisolated func scoped(to profile: MediaServerProfile) -> Self {
             func mark(_ items: [MediaItem]) -> [MediaItem] {
@@ -500,13 +501,15 @@ final class MediaLibrary {
                 catalogs: catalogs.map { MediaCatalog(root: $0.root, items: mark($0.items)) },
                 counts: counts, refreshedAt: refreshedAt,
                 siloPlayback: siloPlayback?.filter { $0.profileID == profile.id },
-                siloFavorites: siloFavorites?.map { $0.servedBy(profile.id) })
+                siloFavorites: siloFavorites?.map { $0.servedBy(profile.id) },
+                siloWatchlist: siloWatchlist?.map { $0.servedBy(profile.id) })
         }
     }
     private var nativeSiloRecords: [UUID: [LocalMediaPlayback]] = [:] {
         didSet { playbackRowsRevision &+= 1 }
     }
     private var nativeSiloFavorites: [UUID: [MediaItem]] = [:]
+    private var nativeSiloWatchlist: [UUID: [MediaItem]] = [:]
     private struct LibraryWrite: Sendable {
         let snapshot: LibrarySnapshot
         let url: URL
@@ -857,6 +860,15 @@ final class MediaLibrary {
         return items
     }
 
+    var watchlistMedia: [MediaItem] {
+        var items: [MediaItem] = []
+        var known: Set<String> = []
+        for profile in profiles {
+            items += (nativeSiloWatchlist[profile.id] ?? []).filter { known.insert($0.libraryKey).inserted }
+        }
+        return items
+    }
+
     /// Every row on the Media Servers tab.
     var shelves: [MediaCatalog] { sourceCatalogs }
 
@@ -904,6 +916,14 @@ final class MediaLibrary {
         guard sourceCatalogs.contains(where: { $0.id == catalog.id }) else { return }
         selectedHeroCatalogID = catalog.id
         saveHeroCatalogID(catalog.id)
+        forgetHeroList()
+    }
+
+    /// Returns single-source Library Hero to the automatic default catalog.
+    func clearHeroSelection() {
+        guard loadingHeroSource == nil else { return }
+        selectedHeroCatalogID = nil
+        saveHeroCatalogID(nil)
         forgetHeroList()
     }
 
@@ -1176,6 +1196,7 @@ final class MediaLibrary {
         #endif
         nativeSiloRecords[profile.id] = nil
         nativeSiloFavorites[profile.id] = nil
+        nativeSiloWatchlist[profile.id] = nil
         for (id, session) in siloPlaybackSessions where session.sourceProfileID == profile.id {
             Task { await session.stop() }
             siloPlaybackSessions[id] = nil
@@ -1458,8 +1479,10 @@ final class MediaLibrary {
         let expected = requestID ?? loadIDs[profile.id]
         async let history = source.recentPlayback()
         async let favorites = source.favorites()
+        async let watchlist = source.watchlist()
         let loadedHistory = try? await history
         let loadedFavorites = try? await favorites
+        let loadedWatchlist = try? await watchlist
         guard !Task.isCancelled, contains(profile), loadIDs[profile.id] == expected else { return }
         if let loadedHistory {
             var records = loadedHistory.map {
@@ -1475,6 +1498,16 @@ final class MediaLibrary {
             nativeSiloRecords[profile.id] = records
         }
         if let loadedFavorites { nativeSiloFavorites[profile.id] = loadedFavorites.map { $0.servedBy(profile.id) } }
+        if let loadedWatchlist { nativeSiloWatchlist[profile.id] = loadedWatchlist.map { $0.servedBy(profile.id) } }
+        persistLibrarySnapshot(for: profile)
+    }
+
+    func setSiloWatchlist(_ item: MediaItem, on: Bool, profileID: UUID) {
+        guard let profile = profiles.first(where: { $0.id == profileID && $0.brand == .silo }) else { return }
+        var current = nativeSiloWatchlist[profileID] ?? []
+        current.removeAll { $0.id == item.id }
+        if on { current.insert(item.servedBy(profileID), at: 0) }
+        nativeSiloWatchlist[profileID] = current
         persistLibrarySnapshot(for: profile)
     }
 
@@ -3496,7 +3529,8 @@ final class MediaLibrary {
         let snapshot = LibrarySnapshot(roots: state.roots, collections: state.collections,
             importedCatalogs: state.importedCatalogs, catalogs: state.catalogs,
             counts: state.counts, refreshedAt: state.refreshedAt ?? Date(),
-            siloPlayback: nativeSiloRecords[profile.id], siloFavorites: nativeSiloFavorites[profile.id])
+            siloPlayback: nativeSiloRecords[profile.id], siloFavorites: nativeSiloFavorites[profile.id],
+            siloWatchlist: nativeSiloWatchlist[profile.id])
         let url = Self.snapshotURL(profileID: profile.id)
         _ = snapshotWrites.submit(key: profile.id, value: LibraryWrite(snapshot: snapshot, url: url)) { request in
             await Task.detached(priority: .utility) {
@@ -3527,6 +3561,7 @@ final class MediaLibrary {
         if profile.brand == .silo {
             nativeSiloRecords[profile.id] = snapshot.siloPlayback
             nativeSiloFavorites[profile.id] = snapshot.siloFavorites
+            nativeSiloWatchlist[profile.id] = snapshot.siloWatchlist
         }
         state.loadFailed = false
         // MDBList shelves used to be saved with the server that was active,

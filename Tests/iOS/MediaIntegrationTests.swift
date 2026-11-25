@@ -481,7 +481,6 @@ final class MediaIntegrationTests: XCTestCase {
         MediaIntegrationProtocol.install { request in
             let url = try XCTUnwrap(request.url)
             XCTAssertEqual(request.value(forHTTPHeaderField: "X-Profile-Id"), "profile:1")
-            if url.path == "/proxy/api/v2/catalog/search/capabilities" { return .json("{}", status: 404) }
             XCTAssertEqual(url.path, "/proxy/api/v2/catalog")
             let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
             XCTAssertTrue(query.contains(.init(name: "source", value: "query")))
@@ -496,39 +495,69 @@ final class MediaIntegrationTests: XCTestCase {
         XCTAssertEqual(groups.first?.items.map(\.id), ["movie:1", "series:1"])
         XCTAssertEqual(groups.first?.items.map(\.type), ["Movie", "Series"])
         XCTAssertTrue(groups.first?.items.allSatisfy { $0.serverID == profile.id } == true)
-        _ = try await library.search("Film & Show")
-        XCTAssertEqual(MediaIntegrationProtocol.requests.filter { $0.url?.lastPathComponent == "capabilities" }.count, 1)
     }
 
-    func testSiloSearchUsesAdvertisedEpisodeScopeAndFallsBackIfTheCatalogRejectsIt() async throws {
+    func testSiloSearchUsesVideoScopeForCombinedQueriesAndEpisodeScopeAlone() async throws {
         let network = session()
         defer { network.invalidateAndCancel() }
         let client = try SiloClient(address: "https://silo-contract.test", credential: .init(accessToken: "fixture-key"),
             profileID: "profile:1", deviceID: "fixture-device", session: network)
         MediaIntegrationProtocol.install { request in
             let url = try XCTUnwrap(request.url)
-            if url.path == "/api/v2/catalog/search/capabilities" {
-                return .json(#"{"video_with_episodes_scope":true}"#)
-            }
+            XCTAssertEqual(url.path, "/api/v2/catalog")
             let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
             switch query.first(where: { $0.name == "type" })?.value {
-            case "video_with_episodes":
-                if query.contains(.init(name: "q", value: "Downgraded")) { return .json("{}", status: 404) }
-                return .json(#"{"items":[{"content_id":"episode:1","type":"episode","title":"Episode"}]}"#)
             case "video":
-                return .json(#"{"items":[{"content_id":"movie:1","type":"movie","title":"Film"}]}"#)
+                return .json(#"{"items":[{"content_id":"movie:1","type":"movie","title":"How the Grinch Stole Christmas"}]}"#)
+            case "episode":
+                return .json(#"{"items":[{"content_id":"episode:1","type":"episode","title":"Episode"}]}"#)
             default:
                 XCTFail("Unexpected Silo search scope")
                 return .json("{}", status: 404)
             }
         }
 
-        let native = try await client.search(userID: "account:1", query: "Episode", types: MediaServerQuery.searchTypes)
-        XCTAssertEqual(native.map(\.type), ["Episode"])
-        let older = try await client.search(userID: "account:1", query: "Downgraded", types: MediaServerQuery.searchTypes)
-        XCTAssertEqual(older.map(\.type), ["Movie"])
-        let cached = try await client.search(userID: "account:1", query: "Episode", types: MediaServerQuery.searchTypes)
-        XCTAssertEqual(cached.map(\.type), ["Movie"])
+        let combined = try await client.search(userID: "account:1", query: "Mr grinch", types: MediaServerQuery.searchTypes)
+        XCTAssertEqual(combined.map(\.type), ["Movie"])
+        let episodesOnly = try await client.search(userID: "account:1", query: "Episode", types: ["Episode"])
+        XCTAssertEqual(episodesOnly.map(\.type), ["Episode"])
+    }
+
+    @MainActor
+    func testSiloWatchlistSyncsToCombinedLibraryAndUpdatesLocally() async throws {
+        let suite = "MediaIntegrationTests.siloWatchlist." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let profile = MediaServerProfile(name: "Silo", serverURL: "https://silo-contract.test",
+            username: "viewer", userID: "account:1", software: .silo, siloProfileID: "profile:1")
+        defaults.set(try JSONEncoder().encode([profile]), forKey: "NullSports.mediaServers")
+        let network = session()
+        defer { network.invalidateAndCancel() }
+        let client = try SiloClient(address: profile.serverURL, credential: .init(accessToken: "fixture-key"),
+            profileID: profile.siloProfileID, deviceID: "fixture-device", session: network)
+        let library = MediaLibrary(defaults: defaults, metadataCredentials: .init(tmdb: "", tvdb: ""),
+                                   trackingKey: { nil }, serverClientFactory: { _ in client })
+        MediaIntegrationProtocol.install { request in
+            let url = try XCTUnwrap(request.url)
+            let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            switch query.first(where: { $0.name == "source" })?.value {
+            case "watchlist":
+                return .json(#"{"items":[{"content_id":"movie:grinch","type":"movie","title":"The Grinch"}]}"#)
+            case "favorites", "history":
+                return .json(#"{"items":[]}"#)
+            default:
+                return .json(#"{"items":[]}"#)
+            }
+        }
+
+        await library.refreshNativeSiloState(for: profile)
+        XCTAssertEqual(library.watchlistMedia.map(\.id), ["movie:grinch"])
+        let added = MediaItem(id: "series:dexter", name: "Dexter: Resurrection", type: "Series",
+                              overview: nil, productionYear: 2025, primaryImageAspectRatio: nil, childCount: nil)
+        library.setSiloWatchlist(added, on: true, profileID: profile.id)
+        XCTAssertEqual(library.watchlistMedia.map(\.id), ["series:dexter", "movie:grinch"])
+        library.setSiloWatchlist(added, on: false, profileID: profile.id)
+        XCTAssertEqual(library.watchlistMedia.map(\.id), ["movie:grinch"])
     }
 
     func testSiloSetupAcceptsServerAndAPIAddressesWithTheirProxyPrefix() async throws {

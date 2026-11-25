@@ -12,6 +12,7 @@ enum LibraryShelfOrder {
     /// The next episode of each show being watched, not yet started.
     static let upNext = "up-next"
     static let favorites = "favorites"
+    static let watchlist = "watchlist"
     static let favoriteEpisodes = "favorite-episodes"
 
     /// `ids` in the order `saved` gives them. One `saved` does not name -- a

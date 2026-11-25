@@ -643,6 +643,10 @@ struct LibraryHeroSettingsView: View {
             return
         }
         #endif
+        if media.selectedHeroCatalogID == choice.id {
+            media.clearHeroSelection()
+            return
+        }
         switch choice.pick {
         case .shelf(let catalog): media.selectHeroCatalog(catalog)
         case .list(let source): Task { await media.selectHeroSource(source) }
@@ -661,7 +665,7 @@ struct LibraryHeroSettingsView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 28) {
                 PageTitle(eyebrow: "Library", title: "Library Hero",
-                          detail: "Choose any list. Its first ten titles fill the Library hero.")
+                          detail: "Choose any list to feature its first ten titles in the Library hero, or select it again to return to automatic.")
                 if groups.isEmpty {
                     LineupUnavailableView("No Lists", systemImage: "rectangle.stack.badge.plus",
                         description: Text("Add a media server, then choose a list here."))
@@ -700,7 +704,7 @@ struct LibraryHeroSettingsView: View {
                 }
             } footer: {
                 switch media.heroPreferences.mode {
-                case .single: Text("Feature the first ten titles from one source.")
+                case .single: Text("Feature the first ten titles from one source. Tap a selected source again to return to automatic.")
                 case .selected: Text("Choose up to five sources. The hero takes turns featuring their titles, up to ten in total.")
                 case .shuffle: Text("Feature up to ten titles drawn from the catalogs on your Library screen. The mix changes each time Lineup launches.")
                 }
@@ -767,9 +771,9 @@ struct LibraryHeroSettingsView: View {
         #if os(iOS)
         let selected = media.heroPreferences.mode == .selected
             ? media.heroPreferences.sources.contains { $0.id == choice.id }
-            : media.heroCatalog?.id == choice.id
+            : media.selectedHeroCatalogID == choice.id
         #else
-        let selected = media.heroCatalog?.id == choice.id
+        let selected = media.selectedHeroCatalogID == choice.id
         #endif
         let busy = media.loadingHeroSource == choice.id
         return HStack(spacing: 16) {

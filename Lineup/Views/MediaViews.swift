@@ -89,18 +89,29 @@ struct MediaServersView: View {
             // Full screen, as the streams found are the whole of what the
             // viewer is choosing between, edge to edge on every iPhone.
             .lineupFullScreenCover(item: $playing) { request in MediaSourcePicker(item: request.item, scope: request.scope) }
-            .lineupSheet(item: $choosingProfile) { source in
-                MobileJellyfinProfilePicker(source: source).environment(media)
+            .background {
+                Color.clear
+                    .lineupSheet(item: $choosingProfile) { source in
+                        MobileJellyfinProfilePicker(source: source).environment(media)
+                    }
             }
-            .lineupSheet(item: Bindable(media).collectionSelectionItem) { item in MobileAddToCollectionView(item: item).environment(media) }
-            .lineupTextPrompt("New Collection", symbol: "folder.badge.plus", isPresented: Bindable(media).creatingCollection,
-                text: $newCollectionName, prompt: "Collection name", saveTitle: "Create",
-                canSave: !newCollectionName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && newCollectionName.count <= 80,
-                onSave: {
-                    media.createCollection(named: newCollectionName, adding: media.collectionCreationItem)
-                    newCollectionName = ""
-                    media.collectionCreationItem = nil
-                }, onCancel: { newCollectionName = ""; media.collectionCreationItem = nil })
+            .background {
+                Color.clear
+                    .lineupSheet(item: Bindable(media).collectionSelectionItem) { item in
+                        MobileAddToCollectionView(item: item).environment(media)
+                    }
+            }
+            .background {
+                Color.clear
+                    .lineupTextPrompt("New Collection", symbol: "folder.badge.plus", isPresented: Bindable(media).creatingCollection,
+                        text: $newCollectionName, prompt: "Collection name", saveTitle: "Create",
+                        canSave: !newCollectionName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && newCollectionName.count <= 80,
+                        onSave: {
+                            _ = media.createCollection(named: newCollectionName, adding: media.collectionCreationItem)
+                            newCollectionName = ""
+                            media.collectionCreationItem = nil
+                        }, onCancel: { newCollectionName = ""; media.collectionCreationItem = nil })
+            }
             .mobileTabHome(.library) {
                 optionsOpen = false
                 searchingLibrary = false
@@ -815,11 +826,13 @@ struct MediaCatalogsScreen: View {
     private var continueWatching: [LocalMediaPlayback] { browseSnapshot.continuing }
     private var upNext: [LocalMediaPlayback] { browseSnapshot.upNext }
     private var favoriteTitles: [MediaItem] { browseSnapshot.titles }
+    private var watchlistTitles: [MediaItem] { browseSnapshot.watchlist }
     private var favoriteEpisodes: [MediaItem] { browseSnapshot.episodes }
     #else
     private var continueWatching: [LocalMediaPlayback] { Array(media.inProgress.prefix(20)) }
     private var upNext: [LocalMediaPlayback] { Array(media.upNext.prefix(20)) }
     private var favoriteTitles: [MediaItem] { media.favoriteMedia.filter { $0.type != "Episode" } }
+    private var watchlistTitles: [MediaItem] { media.watchlistMedia }
     private var favoriteEpisodes: [MediaItem] { media.favoriteMedia.filter { $0.type == "Episode" } }
     #endif
     /// The rows the Library comes with -- what is trending, the streaming
@@ -831,6 +844,7 @@ struct MediaCatalogsScreen: View {
         heroItems.first
             ?? continueWatching.first?.item
             ?? catalogs.first(where: { !$0.items.isEmpty })?.items.first
+            ?? watchlistTitles.first
             ?? favoriteTitles.first
             ?? favoriteEpisodes.first
     }
@@ -878,7 +892,7 @@ struct MediaCatalogsScreen: View {
                 }
             } else {
                 if shownShelves.isEmpty && continueWatching.isEmpty && upNext.isEmpty
-                    && favoriteTitles.isEmpty && favoriteEpisodes.isEmpty && media.heroCatalog == nil {
+                    && watchlistTitles.isEmpty && favoriteTitles.isEmpty && favoriteEpisodes.isEmpty && media.heroCatalog == nil {
                     #if os(tvOS)
                     LineupUnavailableView("Choose Your Shelves", systemImage: "rectangle.stack.badge.plus",
                         description: Text("Trending Movies, Trending Shows and Streaming Services appear here in a moment. Add any other shelf you want from Settings › Library › Add Shelf."))
@@ -1012,6 +1026,7 @@ struct MediaCatalogsScreen: View {
         // whether it was empty and then for its titles, it did that twice
         // over on every redraw of the Library.
         let continuing = continueWatching
+        let watchlist = watchlistTitles
         let titles = favoriteTitles
         let episodes = favoriteEpisodes
         if !continuing.isEmpty {
@@ -1026,6 +1041,10 @@ struct MediaCatalogsScreen: View {
                                items: next.map(\.item), opensPages: true))
         }
         rows += media.builtInShelves.map(PhoneRow.catalog)
+        if !watchlist.isEmpty {
+            rows.append(.local(id: LibraryShelfOrder.watchlist, title: "Watchlist",
+                               items: watchlist, opensPages: false))
+        }
         if !titles.isEmpty {
             rows.append(.local(id: LibraryShelfOrder.favorites, title: "Favorites",
                                items: titles, opensPages: false))
@@ -1261,6 +1280,10 @@ struct MediaCatalogsScreen: View {
         shelves += media.builtInShelves.map { catalog in
             TVLibraryShelf(id: catalog.id, title: catalog.title, label: nil, items: catalog.items,
                            opensPages: false, catalog: catalog)
+        }
+        if !watchlistTitles.isEmpty {
+            shelves.append(TVLibraryShelf(id: LibraryShelfOrder.watchlist, title: "Watchlist", label: nil,
+                                          items: watchlistTitles, opensPages: false, catalog: nil))
         }
         if !favoriteTitles.isEmpty {
             shelves.append(TVLibraryShelf(id: LibraryShelfOrder.favorites, title: "Favorites", label: nil,

@@ -69,6 +69,8 @@ struct MobileCombinedCatalog: Sendable {
                     streamID: id, streamIcon: native.streamIcon,
                     epgChannelID: native.epgChannelID.map { prefix + $0 },
                     categoryID: native.categoryID.map { prefix + $0 },
+                    categoryIDs: native.categoryIDs?.map { prefix + $0 },
+                    sourceStreamID: native.sourceStreamID,
                     tvArchive: native.tvArchive, archiveDays: native.archiveDays)
                 channels.append(channel)
                 channelsByID[id] = channel

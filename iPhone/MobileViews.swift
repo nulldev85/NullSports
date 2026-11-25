@@ -1389,7 +1389,7 @@ struct MobileAccountView: View {
     private var sportsSection: some View {
         let shown = SportsLeague.allCases.count - SportsVisibility.hidden(hiddenSports).count
         return settingsGroup("SPORTS & LIVE TV",
-                             footer: "Follow your teams to spotlight their games, set preferred team channels, and hide leagues you don't watch.") {
+                             footer: "Follow your teams to spotlight their games, set preferred team channels, hide leagues, or keep duplicate channels across custom groups.") {
             NavigationLink {
                 SportsTeamsSettingsView().environment(library)
             } label: {
@@ -1429,6 +1429,12 @@ struct MobileAccountView: View {
                         value: (CollegeFootballRankings.Poll(rawValue: collegePoll) ?? .ap).title)
             }
             .buttonStyle(.plain)
+
+            cardDivider
+            cardToggleRow("Show Duplicate Channels", symbol: "square.on.square",
+                          tint: Color(red: 0.48, green: 0.62, blue: 0.98),
+                          isOn: Binding(get: { library.showsDuplicateChannels },
+                                        set: { library.showsDuplicateChannels = $0 }))
         }
     }
 

@@ -56,13 +56,13 @@ struct M3UPlaylist: Codable, Sendable {
     let digest: String
     let bytes: Int
 
-    static func parse(_ data: Data) throws -> Self {
+    static func parse(_ data: Data, keepDuplicates: Bool = false) throws -> Self {
         guard data.count <= 64 * 1024 * 1024,
               let text = String(data: data, encoding: .utf8),
               text.trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: "\u{feff}")))
                 .hasPrefix("#EXTM3U") else { throw PlaylistError.content }
         var streams: [XtreamStream] = [], categories: [XtreamCategory] = []
-        var urls: [Int: URL] = [:], groups: Set<String> = [], pending: (String, [String: String])?
+        var urls: [Int: URL] = [:], groups: Set<String> = [], duplicateCounts: [String: Int] = [:], pending: (String, [String: String])?
         var guide: URL?
         for raw in text.split(whereSeparator: \.isNewline) {
             let line = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -83,9 +83,21 @@ struct M3UPlaylist: Codable, Sendable {
             } else if !line.hasPrefix("#"), !line.isEmpty, let (title, attributes) = pending {
                 pending = nil
                 guard let url = try? PlaylistCredentials.webURL(line) else { continue }
-                let id = stableID(url.absoluteString)
-                if urls[id] != nil { continue }
                 let group = attributes["group-title"].flatMap { $0.isEmpty ? nil : $0 } ?? "Live TV"
+                let baseID = stableID(url.absoluteString)
+                let id: Int
+                if urls[baseID] == nil {
+                    id = baseID
+                } else if keepDuplicates {
+                    let key = "\(baseID)|\(group)"
+                    let occurrence = duplicateCounts[key, default: 0] + 1
+                    duplicateCounts[key] = occurrence
+                    var candidate = stableID("\(baseID)#\(group)#\(occurrence)")
+                    while urls[candidate] != nil { candidate &+= 1 }
+                    id = candidate
+                } else {
+                    continue
+                }
                 let groupID = String(stableID(group))
                 if groups.insert(group).inserted { categories.append(XtreamCategory(categoryID: groupID, categoryName: group)) }
                 let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -97,8 +109,9 @@ struct M3UPlaylist: Codable, Sendable {
             }
         }
         guard !streams.isEmpty else { throw PlaylistError.empty }
+        let digest = XtreamPayloadDigest.of(data) + (keepDuplicates ? "|dup" : "")
         return Self(streams: streams, categories: categories, urls: urls, guide: guide,
-                    digest: XtreamPayloadDigest.of(data), bytes: data.count)
+                    digest: digest, bytes: data.count)
     }
 
     /// Titles and group names can change with the live event. The source URL,
@@ -188,12 +201,22 @@ enum PlaylistCache {
 
 actor PlaylistDownloads {
     static let shared = PlaylistDownloads()
-    private var pending: [UUID: Task<M3UPlaylist, Error>] = [:]
-    private var recent: [UUID: (Date, M3UPlaylist)] = [:]
+    private struct Key: Hashable {
+        let profileID: UUID
+        let keepDuplicates: Bool
+    }
+    private var pending: [Key: Task<M3UPlaylist, Error>] = [:]
+    private var recent: [Key: (Date, M3UPlaylist)] = [:]
 
-    func load(profileID: UUID, secret: String) async throws -> M3UPlaylist {
-        if let task = pending[profileID] { return try await task.value }
-        if let (date, value) = recent[profileID], Date().timeIntervalSince(date) < 2 { return value }
+    func invalidateAll() {
+        recent.removeAll()
+        PlaylistCache.clearMemory()
+    }
+
+    func load(profileID: UUID, secret: String, keepDuplicates: Bool = false) async throws -> M3UPlaylist {
+        let key = Key(profileID: profileID, keepDuplicates: keepDuplicates)
+        if let task = pending[key] { return try await task.value }
+        if let (date, value) = recent[key], Date().timeIntervalSince(date) < 2 { return value }
         let task = Task.detached(priority: .userInitiated) {
             let credentials = try PlaylistCredentials.read(secret)
             var request = URLRequest(url: credentials.playlist)
@@ -204,14 +227,14 @@ actor PlaylistDownloads {
             catch { throw PlaylistError.download }
             let (data, response) = download
             guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { throw PlaylistError.download }
-            let playlist = try M3UPlaylist.parse(data)
+            let playlist = try M3UPlaylist.parse(data, keepDuplicates: keepDuplicates)
             try PlaylistCache.write(playlist, profileID: profileID, secret: secret)
             return playlist
         }
-        pending[profileID] = task
-        defer { pending[profileID] = nil }
+        pending[key] = task
+        defer { pending[key] = nil }
         let result = try await task.value
-        recent[profileID] = (Date(), result)
+        recent[key] = (Date(), result)
         return result
     }
 }

@@ -59,6 +59,12 @@ struct XtreamStream: Codable, Identifiable, Hashable, Sendable {
     let streamIcon: String?
     let epgChannelID: String?
     let categoryID: String?
+    /// Additional category IDs reported by Xtream editors when a channel is
+    /// placed in multiple custom groups.
+    var categoryIDs: [String]? = nil
+    /// Original provider `stream_id` when a channel is duplicated across custom
+    /// groups so playback and catch-up still address the real upstream stream.
+    var sourceStreamID: Int? = nil
     /// The provider records this channel, so what it showed can be played
     /// again -- from the start of what is on now, or from a past programme.
     var tvArchive: Bool = false
@@ -66,6 +72,7 @@ struct XtreamStream: Codable, Identifiable, Hashable, Sendable {
     var archiveDays: Int = 0
 
     var id: Int { streamID }
+    var playbackStreamID: Int { sourceStreamID ?? streamID }
 
     /// Whether anything this channel showed can be played again.
     var hasCatchUp: Bool { tvArchive }
@@ -77,8 +84,25 @@ struct XtreamStream: Codable, Identifiable, Hashable, Sendable {
         case streamIcon = "stream_icon"
         case epgChannelID = "epg_channel_id"
         case categoryID = "category_id"
+        case categoryIDs = "category_ids"
+        case sourceStreamID = "source_stream_id"
         case tvArchive = "tv_archive"
         case archiveDays = "tv_archive_duration"
+    }
+}
+
+private struct LenientCategoryID: Decodable {
+    let value: String?
+    init(from decoder: Decoder) throws {
+        let single = try decoder.singleValueContainer()
+        if let string = try? single.decode(String.self) {
+            let trimmed = string.trimmingCharacters(in: .whitespacesAndNewlines)
+            value = trimmed.isEmpty ? nil : trimmed
+        } else if let int = try? single.decode(Int.self) {
+            value = String(int)
+        } else {
+            value = nil
+        }
     }
 }
 
@@ -97,6 +121,13 @@ extension XtreamStream {
         streamIcon = try values.decodeIfPresent(String.self, forKey: .streamIcon)
         epgChannelID = try values.decodeIfPresent(String.self, forKey: .epgChannelID)
         categoryID = try values.decodeIfPresent(String.self, forKey: .categoryID)
+        if let raw = try? values.decodeIfPresent([LenientCategoryID].self, forKey: .categoryIDs) {
+            let ids = raw.compactMap(\.value)
+            categoryIDs = ids.isEmpty ? nil : ids
+        } else {
+            categoryIDs = nil
+        }
+        sourceStreamID = try values.decodeIfPresent(Int.self, forKey: .sourceStreamID)
         if let flag = try? values.decode(Bool.self, forKey: .tvArchive) {
             tvArchive = flag
         } else {

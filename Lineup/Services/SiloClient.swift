@@ -372,6 +372,10 @@ struct SiloClient: MediaServerClient {
         try await catalog([.init(name: "source", value: "favorites"), .init(name: "type", value: "video")], limit: 100, pages: 10)
             .filter { $0.type == "Movie" || $0.type == "Series" }
     }
+    func watchlist() async throws -> [MediaItem] {
+        try await catalog([.init(name: "source", value: "watchlist"), .init(name: "type", value: "video")], limit: 100, pages: 10)
+            .filter { $0.type == "Movie" || $0.type == "Series" }
+    }
     func episodes(userID: String, seriesID: String) async throws -> [MediaItem] {
         let series = try await item(userID: userID, itemID: seriesID)
         do {
@@ -455,17 +459,12 @@ struct SiloClient: MediaServerClient {
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !requested.isEmpty, !term.isEmpty else { return [] }
 
+        // Match Silo's own app default scope ("video": movies and series).
+        // Requesting `video_with_episodes` forces Silo to bypass Meilisearch and
+        // fall back to PostgreSQL whenever the server's search index covers only
+        // movies and series.
         if requested.contains("Movie"), requested.contains("Series") {
-            if requested.contains("Episode"), try await transport.supportsCatalogEpisodeSearch() {
-                do {
-                    return try await searchCatalog(term, type: "video_with_episodes", accepted: requested)
-                } catch MediaIntegrationError.http(let status, _) where [400, 404, 422].contains(status) {
-                    // A legacy or partially upgraded server may advertise the newer
-                    // scope before its catalog accepts it.
-                    await transport.disableCatalogEpisodeSearch()
-                }
-            }
-            return try await searchCatalog(term, type: "video", accepted: requested)
+            return try await searchCatalog(term, type: "video", accepted: ["Movie", "Series"])
         }
 
         var result: [MediaItem] = []
@@ -517,7 +516,6 @@ actor SiloTransport {
     private let persist: (@Sendable (SiloCredential) async -> Void)?
     private var refreshTask: Task<SiloCredential, Error>?
     private var backoffUntil: Date?
-    private var catalogEpisodeSearch: Bool?
     init(http: MediaIntegrationHTTP, credential: SiloCredential, profileID: String?, deviceID: String,
          persist: (@Sendable (SiloCredential) async -> Void)?) {
         self.http = http; self.credential = credential; self.profileID = profileID; self.deviceID = deviceID; self.persist = persist
@@ -567,22 +565,6 @@ actor SiloTransport {
         let data = try await raw(path, method: method, query: query, body: body)
         return try JSONDecoder().decode(T.self, from: data)
     }
-    func supportsCatalogEpisodeSearch() async throws -> Bool {
-        if let catalogEpisodeSearch { return catalogEpisodeSearch }
-        struct Capabilities: Decodable { let video_with_episodes_scope: Bool? }
-        let supported: Bool
-        do {
-            let capability: Capabilities = try await get(["catalog", "search", "capabilities"])
-            supported = capability.video_with_episodes_scope == true
-        } catch MediaIntegrationError.http(let status, _) where [404, 405, 501].contains(status) {
-            supported = false
-        }
-        // A concurrent catalog query may already have rejected the broader scope.
-        catalogEpisodeSearch = catalogEpisodeSearch ?? supported
-        return catalogEpisodeSearch == true
-    }
-
-    func disableCatalogEpisodeSearch() { catalogEpisodeSearch = false }
 
     func mutate(_ path: [String], method: String, body: [String: Any]? = nil) async throws {
         _ = try await raw(path, method: method, body: body)

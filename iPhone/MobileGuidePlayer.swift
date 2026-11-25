@@ -9,6 +9,7 @@ import SwiftUI
 /// the next channel on this same controller, so the picture is swapped in
 /// place: no new surface, no new layout, and full screen stays full screen.
 struct MobileGuidePlayer: View {
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @ObservedObject var controller: MobilePlaybackController
     let stream: XtreamStream
     let program: CurrentProgram?
@@ -200,7 +201,7 @@ struct MobileGuidePlayer: View {
         }
         .onDisappear {
             hideControlsTask?.cancel()
-            MobileScreenLock.shared.unlock()
+            MobileScreenLock.shared.endPlayerSession()
         }
     }
 
@@ -212,7 +213,10 @@ struct MobileGuidePlayer: View {
             VStack(alignment: .leading, spacing: 8) {
             MobilePlayerHeader {
             HStack(spacing: 8) {
-                control("xmark", label: "Close player", action: onClose)
+                control("xmark", label: "Close player") {
+                    MobileScreenLock.shared.endPlayerSession()
+                    onClose()
+                }
                 Spacer(minLength: 8)
                 if !expanded, let onToggleStats {
                     control(statsShown ? "chart.bar.fill" : "chart.bar", label: statsShown ? "Hide stats" : "Show stats") {
@@ -225,6 +229,13 @@ struct MobileGuidePlayer: View {
                         showControls()
                         onChooseChannel()
                     }
+                }
+                let landscape = verticalSizeClass == .compact
+                control(landscape ? "rotate.left" : "rotate.right",
+                        label: landscape ? "Switch to portrait" : "Switch to landscape") {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    showControls()
+                    MobileScreenLock.shared.toggleLandscape()
                 }
                 // The lock is for a picture that fills the screen; over the
                 // guide there is the guide itself to touch.
@@ -245,6 +256,7 @@ struct MobileGuidePlayer: View {
                     control(expanded ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
                             label: expanded ? "Return to guide" : "Expand player") {
                         showControls()
+                        if expanded { MobileScreenLock.shared.endPlayerSession() }
                         onExpand()
                     }
                 }
