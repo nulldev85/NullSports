@@ -255,6 +255,7 @@ final class SiloAudiobookTests: XCTestCase {
                 XCTAssertEqual(items[0]["media_item_id"] as? String, "book:1")
                 XCTAssertEqual(items[0]["position_ms"] as? Int, 1_234_500)
                 XCTAssertEqual(items[0]["duration_ms"] as? Int, 58_000_000)
+                XCTAssertEqual(items[0]["force_overwrite"] as? Bool, true)
                 return .json(#"{"items":[],"summary":{"total":1,"succeeded":1,"failed":0}}"#)
             default:
                 throw URLError(.badURL)
@@ -276,6 +277,64 @@ final class SiloAudiobookTests: XCTestCase {
         XCTAssertEqual(groups.first?.itemCount, 3)
 
         try await client.syncAudiobookProgress(contentID: "book:1", positionSeconds: 1234.5, durationSeconds: 58000)
+    }
+
+    func testAudiobookLibraryHomeHydratesMultipleInProgressBooksAndPeopleSearch() async throws {
+        let network = stubSession()
+        defer { network.invalidateAndCancel() }
+        let client = try SiloClient(
+            address: "https://silo-audiobook.test",
+            credential: .init(accessToken: "fixture-token"),
+            profileID: "profile:1",
+            deviceID: "fixture-device",
+            session: network
+        )
+
+        SiloAudiobookStubProtocol.install { request in
+            let path = request.url?.path ?? ""
+            switch path {
+            case "/api/v2/library/lib-audio/sections":
+                // Simulate Silo's single-item featured Continue Listening hero.
+                return .json("""
+                {"sections":[
+                  {"id":"sec-cl","title":"Continue Listening","items":[
+                    {"content_id":"book:2","type":"audiobook","title":"Book Two","duration_seconds":3600,"position_seconds":600}
+                  ],"total_count":1}
+                ]}
+                """)
+            case "/api/v2/progress":
+                return .json("""
+                {"items":[
+                  {"media_item_id":"book:2","position_seconds":600,"duration_seconds":3600,"completed":false,"updated_at":"2026-11-25T21:05:00.000Z"},
+                  {"media_item_id":"book:1","position_seconds":1200,"duration_seconds":7200,"completed":false,"updated_at":"2026-11-25T21:00:00.000Z"}
+                ]}
+                """)
+            case "/api/v2/catalog/items/book:1":
+                return .json(#"{"content_id":"book:1","type":"audiobook","title":"Book One","duration_seconds":7200}"#)
+            case "/api/v2/catalog/people":
+                return .json(#"{"items":[{"id":"p:1","name":"Frank Herbert","photo_url":"/api/v2/art/fh.jpg"}]}"#)
+            default:
+                throw URLError(.badURL)
+            }
+        }
+
+        let audioLib = MediaItem(
+            id: "silo-audiobook-library:lib-audio",
+            name: "Audiobooks",
+            type: "CollectionFolder",
+            overview: nil,
+            productionYear: nil,
+            primaryImageAspectRatio: 1.0,
+            childCount: nil
+        )
+        let home = try await client.serverLibraryHome(userID: "u", library: audioLib)
+        let cl = try XCTUnwrap(home.rows.first(where: { $0.title == "Continue Listening" }))
+        XCTAssertEqual(cl.items.map(\.id), ["book:2", "book:1"])
+        XCTAssertEqual(cl.items[1].userData?.playedPercentage ?? 0, 100 * 1200 / 7200.0, accuracy: 0.01)
+
+        let people = await client.searchPeople(query: "Frank")
+        XCTAssertEqual(people.map(\.name), ["Frank Herbert"])
+        XCTAssertEqual(people.first?.photoURL?.path, "/api/v2/art/fh.jpg")
     }
 
     @MainActor

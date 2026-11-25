@@ -645,9 +645,12 @@ extension SiloClient: ServerLibraryBrowsing {
 
     func serverLibraryHome(userID: String, library: MediaItem) async throws -> ServerLibraryHome {
         guard let id = Self.libraryID(library) else { return ServerLibraryHome() }
-        let answer: SiloSections = try await transport.get(["library", id, "sections"],
+        let isAudio = Self.isAudiobookLibrary(library)
+        async let sectionsTask: SiloSections = transport.get(["library", id, "sections"],
             query: [.init(name: "poster_width", value: "500")])
+        let answer = try await sectionsTask
         var home = ServerLibraryHome()
+        var existingByID: [String: MediaItem] = [:]
         for section in answer.sections {
             let titles = section.items ?? []
             for title in titles { if let badges = title.badges { home.badges[title.content_id] = badges } }
@@ -655,10 +658,36 @@ extension SiloClient: ServerLibraryBrowsing {
                 ServerLibraryCollection(item: Self.collectionItem(card, http: http, library: id), detail: nil)
             }
             let items = titles.map { $0.media(http: http) }
+            for item in items where existingByID[item.id] == nil { existingByID[item.id] = item }
             guard !items.isEmpty || !collections.isEmpty else { continue }
             home.rows.append(ServerLibraryRow(id: section.id, title: section.title, items: items,
                                               collections: collections, source: .section(section.id),
                                               total: section.total_count))
+        }
+        // Silo marks an audiobook library's Continue Listening section as a
+        // featured single-book hero on some servers. Hydrate all in-progress
+        // audiobooks from `/api/v2/progress` so every started book remains in
+        // Continue Listening simultaneously.
+        if isAudio {
+            let activeBooks = await inProgressAudiobooks(libraryID: id, existing: existingByID)
+            if !activeBooks.isEmpty {
+                if let idx = home.rows.firstIndex(where: {
+                    let lower = $0.title.lowercased()
+                    return lower.contains("continue") || lower.contains("now listening")
+                }) {
+                    var merged = activeBooks
+                    let seen = Set(merged.map(\.id))
+                    merged += home.rows[idx].items.filter { !seen.contains($0.id) }
+                    home.rows[idx].items = merged
+                    home.rows[idx].total = merged.count
+                } else {
+                    home.rows.insert(
+                        ServerLibraryRow(id: "audiobook-continue-listening", title: "Continue Listening",
+                                         items: activeBooks, total: activeBooks.count),
+                        at: 0
+                    )
+                }
+            }
         }
         return home
     }

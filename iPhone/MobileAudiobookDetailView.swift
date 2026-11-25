@@ -251,94 +251,101 @@ struct MobileAudiobookDetailView: View {
     private var actionCluster: some View {
         VStack(spacing: 12) {
             if loading && detail == nil {
-                HStack(spacing: 10) {
-                    ProgressView().tint(.white)
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small).tint(LineupPresentationStyle.text)
                     Text("Loading audiobook…")
-                        .font(.inter(15, .semibold))
-                        .foregroundStyle(Color.white.opacity(0.75))
+                        .font(.inter(14, .semibold))
+                        .foregroundStyle(LineupPresentationStyle.secondary)
                 }
-                .frame(maxWidth: .infinity)
-                .frame(height: 54)
-                .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .padding(.horizontal, 18)
+                .frame(height: 46)
+                .background(LineupPresentationStyle.row, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .strokeBorder(LineupPresentationStyle.border, lineWidth: 0.75)
+                )
             } else {
-                Button {
-                    startListening(startAt: nil)
-                } label: {
-                    HStack(spacing: 10) {
-                        Image(systemName: primaryButtonIcon)
-                            .font(.system(size: 18, weight: .bold))
-                        VStack(alignment: .leading, spacing: 1) {
+                // Sleek centered action row matching MediaDetailScreen's compact controls.
+                HStack(spacing: 8) {
+                    Button {
+                        startListening(startAt: nil)
+                    } label: {
+                        HStack(spacing: 7) {
+                            Image(systemName: primaryButtonIcon)
+                                .font(.system(size: 15, weight: .bold))
                             Text(primaryButtonTitle)
-                                .font(.inter(16, .heavy))
-                            if let sub = primaryButtonSubtitle {
-                                Text(sub)
-                                    .font(.inter(12, .semibold))
-                                    .opacity(0.84)
-                            }
+                                .font(.inter(15, .heavy))
+                                .lineLimit(1)
                         }
-                        Spacer(minLength: 4)
-                        if effectiveProgress > 0 && effectiveProgress < 1 {
-                            Text("\(Int((effectiveProgress * 100).rounded()))%")
-                                .font(.interDigits(13, .bold))
-                                .padding(.horizontal, 9)
-                                .padding(.vertical, 4)
-                                .background(Color.black.opacity(0.22), in: Capsule())
-                        }
+                        .padding(.horizontal, 18)
+                        .frame(height: 46)
                     }
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 18)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 58)
-                    .background(LineupStyle.highlight, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                }
-                .buttonStyle(.plain)
-                .disabled(detail == nil || (detail?.parts.isEmpty ?? true))
+                    .buttonStyle(MobileLibraryDetailButtonStyle(selected: true))
+                    .disabled(detail == nil || (detail?.parts.isEmpty ?? true))
 
-                if effectiveProgress > 0 && effectiveProgress < 1 {
-                    GeometryReader { geo in
-                        ZStack(alignment: .leading) {
-                            Capsule().fill(Color.white.opacity(0.10))
-                            Capsule()
-                                .fill(LineupStyle.highlight)
-                                .frame(width: max(6, geo.size.width * effectiveProgress))
-                        }
-                    }
-                    .frame(height: 4)
-                    .padding(.horizontal, 4)
-                }
-
-                // Secondary quick actions
-                HStack(spacing: 10) {
                     if effectiveResumeSeconds > 15 {
-                        quickActionButton(title: "Start Over", symbol: "arrow.counterclockwise") {
+                        compactIconButton("arrow.counterclockwise", label: "Start Over") {
                             startListening(startAt: 0)
                         }
                     }
-                    quickActionButton(
-                        title: isFavorite ? "Favorited" : "Favorite",
-                        symbol: isFavorite ? "heart.fill" : "heart",
-                        active: isFavorite
+
+                    compactIconButton(
+                        isFavorite ? "heart.fill" : "heart",
+                        label: isFavorite ? "Remove from Favorites" : "Add to Favorites",
+                        selected: isFavorite
                     ) {
                         Task { await toggleFavorite() }
                     }
-                    quickActionButton(
-                        title: inWatchlist ? "In List" : "Watchlist",
-                        symbol: inWatchlist ? "bookmark.fill" : "bookmark",
-                        active: inWatchlist
-                    ) {
-                        Task { await toggleWatchlist() }
-                    }
-                    quickActionButton(
-                        title: isPlayed ? "Finished" : "Mark Done",
-                        symbol: isPlayed ? "checkmark.circle.fill" : "checkmark.circle",
-                        active: isPlayed
+
+                    compactIconButton(
+                        isPlayed ? "checkmark.circle.fill" : "checkmark.circle",
+                        label: isPlayed ? "Mark Unfinished" : "Mark Finished",
+                        selected: isPlayed
                     ) {
                         Task { await togglePlayed() }
                     }
+
+                    compactIconButton(
+                        inWatchlist ? "bookmark.fill" : "bookmark",
+                        label: inWatchlist ? "Remove from Watchlist" : "Add to Watchlist",
+                        selected: inWatchlist
+                    ) {
+                        Task { await toggleWatchlist() }
+                    }
                 }
                 .disabled(savingState)
+
+                if effectiveProgress > 0 && effectiveProgress < 1 {
+                    VStack(spacing: 6) {
+                        HStack(spacing: 6) {
+                            Text("\(Int((effectiveProgress * 100).rounded()))% listened")
+                                .font(.interDigits(12, .semibold))
+                                .foregroundStyle(LineupPresentationStyle.text)
+                            if let sub = primaryButtonSubtitle {
+                                Text("·")
+                                    .foregroundStyle(LineupPresentationStyle.secondary)
+                                Text(sub)
+                                    .font(.inter(12, .medium))
+                                    .foregroundStyle(LineupPresentationStyle.secondary)
+                                    .lineLimit(1)
+                            }
+                        }
+                        GeometryReader { geo in
+                            ZStack(alignment: .leading) {
+                                Capsule().fill(Color.white.opacity(0.10))
+                                Capsule()
+                                    .fill(LineupStyle.highlight)
+                                    .frame(width: max(6, geo.size.width * effectiveProgress))
+                            }
+                        }
+                        .frame(height: 3.5)
+                        .frame(maxWidth: 240)
+                    }
+                    .padding(.top, 2)
+                }
             }
         }
+        .frame(maxWidth: .infinity, alignment: .center)
     }
 
     private var primaryButtonIcon: String {
@@ -348,11 +355,11 @@ struct MobileAudiobookDetailView: View {
 
     private var primaryButtonTitle: String {
         if isCurrentActiveBook {
-            return audiobookPlayer.isPlaying ? "Now Listening — Open Player" : "Resume Listening"
+            return audiobookPlayer.isPlaying ? "Now Playing" : "Resume"
         }
-        if effectiveResumeSeconds > 15 && !isPlayed { return "Resume Listening" }
+        if effectiveResumeSeconds > 15 && !isPlayed { return "Resume" }
         if isPlayed { return "Listen Again" }
-        return "Listen Now"
+        return "Listen"
     }
 
     private var primaryButtonSubtitle: String? {
@@ -365,26 +372,16 @@ struct MobileAudiobookDetailView: View {
         return nil
     }
 
-    private func quickActionButton(title: String, symbol: String, active: Bool = false, action: @escaping () -> Void) -> some View {
+    private func compactIconButton(_ symbol: String, label: String, selected: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            VStack(spacing: 5) {
-                Image(systemName: symbol)
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(active ? LineupStyle.highlight : Color.white.opacity(0.86))
-                Text(title)
-                    .font(.inter(11, .semibold))
-                    .foregroundStyle(active ? .white : Color.white.opacity(0.66))
-                    .lineLimit(1)
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 10)
-            .background(Color.white.opacity(active ? 0.12 : 0.065), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 13, style: .continuous)
-                    .strokeBorder(active ? LineupStyle.highlight.opacity(0.45) : Color.white.opacity(0.08), lineWidth: 0.75)
-            )
+            Image(systemName: symbol)
+                .font(.system(size: 18, weight: .semibold))
+                .symbolRenderingMode(.monochrome)
+                .frame(width: 46, height: 46)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(MobileLibraryDetailButtonStyle(selected: selected))
+        .accessibilityLabel(label)
+        .accessibilityAddTraits(selected ? [.isSelected] : [])
     }
 
     // MARK: - Synopsis
@@ -473,7 +470,7 @@ struct MobileAudiobookDetailView: View {
                 }
             }
 
-            VStack(spacing: 0) {
+            LazyVStack(spacing: 0) {
                 ForEach(visible) { chapter in
                     let isCurrent = activeChapter?.id == chapter.id && (effectiveResumeSeconds > 0 || isCurrentActiveBook)
                     let isDone = chapter.endSeconds <= effectiveResumeSeconds && effectiveResumeSeconds > 0
@@ -494,7 +491,7 @@ struct MobileAudiobookDetailView: View {
                                 } else {
                                     Text("\(chapter.index + 1)")
                                         .font(.interDigits(12.5, .semibold))
-                                        .foregroundStyle(LineupPanelStyle.quiet)
+                                        .foregroundStyle(LineupPresentationStyle.secondary)
                                 }
                             }
                             .frame(width: 24)
@@ -502,38 +499,35 @@ struct MobileAudiobookDetailView: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(chapter.title)
                                     .font(.inter(14.5, isCurrent ? .bold : .medium))
-                                    .foregroundStyle(isCurrent ? .white : Color.white.opacity(isDone ? 0.56 : 0.88))
+                                    .foregroundStyle(isCurrent ? .white : LineupPresentationStyle.text.opacity(isDone ? 0.65 : 1))
                                     .lineLimit(2)
                                 Text("Starts at \(SiloAudiobookTimeline.formatClock(chapter.startSeconds))")
                                     .font(.interDigits(11.5, .medium))
-                                    .foregroundStyle(LineupPanelStyle.quiet)
+                                    .foregroundStyle(LineupPresentationStyle.secondary)
                             }
 
                             Spacer(minLength: 8)
 
                             Text(SiloAudiobookTimeline.formatClock(chapter.durationSeconds))
                                 .font(.interDigits(12.5, .semibold))
-                                .foregroundStyle(isCurrent ? LineupStyle.highlight : LineupPanelStyle.quiet)
+                                .foregroundStyle(isCurrent ? LineupStyle.highlight : LineupPresentationStyle.secondary)
                         }
                         .padding(.horizontal, 14)
                         .padding(.vertical, 12)
-                        .background(isCurrent ? LineupStyle.highlight.opacity(0.11) : Color.clear)
+                        .background(isCurrent ? LineupPresentationStyle.selection(LineupStyle.highlight) : Color.clear)
                         .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(MobileCardButtonStyle())
 
                     if chapter.id != visible.last?.id {
-                        Divider()
-                            .overlay(Color.white.opacity(0.06))
+                        Rectangle()
+                            .fill(LineupPresentationStyle.divider)
+                            .frame(height: 1)
                             .padding(.leading, 50)
                     }
                 }
             }
-            .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.08), lineWidth: 0.75)
-            )
+            .lineupPresentationSurface(RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
     }
 

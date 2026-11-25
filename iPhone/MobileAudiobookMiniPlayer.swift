@@ -94,12 +94,12 @@ struct MobileAudiobookMiniPlayer: View {
             .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
             .background {
                 RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .fill(Color(red: 0.11, green: 0.115, blue: 0.145).opacity(liquidGlass ? 0.88 : 0.96))
-                    .shadow(color: .black.opacity(0.45), radius: 14, y: 6)
+                    .fill(LineupPresentationStyle.card.opacity(liquidGlass ? 0.90 : 0.97))
+                    .shadow(color: .black.opacity(0.42), radius: 14, y: 6)
             }
             .overlay(
                 RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.75)
+                    .strokeBorder(LineupPresentationStyle.border, lineWidth: 0.85)
             )
             .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
             .onTapGesture {

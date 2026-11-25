@@ -128,6 +128,26 @@ private struct SiloAudiobookGroupsPageWire: Decodable, Sendable {
     let items: [SiloAudiobookGroupWire]
 }
 
+private struct SiloProgressEntryWire: Decodable, Sendable {
+    let media_item_id: String
+    let position_seconds: Double
+    let duration_seconds: Double
+    let completed: Bool
+    let updated_at: String?
+}
+
+private struct SiloPeopleSearchItemWire: Decodable, Sendable {
+    let id: String
+    let name: String
+    let photo_url: String?
+}
+
+struct SiloSearchPerson: Identifiable, Hashable, Sendable {
+    let id: String
+    let name: String
+    let photoURL: URL?
+}
+
 extension SiloClient {
     /// Fetches complete audiobook metadata, stitched multi-part files, flattened chapters,
     /// and the acting profile's current resume position directly from Silo v2.
@@ -331,7 +351,8 @@ extension SiloClient {
     }
 
     /// Syncs the client-owned global audiobook timeline back to Silo via `/api/v2/sync/progress`.
-    /// Required for multi-part audiobooks (and works cleanly for single-file audiobooks too).
+    /// Sends `force_overwrite: true` (matching Silo's own web player) so every
+    /// started audiobook is persisted immediately regardless of min-resume percentage.
     func syncAudiobookProgress(contentID: String, positionSeconds: Double, durationSeconds: Double) async throws {
         let safePos = max(0, positionSeconds.isFinite ? positionSeconds : 0)
         let safeDur = max(0, durationSeconds.isFinite ? durationSeconds : 0)
@@ -340,8 +361,111 @@ extension SiloClient {
         let item: [String: Any] = [
             "media_item_id": contentID,
             "position_ms": posMs,
-            "duration_ms": durMs
+            "duration_ms": durMs,
+            "force_overwrite": true
         ]
         try await transport.mutate(["sync", "progress"], method: "POST", body: ["items": [item]])
+    }
+
+    /// Fetches all in-progress audiobooks in a Silo audiobook library via
+    /// `GET /api/v2/progress?status=in_progress&library_id=...`, hydrating full
+    /// item cards so Continue Listening tracks every active audiobook, not only
+    /// Silo's single featured "Now Listening" hero entry.
+    func inProgressAudiobooks(libraryID: String, existing: [String: MediaItem] = [:]) async -> [MediaItem] {
+        guard let page: SiloPage<SiloProgressEntryWire> = try? await transport.get(
+            ["progress"],
+            query: [
+                .init(name: "status", value: "in_progress"),
+                .init(name: "library_id", value: libraryID),
+                .init(name: "limit", value: "20")
+            ]
+        ) else {
+            return []
+        }
+
+        let entries = page.items.filter { !$0.completed && $0.position_seconds > 0 }
+        guard !entries.isEmpty else { return [] }
+
+        // Resolve any in-progress items not already returned by the sections endpoint.
+        let missing = entries.filter { existing[$0.media_item_id] == nil }
+        var fetched: [String: MediaItem] = [:]
+        if !missing.isEmpty {
+            fetched = await withTaskGroup(of: (String, MediaItem?).self) { group in
+                for entry in missing.prefix(15) {
+                    let id = entry.media_item_id
+                    group.addTask {
+                        let title: SiloTitle? = try? await self.transport.get(
+                            ["catalog", "items", id],
+                            query: [.init(name: "poster_width", value: "500")]
+                        )
+                        return (id, title?.media(http: self.http))
+                    }
+                }
+                var map: [String: MediaItem] = [:]
+                for await (id, item) in group {
+                    if let item { map[id] = item }
+                }
+                return map
+            }
+        }
+
+        var result: [MediaItem] = []
+        var seen: Set<String> = []
+        for entry in entries where seen.insert(entry.media_item_id).inserted {
+            guard let base = existing[entry.media_item_id] ?? fetched[entry.media_item_id] else { continue }
+            let duration = entry.duration_seconds > 0
+                ? entry.duration_seconds
+                : (base.runTimeTicks.map { Double($0) / 10_000_000 } ?? 0)
+            let pct = SiloTitle.fraction(entry.position_seconds, duration: duration)
+            let updated = MediaItem(
+                id: base.id,
+                name: base.name,
+                type: base.isAudiobook ? "Audiobook" : base.type,
+                overview: base.overview,
+                productionYear: base.productionYear,
+                primaryImageAspectRatio: base.isAudiobook ? 1.0 : base.primaryImageAspectRatio,
+                childCount: base.childCount,
+                genres: base.genres,
+                officialRating: base.officialRating,
+                communityRating: base.communityRating,
+                criticRating: base.criticRating,
+                runTimeTicks: base.runTimeTicks ?? SiloTitle.ticks(duration),
+                premiereDate: base.premiereDate,
+                indexNumber: base.indexNumber,
+                parentIndexNumber: base.parentIndexNumber,
+                seriesName: base.seriesName,
+                seriesID: base.seriesID,
+                userData: MediaUserData(
+                    played: false,
+                    isFavorite: base.userData?.isFavorite,
+                    playedPercentage: pct ?? base.userData?.playedPercentage
+                ),
+                posterURL: base.posterURL,
+                backdropURL: base.backdropURL,
+                logoArtworkURL: base.logoArtworkURL,
+                serverID: base.serverID
+            )
+            result.append(updated)
+        }
+        return result
+    }
+
+    /// Searches people (actors, directors, authors, narrators) on this Silo server.
+    func searchPeople(query: String, limit: Int = 20) async -> [SiloSearchPerson] {
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !term.isEmpty else { return [] }
+        guard let page: SiloPage<SiloPeopleSearchItemWire> = try? await transport.get(
+            ["catalog", "people"],
+            query: [
+                .init(name: "q", value: term),
+                .init(name: "limit", value: String(min(50, max(1, limit)))),
+                .init(name: "photo_width", value: "300")
+            ]
+        ) else {
+            return []
+        }
+        return page.items.map {
+            SiloSearchPerson(id: $0.id, name: $0.name, photoURL: http.resolvedURL($0.photo_url))
+        }
     }
 }

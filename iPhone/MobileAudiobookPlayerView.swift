@@ -108,29 +108,25 @@ struct MobileAudiobookPlayerView: View {
                     }
                 }
         )
-        .sheet(isPresented: $showChapters) {
+        .lineupSheet(isPresented: $showChapters) {
             MobileAudiobookChaptersSheet(player: player)
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
-                .preferredColorScheme(.dark)
         }
-        .sheet(isPresented: $showSpeed) {
+        .lineupSheet(isPresented: $showSpeed) {
             MobileAudiobookSpeedSheet(player: player)
-                .presentationDetents([.height(340), .medium])
+                .presentationDetents([.height(350), .medium])
                 .presentationDragIndicator(.visible)
-                .preferredColorScheme(.dark)
         }
-        .sheet(isPresented: $showSleep) {
+        .lineupSheet(isPresented: $showSleep) {
             MobileAudiobookSleepSheet(player: player)
-                .presentationDetents([.height(380), .medium])
+                .presentationDetents([.height(440), .medium])
                 .presentationDragIndicator(.visible)
-                .preferredColorScheme(.dark)
         }
-        .sheet(isPresented: $showBookmarks) {
+        .lineupSheet(isPresented: $showBookmarks) {
             MobileAudiobookBookmarksSheet(player: player)
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
-                .preferredColorScheme(.dark)
         }
         .preferredColorScheme(.dark)
     }
@@ -140,27 +136,30 @@ struct MobileAudiobookPlayerView: View {
     private var ambientBackdrop: some View {
         GeometryReader { geo in
             ZStack {
-                Color(red: 0.055, green: 0.058, blue: 0.075)
+                LineupPresentationStyle.ground
                 if let art = player.artworkImage {
                     Image(uiImage: art)
                         .resizable()
                         .scaledToFill()
                         .frame(width: geo.size.width, height: geo.size.height)
                         .blur(radius: 68, opaque: true)
-                        .saturation(1.35)
-                        .opacity(0.48)
+                        .saturation(1.38)
+                        .opacity(0.52)
                         .clipped()
+                        .id(book?.contentID ?? "")
+                        .transition(.opacity)
                 }
                 LinearGradient(
                     stops: [
-                        .init(color: Color.black.opacity(0.32), location: 0.0),
-                        .init(color: Color.black.opacity(0.62), location: 0.55),
-                        .init(color: Color.black.opacity(0.92), location: 1.0)
+                        .init(color: Color.black.opacity(0.28), location: 0.0),
+                        .init(color: Color.black.opacity(0.58), location: 0.52),
+                        .init(color: LineupPresentationStyle.ground.opacity(0.95), location: 1.0)
                     ],
                     startPoint: .top,
                     endPoint: .bottom
                 )
             }
+            .animation(.easeInOut(duration: 0.45), value: player.artworkImage != nil)
         }
         .ignoresSafeArea()
     }
@@ -560,12 +559,16 @@ struct MobileAudiobookPlayerView: View {
                     .frame(width: 24, height: 24)
                 Text("AirPlay")
                     .font(.inter(10.5, .semibold))
-                    .foregroundStyle(Color.white.opacity(0.72))
+                    .foregroundStyle(LineupPresentationStyle.text.opacity(0.86))
                     .lineLimit(1)
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 9)
-            .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .background(LineupPresentationStyle.card.opacity(0.76), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(LineupPresentationStyle.border, lineWidth: 0.8)
+            )
         }
     }
 
@@ -574,22 +577,25 @@ struct MobileAudiobookPlayerView: View {
             VStack(spacing: 4) {
                 Image(systemName: symbol)
                     .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(active ? LineupStyle.highlight : Color.white.opacity(disabled ? 0.3 : 0.88))
+                    .foregroundStyle(active ? LineupStyle.highlight : LineupPresentationStyle.text.opacity(disabled ? 0.35 : 0.96))
                     .frame(height: 24)
                 Text(title)
                     .font(.interDigits(10.5, .semibold))
-                    .foregroundStyle(active ? .white : Color.white.opacity(disabled ? 0.3 : 0.72))
+                    .foregroundStyle(active ? .white : LineupPresentationStyle.text.opacity(disabled ? 0.35 : 0.84))
                     .lineLimit(1)
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 9)
-            .background(Color.white.opacity(active ? 0.14 : 0.08), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .background(
+                active ? LineupPresentationStyle.selection(LineupStyle.highlight) : LineupPresentationStyle.card.opacity(0.76),
+                in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+            )
             .overlay(
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .strokeBorder(active ? LineupStyle.highlight.opacity(0.5) : Color.clear, lineWidth: 1)
+                    .strokeBorder(active ? LineupStyle.highlight.opacity(0.45) : LineupPresentationStyle.border, lineWidth: 0.85)
             )
         }
-        .buttonStyle(.plain)
+        .buttonStyle(MobileCardButtonStyle())
         .disabled(disabled)
     }
 
@@ -635,85 +641,100 @@ private struct AudiobookAirPlayButton: UIViewRepresentable {
     func updateUIView(_ uiView: AVRoutePickerView, context: Context) {}
 }
 
-// MARK: - Chapters Sheet
+// MARK: - Chapters Sheet (Lineup-native smooth LazyVStack)
 
 private struct MobileAudiobookChaptersSheet: View {
     let player: MobileAudiobookPlayer
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        NavigationStack {
+        VStack(spacing: 0) {
+            sheetTopBar(
+                title: "Chapters",
+                symbol: "list.bullet",
+                detail: "\(player.chapters.count) chapters"
+            ) { dismiss() }
+
             ScrollViewReader { proxy in
-                List {
-                    ForEach(player.chapters) { chapter in
-                        let isCurrent = player.currentChapter?.id == chapter.id
-                        let isDone = chapter.endSeconds <= player.currentTime && !isCurrent
-                        Button {
-                            player.jumpToChapter(chapter)
-                            dismiss()
-                        } label: {
-                            HStack(spacing: 12) {
-                                ZStack {
-                                    if isCurrent {
-                                        Image(systemName: player.isPlaying ? "waveform" : "play.fill")
-                                            .font(.system(size: 13, weight: .bold))
-                                            .foregroundStyle(LineupStyle.highlight)
-                                    } else if isDone {
-                                        Image(systemName: "checkmark")
-                                            .font(.system(size: 11, weight: .bold))
-                                            .foregroundStyle(Color(red: 0.20, green: 0.86, blue: 0.48))
-                                    } else {
-                                        Text("\(chapter.index + 1)")
-                                            .font(.interDigits(12.5, .semibold))
-                                            .foregroundStyle(LineupPanelStyle.quiet)
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(player.chapters) { chapter in
+                            let isCurrent = player.currentChapter?.id == chapter.id
+                            let isDone = chapter.endSeconds <= player.currentTime && !isCurrent
+                            Button {
+                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                player.jumpToChapter(chapter)
+                                dismiss()
+                            } label: {
+                                HStack(spacing: 12) {
+                                    ZStack {
+                                        if isCurrent {
+                                            Image(systemName: player.isPlaying ? "waveform" : "play.fill")
+                                                .font(.system(size: 13, weight: .bold))
+                                                .foregroundStyle(LineupStyle.highlight)
+                                        } else if isDone {
+                                            Image(systemName: "checkmark")
+                                                .font(.system(size: 11, weight: .bold))
+                                                .foregroundStyle(Color(red: 0.20, green: 0.86, blue: 0.48))
+                                        } else {
+                                            Text("\(chapter.index + 1)")
+                                                .font(.interDigits(12.5, .semibold))
+                                                .foregroundStyle(LineupPresentationStyle.secondary)
+                                        }
                                     }
+                                    .frame(width: 26)
+
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(chapter.title)
+                                            .font(.inter(15, isCurrent ? .bold : .medium))
+                                            .foregroundStyle(isCurrent ? .white : LineupPresentationStyle.text.opacity(isDone ? 0.6 : 1))
+                                            .lineLimit(2)
+                                        Text("Starts at \(SiloAudiobookTimeline.formatClock(chapter.startSeconds))")
+                                            .font(.interDigits(12, .medium))
+                                            .foregroundStyle(LineupPresentationStyle.secondary)
+                                    }
+
+                                    Spacer(minLength: 8)
+
+                                    Text(SiloAudiobookTimeline.formatClock(chapter.durationSeconds))
+                                        .font(.interDigits(13, .semibold))
+                                        .foregroundStyle(isCurrent ? LineupStyle.highlight : LineupPresentationStyle.secondary)
                                 }
-                                .frame(width: 24)
-
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text(chapter.title)
-                                        .font(.inter(15, isCurrent ? .bold : .medium))
-                                        .foregroundStyle(isCurrent ? .white : Color.white.opacity(isDone ? 0.55 : 0.90))
-                                        .lineLimit(2)
-                                    Text("Starts at \(SiloAudiobookTimeline.formatClock(chapter.startSeconds))")
-                                        .font(.interDigits(12, .medium))
-                                        .foregroundStyle(LineupPanelStyle.quiet)
-                                }
-
-                                Spacer()
-
-                                Text(SiloAudiobookTimeline.formatClock(chapter.durationSeconds))
-                                    .font(.interDigits(13, .semibold))
-                                    .foregroundStyle(isCurrent ? LineupStyle.highlight : LineupPanelStyle.quiet)
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 13)
+                                .background(isCurrent ? LineupPresentationStyle.selection(LineupStyle.highlight) : Color.clear)
+                                .contentShape(Rectangle())
                             }
-                            .padding(.vertical, 4)
+                            .buttonStyle(MobileCardButtonStyle())
+                            .id(chapter.id)
+
+                            if chapter.id != player.chapters.last?.id {
+                                Rectangle()
+                                    .fill(LineupPresentationStyle.divider)
+                                    .frame(height: 1)
+                                    .padding(.leading, 54)
+                            }
                         }
-                        .listRowBackground(isCurrent ? LineupStyle.highlight.opacity(0.14) : Color.white.opacity(0.04))
-                        .id(chapter.id)
                     }
+                    .lineupPresentationSurface(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 28)
                 }
-                .listStyle(.insetGrouped)
-                .scrollContentBackground(.hidden)
-                .background(LineupStyle.background)
+                .scrollIndicators(.hidden)
                 .onAppear {
                     if let currentID = player.currentChapter?.id {
-                        proxy.scrollTo(currentID, anchor: .center)
+                        DispatchQueue.main.async {
+                            proxy.scrollTo(currentID, anchor: .center)
+                        }
                     }
-                }
-            }
-            .navigationTitle("Chapters (\(player.chapters.count))")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Done") { dismiss() }
-                        .font(.inter(15, .bold))
                 }
             }
         }
+        .background(LineupPresentationStyle.ground.ignoresSafeArea())
     }
 }
 
-// MARK: - Playback Speed Sheet
+// MARK: - Playback Speed Sheet (Lineup-native)
 
 private struct MobileAudiobookSpeedSheet: View {
     let player: MobileAudiobookPlayer
@@ -722,83 +743,82 @@ private struct MobileAudiobookSpeedSheet: View {
     private let columns = Array(repeating: GridItem(.flexible(), spacing: 10), count: 5)
 
     var body: some View {
-        NavigationStack {
-            VStack(spacing: 22) {
-                VStack(spacing: 6) {
-                    Text(String(format: "%.2f×", player.rate))
-                        .font(.interDigits(36, .black))
-                        .foregroundStyle(.white)
-                    Text(SiloAudiobookTimeline.formatRemaining(player.bookRemainingSeconds, rate: player.rate) + " at this speed")
-                        .font(.inter(13.5, .medium))
-                        .foregroundStyle(LineupPanelStyle.quiet)
+        VStack(spacing: 18) {
+            sheetTopBar(
+                title: "Playback Speed",
+                symbol: "gauge.with.needle",
+                detail: SiloAudiobookTimeline.formatRemaining(player.bookRemainingSeconds, rate: player.rate) + " at this speed"
+            ) { dismiss() }
+
+            Text(String(format: "%.2f×", player.rate))
+                .font(.interDigits(36, .black))
+                .foregroundStyle(.white)
+
+            HStack(spacing: 14) {
+                Button {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    player.setRate(player.rate - 0.05)
+                } label: {
+                    Image(systemName: "minus")
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundStyle(LineupPresentationStyle.text)
+                        .frame(width: 42, height: 42)
+                        .background(LineupPresentationStyle.row, in: Circle())
+                        .overlay(Circle().strokeBorder(LineupPresentationStyle.border, lineWidth: 0.8))
                 }
-                .padding(.top, 8)
+                .buttonStyle(MobileCardButtonStyle())
 
-                // Fine adjustment controls
-                HStack(spacing: 16) {
-                    Button {
-                        player.setRate(player.rate - 0.05)
-                    } label: {
-                        Image(systemName: "minus")
-                            .font(.system(size: 16, weight: .bold))
-                            .foregroundStyle(.white)
-                            .frame(width: 44, height: 44)
-                            .background(Color.white.opacity(0.10), in: Circle())
-                    }
-                    .buttonStyle(.plain)
+                Slider(
+                    value: Binding(get: { player.rate }, set: { player.setRate($0) }),
+                    in: 0.5...3.0,
+                    step: 0.05
+                )
+                .tint(LineupStyle.highlight)
 
-                    Slider(
-                        value: Binding(get: { player.rate }, set: { player.setRate($0) }),
-                        in: 0.5...3.0,
-                        step: 0.05
-                    )
-                    .tint(LineupStyle.highlight)
-
-                    Button {
-                        player.setRate(player.rate + 0.05)
-                    } label: {
-                        Image(systemName: "plus")
-                            .font(.system(size: 16, weight: .bold))
-                            .foregroundStyle(.white)
-                            .frame(width: 44, height: 44)
-                            .background(Color.white.opacity(0.10), in: Circle())
-                    }
-                    .buttonStyle(.plain)
+                Button {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    player.setRate(player.rate + 0.05)
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundStyle(LineupPresentationStyle.text)
+                        .frame(width: 42, height: 42)
+                        .background(LineupPresentationStyle.row, in: Circle())
+                        .overlay(Circle().strokeBorder(LineupPresentationStyle.border, lineWidth: 0.8))
                 }
-                .padding(.horizontal, 20)
-
-                // Quick presets
-                LazyVGrid(columns: columns, spacing: 10) {
-                    ForEach(MobileAudiobookPlayer.speedPresets, id: \.self) { preset in
-                        let selected = abs(player.rate - preset) < 0.015
-                        Button {
-                            player.setRate(preset)
-                        } label: {
-                            Text(presetLabel(preset))
-                                .font(.interDigits(13.5, .bold))
-                                .foregroundStyle(selected ? .white : Color.white.opacity(0.76))
-                                .frame(maxWidth: .infinity)
-                                .frame(height: 38)
-                                .background(selected ? LineupStyle.highlight : Color.white.opacity(0.08),
-                                            in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .padding(.horizontal, 20)
-
-                Spacer()
+                .buttonStyle(MobileCardButtonStyle())
             }
-            .background(LineupStyle.background.ignoresSafeArea())
-            .navigationTitle("Playback Speed")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Done") { dismiss() }
-                        .font(.inter(15, .bold))
+            .padding(.horizontal, 18)
+
+            LazyVGrid(columns: columns, spacing: 10) {
+                ForEach(MobileAudiobookPlayer.speedPresets, id: \.self) { preset in
+                    let selected = abs(player.rate - preset) < 0.015
+                    Button {
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        player.setRate(preset)
+                    } label: {
+                        Text(presetLabel(preset))
+                            .font(.interDigits(13.5, .bold))
+                            .foregroundStyle(selected ? LineupStyle.highlight : LineupPresentationStyle.text)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 40)
+                            .background(
+                                selected ? LineupPresentationStyle.selection(LineupStyle.highlight) : LineupPresentationStyle.row,
+                                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .strokeBorder(selected ? LineupStyle.highlight.opacity(0.45) : LineupPresentationStyle.border, lineWidth: 0.8)
+                            )
+                    }
+                    .buttonStyle(MobileCardButtonStyle())
                 }
             }
+            .padding(.horizontal, 18)
+
+            Spacer(minLength: 8)
         }
+        .background(LineupPresentationStyle.ground.ignoresSafeArea())
     }
 
     private func presetLabel(_ value: Double) -> String {
@@ -808,7 +828,7 @@ private struct MobileAudiobookSpeedSheet: View {
     }
 }
 
-// MARK: - Sleep Timer Sheet
+// MARK: - Sleep Timer Sheet (Lineup-native)
 
 private struct MobileAudiobookSleepSheet: View {
     let player: MobileAudiobookPlayer
@@ -825,56 +845,71 @@ private struct MobileAudiobookSleepSheet: View {
     ]
 
     var body: some View {
-        NavigationStack {
-            List {
-                ForEach(options, id: \.self) { mode in
-                    let isSelected = player.sleepMode == mode
-                    Button {
-                        player.setSleepTimer(mode)
-                        dismiss()
-                    } label: {
-                        HStack {
-                            Image(systemName: mode == .off ? "moon" : (mode == .endOfChapter ? "text.book.closed" : "timer"))
-                                .font(.system(size: 16, weight: .semibold))
-                                .foregroundStyle(isSelected ? LineupStyle.highlight : Color.white.opacity(0.68))
-                                .frame(width: 24)
-                            Text(mode.label)
-                                .font(.inter(15.5, isSelected ? .bold : .medium))
-                                .foregroundStyle(.white)
-                            Spacer()
-                            if isSelected {
-                                if let badge = player.sleepBadgeText {
-                                    Text(badge)
-                                        .font(.interDigits(13, .bold))
+        VStack(spacing: 0) {
+            sheetTopBar(
+                title: "Sleep Timer",
+                symbol: "moon.zzz",
+                detail: player.sleepMode == .off ? "Fades out gently when time ends" : "Active · \(player.sleepMode.label)"
+            ) { dismiss() }
+
+            ScrollView {
+                VStack(spacing: 0) {
+                    ForEach(options, id: \.self) { mode in
+                        let isSelected = player.sleepMode == mode
+                        let isDisabled = mode == .endOfChapter && player.currentChapter == nil
+                        Button {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            player.setSleepTimer(mode)
+                            dismiss()
+                        } label: {
+                            HStack(spacing: 12) {
+                                Image(systemName: mode == .off ? "moon" : (mode == .endOfChapter ? "text.book.closed" : "timer"))
+                                    .font(.system(size: 15, weight: .semibold))
+                                    .foregroundStyle(isSelected ? LineupStyle.highlight : LineupPresentationStyle.secondary)
+                                    .frame(width: 24)
+                                Text(mode.label)
+                                    .font(.inter(15.5, isSelected ? .bold : .medium))
+                                    .foregroundStyle(isSelected ? .white : LineupPresentationStyle.text)
+                                Spacer()
+                                if isSelected {
+                                    if let badge = player.sleepBadgeText {
+                                        Text(badge)
+                                            .font(.interDigits(13, .bold))
+                                            .foregroundStyle(LineupStyle.highlight)
+                                    }
+                                    Image(systemName: "checkmark")
+                                        .font(.system(size: 13, weight: .bold))
                                         .foregroundStyle(LineupStyle.highlight)
                                 }
-                                Image(systemName: "checkmark")
-                                    .font(.system(size: 14, weight: .bold))
-                                    .foregroundStyle(LineupStyle.highlight)
                             }
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 14)
+                            .background(isSelected ? LineupPresentationStyle.selection(LineupStyle.highlight) : Color.clear)
+                            .contentShape(Rectangle())
                         }
-                        .padding(.vertical, 4)
+                        .buttonStyle(MobileCardButtonStyle())
+                        .disabled(isDisabled)
+                        .opacity(isDisabled ? 0.38 : 1)
+
+                        if mode != options.last {
+                            Rectangle()
+                                .fill(LineupPresentationStyle.divider)
+                                .frame(height: 1)
+                                .padding(.leading, 52)
+                        }
                     }
-                    .disabled(mode == .endOfChapter && player.currentChapter == nil)
-                    .listRowBackground(isSelected ? LineupStyle.highlight.opacity(0.14) : Color.white.opacity(0.05))
                 }
+                .lineupPresentationSurface(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .padding(.horizontal, 16)
+                .padding(.bottom, 24)
             }
-            .listStyle(.insetGrouped)
-            .scrollContentBackground(.hidden)
-            .background(LineupStyle.background)
-            .navigationTitle("Sleep Timer")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Done") { dismiss() }
-                        .font(.inter(15, .bold))
-                }
-            }
+            .scrollIndicators(.hidden)
         }
+        .background(LineupPresentationStyle.ground.ignoresSafeArea())
     }
 }
 
-// MARK: - Bookmarks Sheet
+// MARK: - Bookmarks Sheet (Lineup-native)
 
 private struct MobileAudiobookBookmarksSheet: View {
     let player: MobileAudiobookPlayer
@@ -882,97 +917,135 @@ private struct MobileAudiobookBookmarksSheet: View {
     @State private var note = ""
 
     var body: some View {
-        NavigationStack {
-            List {
-                Section {
+        VStack(spacing: 0) {
+            sheetTopBar(
+                title: "Bookmarks",
+                symbol: "bookmark",
+                detail: player.bookmarks.isEmpty ? "Save favorite passages or spots" : "\(player.bookmarks.count) saved"
+            ) { dismiss() }
+
+            ScrollView {
+                VStack(spacing: 16) {
+                    // Add Bookmark composer card
                     HStack(spacing: 10) {
-                        TextField("Optional note…", text: $note)
-                            .font(.inter(15))
-                            .submitLabel(.done)
-                            .onSubmit { saveCurrentBookmark() }
+                        TextField(text: $note, prompt: Text("Optional note…").foregroundStyle(LineupPresentationStyle.secondary)) {
+                            Text("Bookmark note")
+                        }
+                        .font(.inter(15))
+                        .foregroundStyle(LineupPresentationStyle.text)
+                        .submitLabel(.done)
+                        .onSubmit { saveCurrentBookmark() }
+                        .padding(.horizontal, 14)
+                        .frame(height: 44)
+                        .background(LineupPresentationStyle.row, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+
                         Button {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
                             saveCurrentBookmark()
                         } label: {
-                            Label("Save \(SiloAudiobookTimeline.formatClock(player.currentTime))", systemImage: "bookmark.fill")
+                            Label(SiloAudiobookTimeline.formatClock(player.currentTime), systemImage: "bookmark.fill")
                                 .font(.interDigits(13, .bold))
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 8)
-                                .background(LineupStyle.highlight, in: Capsule())
+                                .padding(.horizontal, 14)
+                                .frame(height: 44)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(MobileLibraryDetailButtonStyle(selected: true))
                     }
-                    .padding(.vertical, 4)
-                } header: {
-                    Text("Add Bookmark")
-                }
-                .listRowBackground(Color.white.opacity(0.06))
+                    .padding(12)
+                    .lineupPresentationSurface(RoundedRectangle(cornerRadius: 18, style: .continuous))
 
-                Section {
                     if player.bookmarks.isEmpty {
                         Text("No bookmarks saved for this audiobook yet.")
                             .font(.inter(14.5))
-                            .foregroundStyle(LineupPanelStyle.quiet)
-                            .padding(.vertical, 12)
+                            .foregroundStyle(LineupPresentationStyle.secondary)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 36)
                     } else {
-                        ForEach(player.bookmarks) { bookmark in
-                            Button {
-                                player.jumpToBookmark(bookmark)
-                                dismiss()
-                            } label: {
+                        LazyVStack(spacing: 0) {
+                            ForEach(player.bookmarks) { bookmark in
                                 HStack(spacing: 12) {
-                                    Text(SiloAudiobookTimeline.formatClock(bookmark.positionSeconds))
-                                        .font(.interDigits(13, .bold))
-                                        .foregroundStyle(LineupStyle.highlight)
-                                        .frame(minWidth: 54, alignment: .leading)
+                                    Button {
+                                        player.jumpToBookmark(bookmark)
+                                        dismiss()
+                                    } label: {
+                                        HStack(spacing: 12) {
+                                            Text(SiloAudiobookTimeline.formatClock(bookmark.positionSeconds))
+                                                .font(.interDigits(13, .bold))
+                                                .foregroundStyle(LineupStyle.highlight)
+                                                .frame(minWidth: 54, alignment: .leading)
 
-                                    VStack(alignment: .leading, spacing: 3) {
-                                        if !bookmark.note.isEmpty {
-                                            Text(bookmark.note)
-                                                .font(.inter(15, .semibold))
-                                                .foregroundStyle(.white)
+                                            VStack(alignment: .leading, spacing: 3) {
+                                                if !bookmark.note.isEmpty {
+                                                    Text(bookmark.note)
+                                                        .font(.inter(15, .semibold))
+                                                        .foregroundStyle(.white)
+                                                }
+                                                if let chapter = bookmark.chapterTitle, !chapter.isEmpty {
+                                                    Text(chapter)
+                                                        .font(.inter(13, .medium))
+                                                        .foregroundStyle(LineupPresentationStyle.secondary)
+                                                        .lineLimit(1)
+                                                }
+                                            }
+                                            Spacer()
                                         }
-                                        if let chapter = bookmark.chapterTitle, !chapter.isEmpty {
-                                            Text(chapter)
-                                                .font(.inter(13, .medium))
-                                                .foregroundStyle(LineupPanelStyle.quiet)
-                                                .lineLimit(1)
-                                        }
+                                        .contentShape(Rectangle())
                                     }
-                                    Spacer()
+                                    .buttonStyle(MobileCardButtonStyle())
+
+                                    Button(role: .destructive) {
+                                        withAnimation(.easeOut(duration: 0.2)) {
+                                            player.deleteBookmark(bookmark)
+                                        }
+                                    } label: {
+                                        Image(systemName: "trash")
+                                            .font(.system(size: 13.5, weight: .semibold))
+                                            .foregroundStyle(LineupPresentationStyle.secondary)
+                                            .frame(width: 34, height: 34)
+                                            .background(LineupPresentationStyle.row, in: Circle())
+                                    }
+                                    .buttonStyle(MobileCardButtonStyle())
+                                    .accessibilityLabel("Delete Bookmark")
                                 }
-                                .padding(.vertical, 4)
-                            }
-                            .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                                Button(role: .destructive) {
-                                    player.deleteBookmark(bookmark)
-                                } label: {
-                                    Label("Delete", systemImage: "trash")
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 12)
+
+                                if bookmark.id != player.bookmarks.last?.id {
+                                    Rectangle()
+                                        .fill(LineupPresentationStyle.divider)
+                                        .frame(height: 1)
+                                        .padding(.leading, 16)
                                 }
                             }
                         }
+                        .lineupPresentationSurface(RoundedRectangle(cornerRadius: 18, style: .continuous))
                     }
-                } header: {
-                    Text("Saved Bookmarks")
                 }
-                .listRowBackground(Color.white.opacity(0.05))
+                .padding(.horizontal, 16)
+                .padding(.bottom, 28)
             }
-            .listStyle(.insetGrouped)
-            .scrollContentBackground(.hidden)
-            .background(LineupStyle.background)
-            .navigationTitle("Bookmarks")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Done") { dismiss() }
-                        .font(.inter(15, .bold))
-                }
-            }
+            .scrollIndicators(.hidden)
         }
+        .background(LineupPresentationStyle.ground.ignoresSafeArea())
     }
 
     private func saveCurrentBookmark() {
         player.addBookmark(note: note)
         note = ""
     }
+}
+
+private func sheetTopBar(title: String, symbol: String, detail: String?, close: @escaping () -> Void) -> some View {
+    HStack(alignment: .center, spacing: 12) {
+        LineupPresentationHeading(title: title, symbol: symbol, detail: detail, compact: true)
+        Button("Done", action: close)
+            .font(.inter(15, .bold))
+            .foregroundStyle(LineupStyle.highlight)
+            .padding(.horizontal, 12)
+            .frame(height: 34)
+            .background(LineupPresentationStyle.row, in: Capsule())
+            .buttonStyle(MobileCardButtonStyle())
+    }
+    .padding(.horizontal, 16)
+    .padding(.top, 18)
+    .padding(.bottom, 14)
 }

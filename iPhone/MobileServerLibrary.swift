@@ -38,6 +38,7 @@ private struct MobileServerLibraryContent: View {
     @State private var shuffling = false
     @State private var audiobookGroupTab: SiloAudiobookGroupBy?
     @State private var pushedAudiobookGroup: SiloAudiobookGroup?
+    @State private var showingSiloSearch = false
 
     private var isAudiobookLibrary: Bool {
         model.library?.isAudiobookLibrary == true
@@ -153,8 +154,23 @@ private struct MobileServerLibraryContent: View {
                 MobileAudiobookGroupBooksScreen(client: siloClient, profileID: model.profile.id, libraryID: libID, group: group)
             }
         }
+        .navigationDestination(isPresented: $showingSiloSearch) {
+            if let siloClient = media.siloClient(for: model.profile) {
+                MobileSiloSearchScreen(profile: model.profile, client: siloClient)
+            }
+        }
         .onChange(of: model.library?.id) { _, _ in
             audiobookGroupTab = nil
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .lineupAudiobookProgressDidSync)) { _ in
+            guard isAudiobookLibrary || silo?.place == .home else { return }
+            Task {
+                if silo?.place == .home {
+                    await silo?.refresh()
+                } else if model.tab == .recommended {
+                    await model.retry()
+                }
+            }
         }
         .environment(\.mediaStreamScope, model.profile.id)
     }
@@ -162,39 +178,58 @@ private struct MobileServerLibraryContent: View {
     // MARK: Header
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            if case .failed(let message) = model.librariesPhase, (silo?.place ?? .library) == .library {
-                failure(message)
-            } else if model.libraries.count > 1 || silo != nil {
-                Menu {
-                    if let silo {
-                        // Silo's own app's pages, beside its libraries.
-                        Section {
-                            ForEach([SiloPagesModel.Place.home, .forYou, .calendar]) { place in
-                                Button {
-                                    silo.place = place
-                                } label: {
-                                    Label(place.title, systemImage: silo.place == place ? "checkmark" : place.symbol)
+        HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                if case .failed(let message) = model.librariesPhase, (silo?.place ?? .library) == .library {
+                    failure(message)
+                } else if model.libraries.count > 1 || silo != nil {
+                    Menu {
+                        if let silo {
+                            // Silo's own app's pages, beside its libraries.
+                            Section {
+                                ForEach([SiloPagesModel.Place.home, .forYou, .calendar]) { place in
+                                    Button {
+                                        silo.place = place
+                                    } label: {
+                                        Label(place.title, systemImage: silo.place == place ? "checkmark" : place.symbol)
+                                    }
                                 }
                             }
                         }
+                        if silo == nil {
+                            libraryChoices
+                        } else {
+                            Section("Libraries") { libraryChoices }
+                        }
+                    } label: {
+                        title(chevron: true)
                     }
-                    if silo == nil {
-                        libraryChoices
-                    } else {
-                        Section("Libraries") { libraryChoices }
-                    }
-                } label: {
-                    title(chevron: true)
+                    .accessibilityLabel("Choose a library, \(shownTitle)")
+                } else {
+                    title(chevron: false)
                 }
-                .accessibilityLabel("Choose a library, \(shownTitle)")
-            } else {
-                title(chevron: false)
+                HStack(spacing: 7) {
+                    MediaServerLogo(brand: brand).frame(width: 16, height: 16)
+                    Text(model.profile.name)
+                        .font(.inter(15, .medium)).foregroundStyle(LineupPanelStyle.quiet)
+                }
             }
-            HStack(spacing: 7) {
-                MediaServerLogo(brand: brand).frame(width: 16, height: 16)
-                Text(model.profile.name)
-                    .font(.inter(15, .medium)).foregroundStyle(LineupPanelStyle.quiet)
+
+            Spacer(minLength: 8)
+
+            if silo != nil {
+                Button {
+                    showingSiloSearch = true
+                } label: {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundStyle(LineupPresentationStyle.text)
+                        .frame(width: 40, height: 40)
+                        .background(LineupPresentationStyle.row, in: Circle())
+                        .overlay(Circle().strokeBorder(LineupPresentationStyle.border, lineWidth: 0.85))
+                }
+                .buttonStyle(MobileCardButtonStyle())
+                .accessibilityLabel("Search \(model.profile.name)")
             }
         }
         .padding(.horizontal, 16).padding(.top, 8)

@@ -7,6 +7,7 @@ import UIKit
 extension Notification.Name {
     static let lineupAudiobookDidStart = Notification.Name("Lineup.audiobookDidStart")
     static let lineupVideoPlaybackDidStart = Notification.Name("Lineup.videoPlaybackDidStart")
+    static let lineupAudiobookProgressDidSync = Notification.Name("Lineup.audiobookProgressDidSync")
 }
 
 /// Sleep timer selection for the Audiobook Player.
@@ -233,25 +234,29 @@ final class MobileAudiobookPlayer {
             return
         }
 
-        // Switching to a new audiobook.
+        // Switching to a new audiobook: flush the outgoing book's progress
+        // reliably before starting the new book so both remain in Continue Listening.
         let previousSession = siloSession
         let previousBook = self.book
         let previousClient = self.client
-        let previousPosition = currentTime
+        let previousPosition = max(currentTime, previousBook != nil ? 1.0 : 0)
         siloSession = nil
         currentAsset = nil
 
+        let flushPrevious: (@Sendable () async -> Void)?
         if let previousBook, let previousClient, previousPosition > 0 {
-            Task {
+            flushPrevious = {
                 try? await previousClient.syncAudiobookProgress(
                     contentID: previousBook.contentID,
                     positionSeconds: previousPosition,
                     durationSeconds: previousBook.totalDurationSeconds
                 )
+                await MainActor.run {
+                    NotificationCenter.default.post(name: .lineupAudiobookProgressDidSync, object: previousBook.contentID)
+                }
             }
-        }
-        if let previousSession {
-            Task { await previousSession.stop() }
+        } else {
+            flushPrevious = nil
         }
 
         self.book = book
@@ -281,7 +286,11 @@ final class MobileAudiobookPlayer {
 
         loadArtwork(url: book.posterURL)
         installRemoteCommands()
-        openPart(index: self.activePartIndex, absolutePosition: initialTime, autoplay: true)
+        openPart(index: self.activePartIndex,
+                 absolutePosition: initialTime,
+                 autoplay: true,
+                 previousSessionToStop: previousSession,
+                 beforeStart: flushPrevious)
     }
 
     func togglePlayPause() {
@@ -596,7 +605,11 @@ final class MobileAudiobookPlayer {
 
     // MARK: - Part Session Management
 
-    private func openPart(index: Int, absolutePosition: Double, autoplay: Bool) {
+    private func openPart(index: Int,
+                          absolutePosition: Double,
+                          autoplay: Bool,
+                          previousSessionToStop: SiloPlaybackSession? = nil,
+                          beforeStart: (@Sendable () async -> Void)? = nil) {
         guard let book, let client, index >= 0, index < book.parts.count else { return }
         let part = book.parts[index]
         let localStart = SiloAudiobookTimeline.localTime(in: part, for: absolutePosition)
@@ -606,18 +619,21 @@ final class MobileAudiobookPlayer {
         loadTask?.cancel()
 
         isLoading = true
-        isSwitchingPart = siloSession != nil
+        isSwitchingPart = siloSession != nil || previousSessionToStop != nil
         error = nil
         activePartIndex = index
 
-        let previousSession = siloSession
+        let previousSession = previousSessionToStop ?? siloSession
         siloSession = nil
         currentAsset = nil
         teardownPlayerItemObservers()
-        player.pause()
+        _player?.pause()
 
         loadTask = Task { [weak self] in
             guard let self else { return }
+            if let beforeStart {
+                await beforeStart()
+            }
             if let previousSession {
                 await previousSession.stop()
             }
@@ -850,8 +866,10 @@ final class MobileAudiobookPlayer {
             }
         }
 
-        // Sync global position to Silo every 15 seconds during active listening.
-        if isPlaying, Date().timeIntervalSince(lastSyncAt) >= 15 {
+        // Sync global position to Silo promptly once playback advances past 1s,
+        // then every 10 seconds during active listening.
+        if isPlaying, currentTime >= 1.0,
+           (lastSyncedPosition < 0 || Date().timeIntervalSince(lastSyncAt) >= 10) {
             syncProgressNow(paused: false)
         }
         updateNowPlayingInfo()
@@ -869,14 +887,19 @@ final class MobileAudiobookPlayer {
         let duration = book.totalDurationSeconds
         lastSyncAt = Date()
         syncSessionSample(paused: paused)
+        guard position >= 0.5 else { return }
         guard abs(position - lastSyncedPosition) >= 1.0 || paused else { return }
         lastSyncedPosition = position
+        let contentID = book.contentID
         Task {
             try? await client.syncAudiobookProgress(
-                contentID: book.contentID,
+                contentID: contentID,
                 positionSeconds: position,
                 durationSeconds: duration
             )
+            await MainActor.run {
+                NotificationCenter.default.post(name: .lineupAudiobookProgressDidSync, object: contentID)
+            }
         }
     }
 
