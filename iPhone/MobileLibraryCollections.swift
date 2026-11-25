@@ -54,11 +54,16 @@ struct MobileAddToCollectionView: View {
 /// collections keep original source-scoped items and never mutate a server.
 struct MobileLibraryCollectionsView: View {
     @Environment(MediaLibrary.self) private var media
+    @State private var creatingCollection = false
+    @State private var newCollectionName = ""
 
     var body: some View {
         List {
             Section {
-                Button { media.collectionCreationItem = nil; media.creatingCollection = true } label: {
+                Button {
+                    newCollectionName = ""
+                    creatingCollection = true
+                } label: {
                     Label("New Collection", systemImage: "folder.badge.plus")
                 }
                 ForEach(media.personalCollections) { collection in
@@ -74,7 +79,9 @@ struct MobileLibraryCollectionsView: View {
             if !media.collections.isEmpty {
                 Section {
                     ForEach(media.collections, id: \.libraryKey) { collection in
-                        NavigationLink(value: collection) {
+                        NavigationLink {
+                            MediaBrowseDestination(item: collection)
+                        } label: {
                             collectionLabel(collection.name,
                                 detail: media.profiles.first { $0.id == collection.serverID }?.name ?? "Server collection",
                                 symbol: "externaldrive.fill")
@@ -86,7 +93,22 @@ struct MobileLibraryCollectionsView: View {
         }
         .lineupSettingsList()
         .navigationTitle("Collections").navigationBarTitleDisplayMode(.inline)
-        .navigationDestination(for: MediaItem.self) { item in MediaBrowseDestination(item: item) }
+        .lineupTextPrompt(
+            "New Collection",
+            symbol: "folder.badge.plus",
+            isPresented: $creatingCollection,
+            text: $newCollectionName,
+            prompt: "Collection name",
+            saveTitle: "Create",
+            canSave: !newCollectionName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && newCollectionName.count <= 80,
+            onSave: {
+                _ = media.createCollection(named: newCollectionName, adding: nil)
+                newCollectionName = ""
+            },
+            onCancel: {
+                newCollectionName = ""
+            }
+        )
     }
 
     private func collectionLabel(_ name: String, detail: String, symbol: String) -> some View {

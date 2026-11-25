@@ -1495,7 +1495,10 @@ extension MediaDetailScreen {
         savingWatchlist = true
         Task {
             defer { savingWatchlist = false }
-            do { try await server.client.siloSetWatchlist(itemID: item.id, on: on) }
+            do {
+                try await server.client.siloSetWatchlist(itemID: item.id, on: on)
+                media.setSiloWatchlist(item, on: on, profileID: server.profile.id)
+            }
             catch { inWatchlist = !on }
         }
     }

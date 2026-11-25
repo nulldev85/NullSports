@@ -93,9 +93,9 @@ struct XtreamClient {
         return try await request(action: nil)
     }
 
-    func categories(ifChangedFrom digest: String?) async throws -> XtreamAnswer<[XtreamCategory]> {
+    func categories(ifChangedFrom digest: String?, keepDuplicates: Bool = false) async throws -> XtreamAnswer<[XtreamCategory]> {
         if profile.isPlaylist {
-            let list = try await PlaylistDownloads.shared.load(profileID: profile.id, secret: password)
+            let list = try await PlaylistDownloads.shared.load(profileID: profile.id, secret: password, keepDuplicates: keepDuplicates)
             return digest == list.digest ? .unchanged(bytes: list.bytes) : .fresh(XtreamPayload(value: list.categories, digest: list.digest, bytes: list.bytes))
         }
         return try await request(action: "get_live_categories", ifChangedFrom: digest)
@@ -104,12 +104,75 @@ struct XtreamClient {
     /// On a large provider this list is the bulk of a refresh, and decoding it
     /// only to find it unchanged was most of what a refresh did.
     func streams(ifChangedFrom digest: String?,
+                 keepDuplicates: Bool = false,
                  progress: DownloadProgress? = nil) async throws -> XtreamAnswer<[XtreamStream]> {
         if profile.isPlaylist {
-            let list = try await PlaylistDownloads.shared.load(profileID: profile.id, secret: password)
+            let list = try await PlaylistDownloads.shared.load(profileID: profile.id, secret: password, keepDuplicates: keepDuplicates)
             return digest == list.digest ? .unchanged(bytes: list.bytes) : .fresh(XtreamPayload(value: list.streams, digest: list.digest, bytes: list.bytes))
         }
-        return try await request(action: "get_live_streams", ifChangedFrom: digest, progress: progress)
+        let suffix = keepDuplicates ? "|dup" : ""
+        let rawDigest: String?
+        if let digest, digest.hasSuffix("|dup") == keepDuplicates {
+            rawDigest = keepDuplicates ? String(digest.dropLast(4)) : digest
+        } else {
+            rawDigest = nil
+        }
+        let answer: XtreamAnswer<[XtreamStream]> = try await request(action: "get_live_streams", ifChangedFrom: rawDigest, progress: progress)
+        switch answer {
+        case .unchanged(let bytes):
+            return .unchanged(bytes: bytes)
+        case .fresh(let payload):
+            let processed = Self.applyingDuplicatePreference(payload.value, keepDuplicates: keepDuplicates)
+            return .fresh(XtreamPayload(value: processed, digest: payload.digest + suffix, bytes: payload.bytes))
+        }
+    }
+
+    /// Preserves intentional duplicates across custom groups (both repeated
+    /// `stream_id` entries and multi-group `category_ids` arrays) with stable,
+    /// distinct channel IDs while keeping `sourceStreamID` pointing at the real
+    /// upstream Xtream stream for playback and catch-up.
+    static func applyingDuplicatePreference(_ streams: [XtreamStream], keepDuplicates: Bool) -> [XtreamStream] {
+        guard keepDuplicates else { return streams }
+        var usedIDs = Set<Int>()
+        var duplicateCounts: [String: Int] = [:]
+        var result: [XtreamStream] = []
+        result.reserveCapacity(streams.count)
+
+        func nextDuplicateID(sourceID: Int, categoryID: String) -> Int {
+            let key = "\(sourceID)|\(categoryID)"
+            let occurrence = duplicateCounts[key, default: 0] + 1
+            duplicateCounts[key] = occurrence
+            let seed = "xtream-dup|\(sourceID)|\(categoryID)|\(occurrence)"
+            var candidate = SHA256.hash(data: Data(seed.utf8)).prefix(7).reduce(0) { ($0 << 8) | Int($1) }
+            if candidate == 0 { candidate = 1 }
+            while !usedIDs.insert(candidate).inserted { candidate &+= 1 }
+            return candidate
+        }
+
+        for stream in streams {
+            let sourceID = stream.playbackStreamID
+            let primaryCategory = stream.categoryID ?? ""
+            if usedIDs.insert(stream.streamID).inserted {
+                result.append(stream)
+            } else {
+                let copyID = nextDuplicateID(sourceID: sourceID, categoryID: primaryCategory)
+                result.append(XtreamStream(num: stream.num, name: stream.name, streamType: stream.streamType,
+                    streamID: copyID, streamIcon: stream.streamIcon, epgChannelID: stream.epgChannelID,
+                    categoryID: stream.categoryID, categoryIDs: stream.categoryIDs, sourceStreamID: sourceID,
+                    tvArchive: stream.tvArchive, archiveDays: stream.archiveDays))
+            }
+            if let extras = stream.categoryIDs {
+                var seenCategories: Set<String> = primaryCategory.isEmpty ? [] : [primaryCategory]
+                for extraCategory in extras where !extraCategory.isEmpty && seenCategories.insert(extraCategory).inserted {
+                    let copyID = nextDuplicateID(sourceID: sourceID, categoryID: extraCategory)
+                    result.append(XtreamStream(num: stream.num, name: stream.name, streamType: stream.streamType,
+                        streamID: copyID, streamIcon: stream.streamIcon, epgChannelID: stream.epgChannelID,
+                        categoryID: extraCategory, categoryIDs: stream.categoryIDs, sourceStreamID: sourceID,
+                        tvArchive: stream.tvArchive, archiveDays: stream.archiveDays))
+                }
+            }
+        }
+        return result
     }
 
     func playbackURLs(for stream: XtreamStream) -> [URL] {
@@ -120,7 +183,7 @@ struct XtreamClient {
         let root = base.appendingPathComponent("live")
             .appendingPathComponent(profile.username)
             .appendingPathComponent(password)
-        return ["m3u8", "ts"].map { root.appendingPathComponent("\(stream.streamID).\($0)") }
+        return ["m3u8", "ts"].map { root.appendingPathComponent("\(stream.playbackStreamID).\($0)") }
     }
 
     // MARK: - Catch-up
@@ -141,7 +204,7 @@ struct XtreamClient {
             .appendingPathComponent(password)
             .appendingPathComponent(String(minutes))
             .appendingPathComponent(stamp)
-            .appendingPathComponent("\(stream.streamID).ts")
+            .appendingPathComponent("\(stream.playbackStreamID).ts")
         var urls = [path]
         if var components = URLComponents(url: base.appendingPathComponent("streaming")
                                             .appendingPathComponent("timeshift.php"),
@@ -149,7 +212,7 @@ struct XtreamClient {
             components.queryItems = [
                 URLQueryItem(name: "username", value: profile.username),
                 URLQueryItem(name: "password", value: password),
-                URLQueryItem(name: "stream", value: String(stream.streamID)),
+                URLQueryItem(name: "stream", value: String(stream.playbackStreamID)),
                 URLQueryItem(name: "start", value: stamp),
                 URLQueryItem(name: "duration", value: String(minutes))
             ]

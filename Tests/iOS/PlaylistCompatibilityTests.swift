@@ -82,4 +82,48 @@ final class PlaylistCompatibilityTests: XCTestCase {
         _ = html.parse(Data("<html><tv/></html>".utf8))
         XCTAssertFalse(html.isValid, "A login page with nested markup is not an XMLTV document")
     }
+
+    func testM3UShowDuplicateChannelsKeepsCustomGroupDuplicatesWithStableUniqueIDs() throws {
+        let duplicated = #"""
+        #EXTM3U
+        #EXTINF:-1 tvg-id="espn" group-title="Sports",ESPN
+        https://example.test/live/100.ts
+        #EXTINF:-1 tvg-id="espn" group-title="My Favorites",ESPN
+        https://example.test/live/100.ts
+        """#
+        let hidden = try M3UPlaylist.parse(Data(duplicated.utf8), keepDuplicates: false)
+        XCTAssertEqual(hidden.streams.count, 1)
+        let kept = try M3UPlaylist.parse(Data(duplicated.utf8), keepDuplicates: true)
+        XCTAssertEqual(kept.streams.count, 2)
+        XCTAssertEqual(kept.categories.map(\.categoryName), ["Sports", "My Favorites"])
+        XCTAssertEqual(kept.streams[0].id, hidden.streams[0].id, "First copy preserves existing channel ID")
+        XCTAssertNotEqual(kept.streams[0].id, kept.streams[1].id, "Duplicate copy gets its own unique ID")
+        XCTAssertEqual(kept.urls[kept.streams[0].id], kept.urls[kept.streams[1].id])
+        XCTAssertEqual(try M3UPlaylist.parse(Data(duplicated.utf8), keepDuplicates: true).streams.map(\.id),
+                       kept.streams.map(\.id), "Duplicate IDs stay deterministic across parses")
+        XCTAssertNotEqual(hidden.digest, kept.digest)
+    }
+
+    func testXtreamShowDuplicateChannelsExpandsCategoryIDsAndPreservesPlaybackStreamID() throws {
+        let raw = #"""
+        [
+          {"num":1,"name":"ESPN","stream_type":"live","stream_id":500,"category_id":"10","category_ids":[10,42],"tv_archive":1,"tv_archive_duration":7},
+          {"num":2,"name":"ESPN","stream_type":"live","stream_id":500,"category_id":"99"}
+        ]
+        """#
+        let decoded = try JSONDecoder().decode([XtreamStream].self, from: Data(raw.utf8))
+        XCTAssertEqual(decoded[0].categoryIDs, ["10", "42"])
+        let hidden = XtreamClient.applyingDuplicatePreference(decoded, keepDuplicates: false)
+        XCTAssertEqual(hidden.count, 2)
+        let kept = XtreamClient.applyingDuplicatePreference(decoded, keepDuplicates: true)
+        XCTAssertEqual(kept.count, 3)
+        XCTAssertEqual(Set(kept.map(\.id)).count, 3, "Every duplicate copy has a distinct Identifiable ID")
+        XCTAssertEqual(kept.map(\.categoryID), ["10", "42", "99"])
+        XCTAssertTrue(kept.allSatisfy { $0.playbackStreamID == 500 })
+        let profile = XtreamProfile(name: "Test", serverURL: "https://example.test", username: "u")
+        let client = XtreamClient(profile: profile, password: "p")
+        for copy in kept {
+            XCTAssertTrue(client.playbackURLs(for: copy).first?.absoluteString.hasSuffix("/500.m3u8") == true)
+        }
+    }
 }

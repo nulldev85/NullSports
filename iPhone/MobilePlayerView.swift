@@ -189,7 +189,7 @@ struct MobilePlayerView: View {
         .overlay {
             if MobileScreenLock.shared.isLocked { MobileScreenLockOverlay() }
         }
-        .onDisappear { MobileScreenLock.shared.unlock() }
+        .onDisappear { MobileScreenLock.shared.endPlayerSession() }
         .task(id: urls) {
             segments = nil
             nextEpisodeDeclined = false
@@ -448,6 +448,13 @@ struct MobilePlayerView: View {
                 LineupGlassGroup(spacing: 10) {
                     HStack(spacing: 10) {
                         if isLive, controller.error == nil, !controller.loading { statusBadge }
+                        let landscape = verticalSizeClass == .compact
+                        control(landscape ? "rotate.left" : "rotate.right",
+                                label: landscape ? "Switch to portrait" : "Switch to landscape") {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            showControls()
+                            MobileScreenLock.shared.toggleLandscape()
+                        }
                         control("lock", label: "Lock screen") { lockScreen() }
                         if controller.canOfferPictureInPicture {
                             control("pip.enter", label: "Picture in Picture") {

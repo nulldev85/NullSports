@@ -154,6 +154,24 @@ final class MediaHeroTests: XCTestCase {
         reopened.setHeroMode(.single)
         XCTAssertEqual(reopened.selectedHeroCatalogID, "previous")
     }
+
+    @MainActor
+    func testClearingSingleHeroSelectionResetsSavedChoiceToAutomatic() throws {
+        let suite = "HeroClearTests." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(try JSONEncoder().encode(["library": "previous"]), forKey: "Lineup.mediaHeroCatalog.v1")
+        defaults.set(try JSONEncoder().encode(LibraryHeroSource(mdbListID: 42, name: "Christmas")),
+                     forKey: "Lineup.mediaHeroSource.v1")
+        let library = MediaLibrary(defaults: defaults)
+        XCTAssertEqual(library.selectedHeroCatalogID, "previous")
+        library.clearHeroSelection()
+        XCTAssertNil(library.selectedHeroCatalogID)
+        XCTAssertNil(defaults.object(forKey: "Lineup.mediaHeroCatalog.v1"))
+        XCTAssertNil(defaults.object(forKey: "Lineup.mediaHeroSource.v1"))
+        let reopened = MediaLibrary(defaults: defaults)
+        XCTAssertNil(reopened.selectedHeroCatalogID)
+    }
 }
 
 private struct HeroLayoutMarker: UIViewRepresentable {

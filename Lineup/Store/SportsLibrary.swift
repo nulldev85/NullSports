@@ -637,7 +637,8 @@ final class SportsLibrary {
             var profile = XtreamProfile(name: name.isEmpty ? "My Playlist" : name,
                 serverURL: origin.string ?? "", username: "M3U playlist")
             profile.connectionKind = "m3u"
-            _ = try await PlaylistDownloads.shared.load(profileID: profile.id, secret: credentials.encoded)
+            _ = try await PlaylistDownloads.shared.load(profileID: profile.id, secret: credentials.encoded,
+                                                        keepDuplicates: Self.showsDuplicateChannels(in: profileDefaults))
             return try await saveConnectedProfile(profile, secret: credentials.encoded)
         } catch {
             errorMessage = error.localizedDescription
@@ -1286,15 +1287,18 @@ final class SportsLibrary {
             // refresh used to do. The policy decides whether the app has
             // earned the right to ask that cheap question at all.
             let trace = StartupTrace.shared
+            let keepDuplicates = Self.showsDuplicateChannels(in: profileDefaults)
             let answers = try await trace.measure("fetch channel list") {
                 async let loadedCategories = client.categories(
                     ifChangedFrom: LibraryCachePolicy.digest(categoriesDigest,
-                                                             whenHolding: !categories.isEmpty))
+                                                             whenHolding: !categories.isEmpty),
+                    keepDuplicates: keepDuplicates)
                 // The list of channels is the bulk of this, and what the
                 // percentage follows; the categories are a few kilobytes.
                 async let loadedStreams = client.streams(
                     ifChangedFrom: LibraryCachePolicy.digest(streamsDigest,
                                                              whenHolding: !streams.isEmpty),
+                    keepDuplicates: keepDuplicates,
                     progress: {
                         guard self.providerGeneration == requestGeneration else { return }
                         progress.download(channelWork, $0)
@@ -2727,14 +2731,11 @@ final class SportsLibrary {
         let groups = Dictionary(categories.map { ($0.id, $0.matchingName) }, uniquingKeysWith: { first, _ in first })
         var result: [LiveEventChannel] = []
         var seen: Set<Int> = []
-        #if os(iOS)
         var categoryEligibility: [String: Bool] = [:]
-        #endif
         for stream in candidates {
             guard !Task.isCancelled else { return [] }
             if let deadline, ProcessInfo.processInfo.systemUptime >= deadline { break }
             guard seen.insert(stream.id).inserted else { continue }
-            #if os(iOS)
             let categoryID = stream.categoryID ?? ""
             if categoryEligibility[categoryID] == nil {
                 // Category vetoes are independent of the channel/guide. Check
@@ -2744,7 +2745,6 @@ final class SportsLibrary {
                     date: game.start, participants: [], teams: [])
             }
             guard categoryEligibility[categoryID] == true else { continue }
-            #endif
             let listings = programs[stream.epgChannelID ?? ""] ?? []
             guard let score = Self.eventChannelScore(stream, game: game, preparedGame: prepared,
                 listings: listings, category: groups[stream.categoryID ?? ""] ?? "", now: now,
@@ -3266,15 +3266,64 @@ final class SportsLibrary {
         defer { progress.finish(work) }
         channelMatchingWorkCount += 1
         defer { channelMatchingWorkCount -= 1 }
-        let programs = programsByChannel, groups = categories
+        let programs = programsByChannel, groups = categories, allStreams = streams
         let board = Self.tournamentBoard(allGames)
         let names = Dictionary(groups.map { ($0.id, $0.matchingName) }, uniquingKeysWith: { first, _ in first })
+        // Pre-index live college candidates once for the batch instead of
+        // scanning and normalizing tens of thousands of channels per live game.
+        let liveCollege = live.filter(\.league.isCollege)
+        let collegeIndexResult: (shortlists: [String: Set<Int>], indexedIDs: Set<Int>)?
+        if !liveCollege.isEmpty {
+            let indexWorker = Task.detached(priority: .userInitiated) { () throws -> (shortlists: [String: Set<Int>], indexedIDs: Set<Int>) in
+                let lowerNames = groups.reduce(into: [String: String]()) { $0[$1.id] = $1.matchingName.lowercased() }
+                let collegeStreams = allStreams.filter { stream in
+                    let category = lowerNames[stream.categoryID ?? ""] ?? ""
+                    return !["radio", "radio_streams"].contains(stream.streamType?.lowercased() ?? "")
+                        && !["radio", "audio", "wnba", "high school", "nfhs"].contains(where: { category.contains($0) })
+                }
+                let matchups = liveCollege.map { ($0.id, Self.collegeMatchup($0)) }
+                var collegeGuides: [String: [CollegeChannelMatcher.Listing]] = [:]
+                let indexed = try collegeStreams.map { stream -> MobileSportsCandidateIndex.Channel in
+                    try Task.checkCancellation()
+                    let key = stream.epgChannelID ?? ""
+                    if collegeGuides[key] == nil {
+                        collegeGuides[key] = Self.collegeListings((programs[key] ?? []).filter { $0.end > now })
+                    }
+                    let normalized = CollegeChannelMatcher.Candidate(id: stream.id, name: stream.name,
+                                                                     listings: collegeGuides[key] ?? []).normalizedName
+                    return .init(id: stream.id, name: normalized, guideID: key)
+                }
+                let index = try MobileSportsCandidateIndex(channels: indexed,
+                    aliases: matchups.flatMap { $0.1.awayAliases + $0.1.homeAliases },
+                    listings: { (collegeGuides[$0] ?? []).map(\.text) })
+                var shortlists: [String: Set<Int>] = [:]
+                for (gameID, matchup) in matchups {
+                    if let ids = index.candidates(for: matchup.awayAliases + matchup.homeAliases) {
+                        shortlists[gameID] = ids
+                    }
+                }
+                return (shortlists, Set(collegeStreams.map(\.id)))
+            }
+            collegeIndexResult = await withTaskCancellationHandler {
+                try? await indexWorker.value
+            } onCancel: { indexWorker.cancel() }
+        } else {
+            collegeIndexResult = nil
+        }
+        guard !Task.isCancelled, providerGeneration == provider, indexGeneration == index,
+              streamsRevision == channelRevision, guideRevision == listingRevision,
+              sportsIndexReady else { return }
         for (offset, game) in live.enumerated() {
             progress.advance(work, completed: offset, total: live.count)
             guard !Task.isCancelled, providerGeneration == provider, indexGeneration == index,
                   streamsRevision == channelRevision, guideRevision == listingRevision,
                   sportsIndexReady else { return }
-            let candidates = game.league.isCollege ? streams : (leagueStreamCache[game.league] ?? [])
+            var candidates = game.league.isCollege ? allStreams : (leagueStreamCache[game.league] ?? [])
+            if game.league.isCollege, let collegeIndexResult, let possible = collegeIndexResult.shortlists[game.id] {
+                candidates = candidates.filter {
+                    possible.contains($0.id) || !collegeIndexResult.indexedIDs.contains($0.id)
+                }
+            }
             let worker = Task.detached(priority: .userInitiated) {
                 Self.matchingEventChannels(for: game, candidates: candidates, programs: programs,
                     categories: groups, board: board, now: now)
@@ -3809,6 +3858,59 @@ final class SportsLibrary {
         }
     }
 
+    nonisolated static let showsDuplicateChannelsKey = "Lineup.guide.showDuplicateChannels.v1"
+
+    nonisolated static func showsDuplicateChannels(in defaults: UserDefaults) -> Bool {
+        defaults.object(forKey: showsDuplicateChannelsKey) as? Bool ?? false
+    }
+
+    /// When enabled, channels duplicated across custom groups (in M3U playlists
+    /// or Xtream `category_ids` / repeated entries) are kept instead of hidden.
+    var showsDuplicateChannels: Bool {
+        get {
+            access(keyPath: \.showsDuplicateChannels)
+            return Self.showsDuplicateChannels(in: profileDefaults)
+        }
+        set {
+            guard newValue != Self.showsDuplicateChannels(in: profileDefaults) else { return }
+            withMutation(keyPath: \.showsDuplicateChannels) {
+                profileDefaults.set(newValue, forKey: Self.showsDuplicateChannelsKey)
+            }
+            reloadChannelsForDuplicateSetting()
+        }
+    }
+
+    private func reloadChannelsForDuplicateSetting() {
+        #if os(iOS)
+        if let combinedRoot {
+            combinedRoot.reloadChannelsForDuplicateSetting()
+            return
+        }
+        #endif
+        Task { @MainActor in
+            await PlaylistDownloads.shared.invalidateAll()
+            #if os(iOS)
+            await MobileProviderCatalog.shared.invalidate()
+            if !providerContexts.isEmpty {
+                for context in providerContexts.values {
+                    context.categoriesDigest = nil
+                    context.streamsDigest = nil
+                }
+                for profile in enabledProfiles {
+                    if let context = providerContexts[profile.id] {
+                        await context.refreshLibrary(forceGuide: false, refreshChannels: true, invalidatesSession: true)
+                    }
+                }
+                _ = await combinedGuide()
+                return
+            }
+            #endif
+            categoriesDigest = nil
+            streamsDigest = nil
+            await refreshLibrary(forceGuide: false, refreshChannels: true, invalidatesSession: true)
+        }
+    }
+
     /// Every provider's list, not only the active one's: switching provider
     /// must not bring back what was watched before the list was turned off.
     private func forgetEveryRecentChannel() {
@@ -4041,7 +4143,7 @@ final class SportsLibrary {
         #endif
         guard let profile = activeProfile, profile.id == profileID, !profile.isPlaylist,
               stream.hasCatchUp, let secret = password(for: profile) else { throw XtreamClient.XtreamError.invalidResponse }
-        let table = try await XtreamClient(profile: profile, password: secret).catchUpTable(streamID: stream.id)
+        let table = try await XtreamClient(profile: profile, password: secret).catchUpTable(streamID: stream.playbackStreamID)
         guard !Task.isCancelled, activeProfile?.id == profileID else { throw CancellationError() }
         return table.confirmedGameRecordings(for: stream)
     }
@@ -4066,7 +4168,7 @@ final class SportsLibrary {
         let client = XtreamClient(profile: profile, password: password)
         var zone = try? await client.authenticate().serverInfo?.timeZone
         if zone == nil, let stream {
-            zone = try? await client.catchUpTable(streamID: stream.streamID).serverTimeZone
+            zone = try? await client.catchUpTable(streamID: stream.playbackStreamID).serverTimeZone
         }
         guard let zone else { return utc }
         if activeProfile?.id == profile.id { catchUpZoneCache = (profile.id, zone) }
@@ -4145,7 +4247,7 @@ final class SportsLibrary {
         #endif
         guard let profile = activeProfile, let password = password(for: profile) else { return [] }
         let table = try await XtreamClient(profile: profile, password: password)
-            .catchUpTable(streamID: stream.streamID)
+            .catchUpTable(streamID: stream.playbackStreamID)
         let now = Date()
         let oldest = now.addingTimeInterval(-Double(max(1, stream.archiveDays)) * 86_400)
         let past = table.listings.filter { $0.start < now && $0.end > oldest }

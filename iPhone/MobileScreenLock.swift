@@ -11,18 +11,33 @@ import UIKit
 final class MobileScreenLock {
     static let shared = MobileScreenLock()
     private(set) var isLocked = false
-    /// The ways the app may turn: the iPhone's usual three, or, locked,
-    /// only the way it was turned when the lock went on.
-    private(set) var orientations: UIInterfaceOrientationMask = .allButUpsideDown
+    /// When the viewer taps the player's rotate button, hold that orientation
+    /// so landscape playback works even with iOS Portrait Orientation Lock on.
+    private(set) var forcedOrientation: UIInterfaceOrientationMask?
+    @ObservationIgnored private var lockedOrientation: UIInterfaceOrientationMask?
+    @ObservationIgnored private var releasePortraitTask: Task<Void, Never>?
+
+    /// The ways the app may turn: locked to the current side, held in the
+    /// viewer's requested orientation, or the iPhone's usual three.
+    var orientations: UIInterfaceOrientationMask {
+        if isLocked { return lockedOrientation ?? .portrait }
+        if let forcedOrientation { return forcedOrientation }
+        return .allButUpsideDown
+    }
+
+    var isLandscape: Bool {
+        Self.activeScene?.interfaceOrientation.isLandscape == true
+    }
 
     func lock() {
         guard !isLocked else { return }
+        releasePortraitTask?.cancel()
         isLocked = true
         switch Self.activeScene?.interfaceOrientation {
-        case .landscapeLeft: orientations = .landscapeLeft
-        case .landscapeRight: orientations = .landscapeRight
-        case .portraitUpsideDown: orientations = .portraitUpsideDown
-        default: orientations = .portrait
+        case .landscapeLeft: lockedOrientation = .landscapeLeft
+        case .landscapeRight: lockedOrientation = .landscapeRight
+        case .portraitUpsideDown: lockedOrientation = .portraitUpsideDown
+        default: lockedOrientation = .portrait
         }
         applyOrientations()
     }
@@ -30,8 +45,43 @@ final class MobileScreenLock {
     func unlock() {
         guard isLocked else { return }
         isLocked = false
-        orientations = .allButUpsideDown
+        lockedOrientation = nil
         applyOrientations()
+    }
+
+    /// Flips between portrait and landscape on demand, working around iOS
+    /// Control Center Portrait Orientation Lock while watching video.
+    func toggleLandscape() {
+        guard !isLocked else { return }
+        releasePortraitTask?.cancel()
+        if isLandscape {
+            forcedOrientation = .portrait
+            applyOrientations(requesting: .portrait)
+            // After returning upright, release the portrait hold so physical
+            // rotation still works if iOS Portrait Orientation Lock is off.
+            releasePortraitTask = Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(500))
+                guard !Task.isCancelled, !self.isLocked, self.forcedOrientation == .portrait else { return }
+                self.forcedOrientation = nil
+                self.applyOrientations()
+            }
+        } else {
+            forcedOrientation = .landscape
+            applyOrientations(requesting: .landscapeRight)
+        }
+    }
+
+    /// Clears screen lock and returns a forced-landscape player back to
+    /// portrait when the player closes or collapses back to the guide.
+    func endPlayerSession() {
+        releasePortraitTask?.cancel()
+        let wasForcedLandscape = forcedOrientation == .landscape
+        let hadState = isLocked || lockedOrientation != nil || forcedOrientation != nil
+        guard hadState else { return }
+        isLocked = false
+        lockedOrientation = nil
+        forcedOrientation = nil
+        applyOrientations(requesting: wasForcedLandscape ? .portrait : nil)
     }
 
     private static var activeScene: UIWindowScene? {
@@ -39,12 +89,16 @@ final class MobileScreenLock {
         return scenes.first { $0.activationState == .foregroundActive } ?? scenes.first
     }
 
-    /// Asks iOS to read the allowed ways again, from the app's delegate.
-    private func applyOrientations() {
+    /// Asks iOS to read the allowed ways again, from the app's delegate, and
+    /// optionally rotates the foreground window scene to `requested`.
+    private func applyOrientations(requesting requested: UIInterfaceOrientationMask? = nil) {
         for scene in UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }) {
             for window in scene.windows {
                 window.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
             }
+        }
+        if let requested, let scene = Self.activeScene {
+            scene.requestGeometryUpdate(.iOS(interfaceOrientations: requested)) { _ in }
         }
     }
 }

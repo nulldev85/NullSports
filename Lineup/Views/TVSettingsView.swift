@@ -327,6 +327,13 @@ struct AccountView: View {
                                  value: library.remembersRecentChannels ? "On" : "Off") {
                     library.remembersRecentChannels.toggle()
                 }
+                TVSettingsAction(symbol: "square.on.square", title: "Show Duplicate Channels",
+                                 detail: library.showsDuplicateChannels
+                                    ? "Keeping channels that appear in multiple custom groups."
+                                    : "Turn on to keep channels duplicated across custom groups instead of hiding duplicates.",
+                                 value: library.showsDuplicateChannels ? "On" : "Off") {
+                    library.showsDuplicateChannels.toggle()
+                }
                 TVSettingsAction(symbol: "trash", title: "Remove TV Source",
                                  detail: "Remove the active provider from this Apple TV.", destructive: true) { library.removeActiveProfile() }
             }
