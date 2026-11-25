@@ -170,8 +170,9 @@ struct MobileSiloCell: View {
     var body: some View {
         Group {
             if item.opensPage {
-                MediaItemCard(item: item)
-                    .lineupHoldMenu(item.name, symbol: "film", items: { menu() + media.cardMenuItems(for: item) }) {
+                MediaItemCard(item: item, shape: item.isAudiobook ? .square : .poster)
+                    .lineupHoldMenu(item.name, symbol: item.isAudiobook ? "headphones" : "film",
+                                    items: { item.isAudiobook ? menu() : (menu() + media.cardMenuItems(for: item)) }) {
                         open(item)
                     }
             } else {

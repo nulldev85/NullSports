@@ -10,6 +10,7 @@ private struct MobileScheduleRefreshContext: Equatable {
 struct MainView: View {
     @Environment(SportsLibrary.self) private var library
     @Environment(MediaLibrary.self) private var media
+    @Environment(MobileAudiobookPlayer.self) private var audiobookPlayer
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var tab = 0
@@ -48,6 +49,23 @@ struct MainView: View {
                     .padding(.horizontal, 16)
                     .padding(.top, 4)
             }
+        }
+        // Persistent Audiobook Mini-Player sits cleanly above the bottom tab bar
+        // whenever an audiobook is loaded and minimized.
+        .overlay(alignment: .bottom) {
+            if audiobookPlayer.hasActiveBook && !audiobookPlayer.isExpanded && !inlinePlayerFullscreen {
+                MobileAudiobookMiniPlayer(liquidGlass: navigationGlass)
+                    .padding(.bottom, 76)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .animation(.smooth(duration: 0.26), value: audiobookPlayer.hasActiveBook && !audiobookPlayer.isExpanded)
+        .fullScreenCover(isPresented: Binding(
+            get: { audiobookPlayer.isExpanded && audiobookPlayer.hasActiveBook },
+            set: { audiobookPlayer.isExpanded = $0 }
+        )) {
+            MobileAudiobookPlayerView()
+                .environment(audiobookPlayer)
         }
         // Touch-and-hold choices anywhere in the tabs rise over all of them.
         .lineupHoldMenuHost()

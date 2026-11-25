@@ -353,8 +353,15 @@ private struct TVPosterPlaceholder: View {
 enum MediaArtShape {
     case poster
     case still
+    case square
 
-    var ratio: CGFloat { self == .poster ? 2 / 3 : 16 / 9 }
+    var ratio: CGFloat {
+        switch self {
+        case .poster: 2 / 3
+        case .still: 16 / 9
+        case .square: 1
+        }
+    }
 
     var isPoster: Bool { self == .poster }
 
@@ -367,6 +374,7 @@ enum MediaArtShape {
     static func forItems<C: Collection>(_ items: C, shelfID: String? = nil) -> MediaArtShape where C.Element == MediaItem {
         if shelfID == LibraryShelfOrder.continueWatching { return .poster }
         if items.isEmpty { return .poster }
+        if items.allSatisfy(\.isAudiobook) { return .square }
         // A row whose art is wide -- an AIOStreams catalog of collections
         // drawn landscape, say -- is drawn wide, rather than cut down to a
         // poster's middle third.
@@ -494,6 +502,10 @@ struct MediaItemCard: View {
                     if shape.isPoster && item.type == "Episode" {
                         Text([item.episodeCode, shape.showTitle(for: item) == nil ? nil : item.name]
                             .compactMap { $0 }.joined(separator: " · "))
+                    } else if item.isAudiobook {
+                        Text("AUDIOBOOK")
+                        if let duration = item.formattedRuntime { Text("· \(duration)") }
+                        else if let year = item.productionYear { Text("· \(String(year))") }
                     } else {
                         Text(item.type.uppercased())
                         if let year = item.productionYear { Text("· \(String(year))") }
@@ -509,9 +521,11 @@ struct MediaItemCard: View {
         }
         .foregroundStyle(LineupStyle.lightPurple)
         .task(id: media.metadataRequestKey(for: originalItem)) {
+            guard !originalItem.isAudiobook else { return }
             await media.resolveMetadata(for: originalItem)
         }
         .task(id: media.betterPostersEnabled ? originalItem.libraryKey : "") {
+            guard !originalItem.isAudiobook else { return }
             await media.resolveBetterPosterIdentity(for: originalItem)
         }
     }

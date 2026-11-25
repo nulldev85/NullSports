@@ -205,6 +205,7 @@ struct AppSearchView: View {
             next.movies = results.movies
             next.shows = results.shows
             #if os(iOS)
+            next.audiobooks = results.audiobooks
             next.vod += results.vod.filter { if case .title = $0.kind { true } else { false } }
             #endif
         }
@@ -221,12 +222,20 @@ struct AppSearchView: View {
         async let providers: Void = searchEnabledProviders(term, request: request)
         #endif
         if searchingServers {
+            #if os(iOS)
+            async let serversTask = media.searchServers(term)
+            async let audiobooksTask = media.searchSiloAudiobooks(term)
+            let servers = await serversTask
+            let bookGroups = await audiobooksTask
+            #else
             let servers = await media.searchServers(term)
+            #endif
             guard !Task.isCancelled else { return }
             let titles = AppSearch.titles(from: servers.groups)
             results.movies = titles.filter { $0.category == .movies }
             results.shows = titles.filter { $0.category == .shows }
             #if os(iOS)
+            results.audiobooks = AppSearch.titles(from: bookGroups)
             results.vod = vod + titles.filter { $0.category == .vod }
             #endif
             searchingServers = false
@@ -490,7 +499,7 @@ struct AppSearchView: View {
                 mobileFilterChip(nil, title: "All", symbol: "square.grid.2x2",
                                  count: hasQuery ? displayed.total : nil,
                                  waiting: hasQuery && searchingServers && displayed.total == 0)
-                ForEach([AppSearchCategory.movies, .shows, .vod, .collections, .live]) { kind in
+                ForEach([AppSearchCategory.movies, .shows, .audiobooks, .vod, .collections, .live]) { kind in
                     mobileFilterChip(kind, title: kind.title, symbol: kind.symbol,
                                      count: hasQuery ? displayed.hits(in: kind).count : nil,
                                      waiting: hasQuery && searchingServers && kind.includesServerTitles)
@@ -617,6 +626,7 @@ struct AppSearchView: View {
                     case .movies, .shows, .vod: posterShelf(hits)
                     case .live: liveList(Array(hits.prefix(Metrics.liveInAll)))
                     #if os(iOS)
+                    case .audiobooks: posterShelf(hits)
                     case .collections: collectionRows(Array(hits.prefix(Metrics.liveInAll)))
                     #endif
                     }
@@ -656,6 +666,7 @@ struct AppSearchView: View {
             case .live:
                 liveSections(hits)
             #if os(iOS)
+            case .audiobooks: posterGrid(hits)
             case .collections: collectionRows(hits)
             #endif
             }
@@ -718,6 +729,7 @@ struct AppSearchView: View {
         case .live: "Nothing on Live TV for “\(searchedTerm)”"
         case .vod: "Nothing in VOD for “\(searchedTerm)”"
         #if os(iOS)
+        case .audiobooks: "No audiobooks for “\(searchedTerm)”"
         case .collections: "No collections for “\(searchedTerm)”"
         #endif
         }
@@ -729,6 +741,7 @@ struct AppSearchView: View {
             ?? "None of your servers has one by that name."
         case .live: "No channel, game or listing in the guide matched it."
         #if os(iOS)
+        case .audiobooks: "None of your Silo servers has an audiobook matching that name."
         case .vod: serverProblem.map { "Your servers didn’t answer: " + $0 } ?? "No provider VOD or server video matched that name."
         case .collections: "No saved iPhone or server collection matched that name."
         #else
@@ -1442,7 +1455,7 @@ private struct AppSearchPosterCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: AppSearchMetrics.posterPlaceGap) {
-            MediaItemCard(item: item, shape: .poster)
+            MediaItemCard(item: item, shape: item.isAudiobook ? .square : .poster)
             AppSearchPlace(place: place)
                 #if os(tvOS)
                 .frame(maxWidth: .infinity, alignment: .center)

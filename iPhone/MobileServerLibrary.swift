@@ -36,6 +36,21 @@ private struct MobileServerLibraryContent: View {
     @State private var seeingSilo: ServerLibraryRow?
     @State private var seeing: ServerLibraryRow?
     @State private var shuffling = false
+    @State private var audiobookGroupTab: SiloAudiobookGroupBy?
+    @State private var pushedAudiobookGroup: SiloAudiobookGroup?
+
+    private var isAudiobookLibrary: Bool {
+        model.library?.isAudiobookLibrary == true
+    }
+
+    private var audiobookLibraryID: String? {
+        guard let library = model.library, library.isAudiobookLibrary else { return nil }
+        return SiloClient.libraryID(library)
+    }
+
+    private var cardShape: MediaArtShape {
+        isAudiobookLibrary ? .square : .poster
+    }
 
     /// The server's own colours, from its logo, over the app's dark ground.
     private var brand: MediaServerBrand { model.profile.brand }
@@ -65,7 +80,7 @@ private struct MobileServerLibraryContent: View {
     /// The A–Z bar: on the grid in title order, on a server that can say
     /// where each letter starts.
     private var showsLetterBar: Bool {
-        (silo?.place ?? .library) == .library && model.tab == .library && model.titlesPhase == .loaded
+        (silo?.place ?? .library) == .library && audiobookGroupTab == nil && model.tab == .library && model.titlesPhase == .loaded
             && model.browse.jumpsByLetter && model.letters.letters.count > 1
     }
 
@@ -79,14 +94,26 @@ private struct MobileServerLibraryContent: View {
                         .padding(.top, 18)
                 } else {
                     tabs.padding(.top, 18).padding(.bottom, 22)
-                    switch model.tab {
-                    case .recommended: recommended
-                    case .library: library
-                    case .collections: collectionsGrid
+                    if isAudiobookLibrary, let groupBy = audiobookGroupTab,
+                       let libID = audiobookLibraryID, let siloClient = media.siloClient(for: model.profile) {
+                        MobileAudiobookGroupsGrid(
+                            client: siloClient,
+                            profileID: model.profile.id,
+                            libraryID: libID,
+                            groupBy: groupBy
+                        ) { group in
+                            pushedAudiobookGroup = group
+                        }
+                    } else {
+                        switch model.tab {
+                        case .recommended: recommended
+                        case .library: library
+                        case .collections: collectionsGrid
+                        }
                     }
                 }
             }
-            .padding(.bottom, 120)
+            .padding(.bottom, 150)
         }
         .scrollIndicators(.hidden)
         .overlay(alignment: .trailing) {
@@ -120,6 +147,14 @@ private struct MobileServerLibraryContent: View {
         }
         .navigationDestination(for: MediaItem.self) { item in
             MediaBrowseDestination(item: item).environment(\.mediaStreamScope, model.profile.id)
+        }
+        .navigationDestination(item: $pushedAudiobookGroup) { group in
+            if let libID = audiobookLibraryID, let siloClient = media.siloClient(for: model.profile) {
+                MobileAudiobookGroupBooksScreen(client: siloClient, profileID: model.profile.id, libraryID: libID, group: group)
+            }
+        }
+        .onChange(of: model.library?.id) { _, _ in
+            audiobookGroupTab = nil
         }
         .environment(\.mediaStreamScope, model.profile.id)
     }
@@ -205,9 +240,11 @@ private struct MobileServerLibraryContent: View {
     private var tabs: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                ForEach(ServerLibraryModel.Tab.allCases) { tab in
-                    let chosen = model.tab == tab
+                let visibleTabs: [ServerLibraryModel.Tab] = isAudiobookLibrary ? [.recommended, .library] : ServerLibraryModel.Tab.allCases
+                ForEach(visibleTabs) { tab in
+                    let chosen = audiobookGroupTab == nil && model.tab == tab
                     Button {
+                        audiobookGroupTab = nil
                         model.tab = tab
                     } label: {
                         Text(tab.title)
@@ -222,6 +259,26 @@ private struct MobileServerLibraryContent: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityAddTraits(chosen ? .isSelected : [])
+                }
+                if isAudiobookLibrary {
+                    ForEach(SiloAudiobookGroupBy.allCases) { groupBy in
+                        let chosen = audiobookGroupTab == groupBy
+                        Button {
+                            audiobookGroupTab = groupBy
+                        } label: {
+                            Text(groupBy.title)
+                                .font(.inter(14, chosen ? .bold : .semibold))
+                                .foregroundStyle(chosen ? .white : Color.white.opacity(0.62))
+                                .padding(.horizontal, 16).frame(height: 36)
+                                .background {
+                                    if chosen { chosenFill(Capsule()) } else { Capsule().fill(Color.white.opacity(0.065)) }
+                                }
+                                .overlay(Capsule().strokeBorder(chosen ? brandStroke : Color.white.opacity(0.08), lineWidth: chosen ? 1 : 0.75))
+                                .animation(.easeOut(duration: 0.18), value: chosen)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(chosen ? .isSelected : [])
+                    }
                 }
             }
             .padding(.horizontal, 16)
@@ -346,12 +403,15 @@ private struct MobileServerLibraryContent: View {
                             detail: model.browse.sort.direction(descending: model.browse.descending))
                 }
                 Menu {
-                    Picker("Show", selection: Binding(get: { model.browse.kind },
-                                                      set: { kind in model.setBrowse { $0.kind = kind } })) {
-                        ForEach(CatalogMediaFilter.allCases, id: \.self) { kind in Text(kind.rawValue).tag(kind) }
+                    if !isAudiobookLibrary {
+                        Picker("Show", selection: Binding(get: { model.browse.kind },
+                                                          set: { kind in model.setBrowse { $0.kind = kind } })) {
+                            ForEach(CatalogMediaFilter.allCases, id: \.self) { kind in Text(kind.rawValue).tag(kind) }
+                        }
                     }
-                    Toggle("Unwatched Only", isOn: Binding(get: { model.browse.unwatchedOnly },
-                                                           set: { on in model.setBrowse { $0.unwatchedOnly = on } }))
+                    Toggle(isAudiobookLibrary ? "Unfinished Only" : "Unwatched Only",
+                           isOn: Binding(get: { model.browse.unwatchedOnly },
+                                         set: { on in model.setBrowse { $0.unwatchedOnly = on } }))
                     if !model.genres.isEmpty {
                         Menu("Genre") {
                             Picker("Genre", selection: Binding(get: { model.browse.genre },
@@ -426,10 +486,12 @@ private struct MobileServerLibraryContent: View {
 
     @ViewBuilder
     private func titleCell(_ item: MediaItem) -> some View {
+        let shape: MediaArtShape = item.isAudiobook ? .square : cardShape
         Group {
             if item.opensPage {
-                MediaItemCard(item: item)
-                    .lineupHoldMenu(item.name, symbol: "film", items: { media.cardMenuItems(for: item) }) {
+                MediaItemCard(item: item, shape: shape)
+                    .lineupHoldMenu(item.name, symbol: item.isAudiobook ? "headphones" : "film",
+                                    items: { item.isAudiobook ? [] : media.cardMenuItems(for: item) }) {
                         pushed = item
                     }
             } else {
@@ -493,9 +555,9 @@ struct MobileServerLibraryRowScreen: View {
                     ForEach(items, id: \.libraryKey) { item in
                         Group {
                             if item.opensPage {
-                                MediaItemCard(item: item)
-                                    .lineupHoldMenu(item.name, symbol: "film",
-                                                    items: { media.cardMenuItems(for: item) }) { pushed = item }
+                                MediaItemCard(item: item, shape: item.isAudiobook ? .square : .poster)
+                                    .lineupHoldMenu(item.name, symbol: item.isAudiobook ? "headphones" : "film",
+                                                    items: { item.isAudiobook ? [] : media.cardMenuItems(for: item) }) { pushed = item }
                             } else {
                                 MediaPlayableCard(item: item)
                             }

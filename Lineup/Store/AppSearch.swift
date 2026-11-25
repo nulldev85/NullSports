@@ -4,6 +4,7 @@ import Foundation
 enum AppSearchCategory: String, CaseIterable, Identifiable, Sendable {
     case movies, shows, live, vod
     #if os(iOS)
+    case audiobooks
     case collections
     #endif
 
@@ -11,7 +12,7 @@ enum AppSearchCategory: String, CaseIterable, Identifiable, Sendable {
 
     var includesServerTitles: Bool {
         #if os(iOS)
-        self == .movies || self == .shows || self == .vod
+        self == .movies || self == .shows || self == .vod || self == .audiobooks
         #else
         self == .movies || self == .shows
         #endif
@@ -24,6 +25,7 @@ enum AppSearchCategory: String, CaseIterable, Identifiable, Sendable {
         case .live: "Live TV"
         case .vod: "VOD"
         #if os(iOS)
+        case .audiobooks: "Audiobooks"
         case .collections: "Collections"
         #endif
         }
@@ -36,6 +38,7 @@ enum AppSearchCategory: String, CaseIterable, Identifiable, Sendable {
         case .live: "dot.radiowaves.left.and.right"
         case .vod: "play.rectangle.on.rectangle"
         #if os(iOS)
+        case .audiobooks: "headphones"
         case .collections: "rectangle.stack"
         #endif
         }
@@ -73,6 +76,7 @@ struct AppSearchHit: Identifiable, Sendable {
         switch kind {
         case .title(let item, _):
             #if os(iOS)
+            if item.isAudiobook { return .audiobooks }
             if item.type == "Video" { return .vod }
             #endif
             return AppSearch.isShow(item) ? .shows : .movies
@@ -92,6 +96,7 @@ struct AppSearchResults: Sendable {
     var live: [AppSearchHit] = []
     var vod: [AppSearchHit] = []
     #if os(iOS)
+    var audiobooks: [AppSearchHit] = []
     var collections: [AppSearchHit] = []
     #endif
 
@@ -102,6 +107,7 @@ struct AppSearchResults: Sendable {
         case .live: live
         case .vod: vod
         #if os(iOS)
+        case .audiobooks: audiobooks
         case .collections: collections
         #endif
         }

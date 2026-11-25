@@ -368,10 +368,16 @@ struct MediaItem: Codable, Identifiable, Hashable, Sendable {
 
     var isSeries: Bool { type == "Series" }
 
+    var isAudiobook: Bool { type == "Audiobook" }
+
+    /// A Silo audiobook library folder, distinct from video libraries so
+    /// catalog queries ask for `type=audiobook` and draw square covers.
+    var isAudiobookLibrary: Bool { id.hasPrefix("silo-audiobook-library:") }
+
     /// Whether this has a page of its own: art, description, facts, and a play
     /// button. A series has always had one; a film has one too, because the
     /// decision to watch a film is made from exactly those things.
-    var hasDetailPage: Bool { isSeries || type == "Movie" }
+    var hasDetailPage: Bool { isSeries || type == "Movie" || isAudiobook }
 
     /// Whether choosing this on a shelf opens a page rather than going
     /// straight to a list of streams. An episode goes straight there: it was

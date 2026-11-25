@@ -894,7 +894,10 @@ final class MobilePlaybackController: ObservableObject {
             guard let self, !Task.isCancelled, self.audioStartID == request else { return }
             do {
                 try await StartupTrace.shared.measure("activate audio") {
-                    try await self.audioSession.activate(for: self) { self.stopEveryoneElse() }
+                    try await self.audioSession.activate(for: self) {
+                        self.stopEveryoneElse()
+                        NotificationCenter.default.post(name: .lineupVideoPlaybackDidStart, object: nil)
+                    }
                 }
             } catch {
                 guard !Task.isCancelled, self.audioStartID == request else { return }

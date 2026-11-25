@@ -3725,6 +3725,32 @@ final class MediaLibrary {
         return (groups, serverError)
     }
 
+    /// Searches connected Silo servers for audiobooks matching `query`.
+    func searchSiloAudiobooks(_ query: String) async -> [SearchGroup] {
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !term.isEmpty else { return [] }
+        let targets = profiles.compactMap { profile -> (MediaServerProfile, SiloClient)? in
+            guard profile.brand == .silo, let silo = siloClient(for: profile) else { return nil }
+            return (profile, silo)
+        }
+        guard !targets.isEmpty else { return [] }
+        let answers = await withTaskGroup(of: (Int, [MediaItem]).self) { group in
+            for (index, (profile, silo)) in targets.enumerated() {
+                group.addTask {
+                    let found = (try? await silo.search(userID: profile.userID, query: term, types: ["Audiobook"])) ?? []
+                    return (index, found.map { $0.servedBy(profile.id) })
+                }
+            }
+            var map: [Int: [MediaItem]] = [:]
+            for await (index, items) in group { map[index] = items }
+            return map
+        }
+        return targets.enumerated().compactMap { index, entry in
+            guard let items = answers[index], !items.isEmpty else { return nil }
+            return SearchGroup(serverID: entry.0.id, serverName: entry.0.name, items: items)
+        }
+    }
+
     // MARK: - Shelves
 
     /// Add a shelf for a library or collection, on the server it belongs to.
