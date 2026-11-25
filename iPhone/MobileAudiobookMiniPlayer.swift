@@ -3,8 +3,10 @@ import SwiftUI
 /// Persistent floating Audiobook Mini-Player bar displayed above Lineup's bottom
 /// tab bar whenever an audiobook is loaded and the full-screen player is minimized.
 struct MobileAudiobookMiniPlayer: View {
-    @Environment(MobileAudiobookPlayer.self) private var player
+    @Environment(MobileAudiobookPlayer.self) private var injectedPlayer: MobileAudiobookPlayer?
     let liquidGlass: Bool
+
+    private var player: MobileAudiobookPlayer { injectedPlayer ?? .shared }
 
     var body: some View {
         if let book = player.book {

@@ -145,7 +145,14 @@ final class MobileAudiobookPlayer {
 
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private var client: SiloClient?
-    @ObservationIgnored private let player = AVPlayer()
+    @ObservationIgnored private var _player: AVPlayer?
+    private var player: AVPlayer {
+        if let existing = _player { return existing }
+        let created = AVPlayer()
+        created.automaticallyWaitsToMinimizeStalling = true
+        _player = created
+        return created
+    }
     @ObservationIgnored private var siloSession: SiloPlaybackSession?
     @ObservationIgnored private var currentAsset: SiloPlaybackAsset?
     @ObservationIgnored private var loadGeneration = 0
@@ -195,7 +202,6 @@ final class MobileAudiobookPlayer {
         } else {
             self.showChapterTimeline = true
         }
-        player.automaticallyWaitsToMinimizeStalling = true
         installSystemObservers()
     }
 
@@ -459,7 +465,7 @@ final class MobileAudiobookPlayer {
         sleepDeadline = nil
         sleepChapterEnd = nil
         sleepRemainingSeconds = nil
-        player.volume = 1.0
+        _player?.volume = 1.0
     }
 
     private func startSleepCountdownTask() {
@@ -554,8 +560,8 @@ final class MobileAudiobookPlayer {
         siloSession = nil
         currentAsset = nil
         teardownPlayerItemObservers()
-        player.pause()
-        player.replaceCurrentItem(with: nil)
+        _player?.pause()
+        _player?.replaceCurrentItem(with: nil)
 
         if let closingBook, let closingClient, finalPos > 0 {
             Task {
@@ -777,7 +783,7 @@ final class MobileAudiobookPlayer {
 
     private func installPeriodicTimeObserver() {
         if let timeObserver {
-            player.removeTimeObserver(timeObserver)
+            _player?.removeTimeObserver(timeObserver)
             self.timeObserver = nil
         }
         let interval = CMTime(seconds: 0.25, preferredTimescale: 600)
@@ -809,7 +815,7 @@ final class MobileAudiobookPlayer {
         statusObservation?.invalidate(); statusObservation = nil
         timeControlObservation?.invalidate(); timeControlObservation = nil
         if let timeObserver {
-            player.removeTimeObserver(timeObserver)
+            _player?.removeTimeObserver(timeObserver)
             self.timeObserver = nil
         }
         if let itemEndObserver {

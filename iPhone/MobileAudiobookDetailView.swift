@@ -7,8 +7,10 @@ import SwiftUI
 /// Audiobook Player on Play or chapter tap.
 struct MobileAudiobookDetailView: View {
     @Environment(MediaLibrary.self) private var media
-    @Environment(MobileAudiobookPlayer.self) private var audiobookPlayer
+    @Environment(MobileAudiobookPlayer.self) private var injectedAudiobookPlayer: MobileAudiobookPlayer?
     @Environment(\.mediaStreamScope) private var pageScope
+
+    private var audiobookPlayer: MobileAudiobookPlayer { injectedAudiobookPlayer ?? .shared }
 
     let item: MediaItem
 

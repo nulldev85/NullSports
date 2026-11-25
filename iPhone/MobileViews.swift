@@ -10,8 +10,10 @@ private struct MobileScheduleRefreshContext: Equatable {
 struct MainView: View {
     @Environment(SportsLibrary.self) private var library
     @Environment(MediaLibrary.self) private var media
-    @Environment(MobileAudiobookPlayer.self) private var audiobookPlayer
+    @Environment(MobileAudiobookPlayer.self) private var injectedAudiobookPlayer: MobileAudiobookPlayer?
     @Environment(\.scenePhase) private var scenePhase
+
+    private var audiobookPlayer: MobileAudiobookPlayer { injectedAudiobookPlayer ?? .shared }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var tab = 0
     @State private var playing: XtreamStream?
@@ -53,13 +55,15 @@ struct MainView: View {
         // Persistent Audiobook Mini-Player sits cleanly above the bottom tab bar
         // whenever an audiobook is loaded and minimized.
         .overlay(alignment: .bottom) {
-            if audiobookPlayer.hasActiveBook && !audiobookPlayer.isExpanded && !inlinePlayerFullscreen {
-                MobileAudiobookMiniPlayer(liquidGlass: navigationGlass)
-                    .padding(.bottom, 76)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            Group {
+                if audiobookPlayer.hasActiveBook && !audiobookPlayer.isExpanded && !inlinePlayerFullscreen {
+                    MobileAudiobookMiniPlayer(liquidGlass: navigationGlass)
+                        .padding(.bottom, 76)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
             }
+            .animation(.smooth(duration: 0.26), value: audiobookPlayer.hasActiveBook && !audiobookPlayer.isExpanded)
         }
-        .animation(.smooth(duration: 0.26), value: audiobookPlayer.hasActiveBook && !audiobookPlayer.isExpanded)
         .fullScreenCover(isPresented: Binding(
             get: { audiobookPlayer.isExpanded && audiobookPlayer.hasActiveBook },
             set: { audiobookPlayer.isExpanded = $0 }

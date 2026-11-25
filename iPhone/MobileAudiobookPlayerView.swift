@@ -6,7 +6,9 @@ import AVKit
 /// scrubbing, playback speed presets, sleep timer with fade-out, chapters list,
 /// bookmarks, AirPlay route picker, and swipe-down minimize to the Mini-Player.
 struct MobileAudiobookPlayerView: View {
-    @Environment(MobileAudiobookPlayer.self) private var player
+    @Environment(MobileAudiobookPlayer.self) private var injectedPlayer: MobileAudiobookPlayer?
+
+    private var player: MobileAudiobookPlayer { injectedPlayer ?? .shared }
 
     @State private var showChapters = false
     @State private var showSpeed = false
