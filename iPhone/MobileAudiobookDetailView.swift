@@ -8,9 +8,11 @@ import SwiftUI
 struct MobileAudiobookDetailView: View {
     @Environment(MediaLibrary.self) private var media
     @Environment(MobileAudiobookPlayer.self) private var injectedAudiobookPlayer: MobileAudiobookPlayer?
+    @Environment(MobileSiloDownloadManager.self) private var injectedDownloads: MobileSiloDownloadManager?
     @Environment(\.mediaStreamScope) private var pageScope
 
     private var audiobookPlayer: MobileAudiobookPlayer { injectedAudiobookPlayer ?? .shared }
+    private var siloDownloads: MobileSiloDownloadManager { injectedDownloads ?? .shared }
 
     let item: MediaItem
 
@@ -318,8 +320,46 @@ struct MobileAudiobookDetailView: View {
                     ) {
                         Task { await toggleWatchlist() }
                     }
+
+                    if let ctx = serverContext,
+                       let bookDetail = detail,
+                       siloDownloads.canDownload(on: ctx.profile.id)
+                           || siloDownloads.record(forAudiobook: bookDetail.contentID, profileID: ctx.profile.id) != nil {
+                        MobileSiloDownloadButton(
+                            record: siloDownloads.record(forAudiobook: bookDetail.contentID, profileID: ctx.profile.id),
+                            capability: siloDownloads.capability(for: ctx.profile.id),
+                            isAudioOnly: true,
+                            onStartQuality: { _ in
+                                Task {
+                                    await siloDownloads.startAudiobookDownload(
+                                        detail: bookDetail,
+                                        profile: ctx.profile,
+                                        client: ctx.client
+                                    )
+                                }
+                            },
+                            onPlayOffline: { rec in
+                                audiobookPlayer.playDownloaded(rec, client: ctx.client, openPlayer: true)
+                            },
+                            client: ctx.client
+                        )
+                    }
                 }
                 .disabled(savingState)
+
+                if let ctx = serverContext,
+                   let rec = siloDownloads.record(forAudiobook: item.id, profileID: ctx.profile.id),
+                   rec.isCompleted || rec.state.isActive {
+                    HStack(spacing: 6) {
+                        Image(systemName: rec.isCompleted ? "arrow.down.circle.fill" : "arrow.down.circle")
+                            .font(.system(size: 11.5, weight: .bold))
+                            .foregroundStyle(LineupStyle.highlight)
+                        Text(rec.isCompleted ? "Downloaded · \(rec.statusSummary)" : rec.statusSummary)
+                            .font(.inter(12, .semibold))
+                            .foregroundStyle(LineupPresentationStyle.secondary)
+                            .lineLimit(1)
+                    }
+                }
 
                 if effectiveProgress > 0 && effectiveProgress < 1 {
                     VStack(spacing: 6) {
@@ -619,12 +659,21 @@ struct MobileAudiobookDetailView: View {
 
     private func loadDetail() async {
         guard let ctx = serverContext else {
+            if let offline = siloDownloads.completedRecord(for: item),
+               let savedDetail = offline.audiobookDetail {
+                detail = savedDetail
+                loading = false
+                return
+            }
             error = "Connect your Silo server to load this audiobook."
             loading = false
             return
         }
         loading = true
         error = nil
+        if siloDownloads.capability(for: ctx.profile.id) == nil {
+            Task { _ = await siloDownloads.refreshCapability(for: ctx.profile, client: ctx.client) }
+        }
         do {
             let loaded = try await ctx.client.audiobookDetail(itemID: item.id)
             guard !Task.isCancelled else { return }
@@ -634,7 +683,13 @@ struct MobileAudiobookDetailView: View {
             isPlayed = loaded.isPlayed
         } catch {
             guard !Task.isCancelled else { return }
-            self.error = error.localizedDescription
+            if let offline = siloDownloads.record(forAudiobook: item.id, profileID: ctx.profile.id),
+               let savedDetail = offline.audiobookDetail {
+                detail = savedDetail
+                self.error = nil
+            } else {
+                self.error = error.localizedDescription
+            }
         }
         loading = false
     }

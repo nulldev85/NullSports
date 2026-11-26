@@ -28,6 +28,7 @@ struct MobilePlayerView: View {
     /// a name can say 4K about a 1080p file, so the decoded picture wins.
     var sourceQuality: String? = nil
     var sourceChapters: [PlaybackChapter] = []
+    var offlineSubtitles: [MobilePlaybackController.OfflineSubtitleTrack] = []
     @State private var playbackOptionsOpen = false
     @AppStorage("Lineup.player.autoPlayNext.v1") private var autoPlayNext = false
     private var chapters: [PlaybackChapter] {
@@ -285,6 +286,7 @@ struct MobilePlayerView: View {
         controller.remoteHandoffTitle = name
         controller.remoteHandoffSubtitle = synopsis?.heading ?? synopsis?.detail
         controller.configureSiloPlayback(nativeSiloPlayback)
+        controller.configureOfflineSubtitles(offlineSubtitles)
         controller.remembersTracks(forShow: isLive ? nil : trackMemoryShow)
         controller.start(urls: urls, initialPosition: isLive ? nil : initialPosition)
     }

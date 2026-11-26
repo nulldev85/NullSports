@@ -63,6 +63,7 @@ struct MediaServersView: View {
     @State private var optionsOpen = false
     #if !os(tvOS)
     @State private var collectionsOpen = false
+    @State private var downloadsOpen = false
     @State private var choosingProfile: MediaServerProfile?
     @State private var newCollectionName = ""
     #endif
@@ -153,8 +154,18 @@ struct MediaServersView: View {
                         description: Text(media.profiles.count > 1
                              ? "Lineup couldn't load your libraries. Check that your servers are running and reachable from this network."
                              : "Lineup couldn't load your libraries. Check that the server is running and reachable from this network.")) {
-                        Button("Try Again") { Task { await media.reload() } }
-                            .lineupProminentButton()
+                        VStack(spacing: 12) {
+                            Button("Try Again") { Task { await media.reload() } }
+                                .lineupProminentButton()
+                            if !MobileSiloDownloadManager.shared.completedRecords.isEmpty {
+                                Button {
+                                    downloadsOpen = true
+                                } label: {
+                                    Label("Open Downloads", systemImage: "arrow.down.circle.fill")
+                                }
+                                .buttonStyle(MobileLibraryDetailButtonStyle(selected: true))
+                            }
+                        }
                     }
                 } else if let server = serverLibraryProfile {
                     MobileServerLibraryScreen(profile: server)
@@ -170,6 +181,7 @@ struct MediaServersView: View {
             }
             .modifier(ClearLibraryHeader())
             .navigationDestination(isPresented: $collectionsOpen) { MobileLibraryCollectionsView() }
+            .navigationDestination(isPresented: $downloadsOpen) { MobileSiloDownloadsScreen() }
             .toolbar {
                 LineupToolbarItem(placement: .primaryAction) {
                     HStack(spacing: 8) {
@@ -331,7 +343,18 @@ struct MediaServersView: View {
                            id: "server-library-" + server.id.uuidString,
                            isSelected: shown?.id == server.id) { serverLibrary = server.id.uuidString }
         }
-        return [MobileMenuSection(id: "libraries", items: [lineup] + servers)]
+        var sections = [MobileMenuSection(id: "libraries", items: [lineup] + servers)]
+        let hasSilo = media.profiles.contains { $0.brand == .silo }
+        let downloadCount = MobileSiloDownloadManager.shared.completedRecords.count
+        if hasSilo || downloadCount > 0 {
+            let label = downloadCount > 0 ? "Downloads (\(downloadCount))" : "Downloads"
+            sections.append(MobileMenuSection(id: "offline", items: [
+                MobileMenuItem(label, symbol: "arrow.down.circle", id: "silo-downloads") {
+                    downloadsOpen = true
+                }
+            ]))
+        }
+        return sections
     }
 
     private static func libraryRowColors(for brand: MediaServerBrand) -> [Color] {

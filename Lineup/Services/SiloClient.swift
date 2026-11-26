@@ -577,21 +577,46 @@ actor SiloTransport {
         do { credential = try await task.value; refreshTask = nil; await persist?(credential) }
         catch { refreshTask = nil; throw error }
     }
-    func get<T: Decodable>(_ path: [String], method: String = "GET", query: [URLQueryItem] = [], body: [String: Any]? = nil) async throws -> T {
-        let data = try await raw(path, method: method, query: query, body: body)
-        return try JSONDecoder().decode(T.self, from: data)
-    }
-
-    func mutate(_ path: [String], method: String, body: [String: Any]? = nil) async throws {
-        _ = try await raw(path, method: method, body: body)
-    }
-    private func raw(_ path: [String], method: String, query: [URLQueryItem] = [], body: [String: Any]? = nil) async throws -> Data {
-        if let backoffUntil, backoffUntil > Date() { throw MediaIntegrationError.http(429, retryAfter: backoffUntil.timeIntervalSinceNow) }
+    func authorizedHeaders(extra: [String: String] = [:]) async throws -> [String: String] {
         try await authorize()
         guard !credential.accessToken.isEmpty else { throw MediaIntegrationError.disconnected }
         var headers = ["Authorization": "Bearer " + credential.accessToken, "X-Client-Name": "Lineup", "X-Silo-Device-Id": deviceID]
         if let profileID { headers["X-Profile-Id"] = profileID }
         if let proof = credential.profileToken { headers["X-Profile-Token"] = proof }
+        for (name, value) in extra { headers[name] = value }
+        return headers
+    }
+
+    func fetchAsset(relativePath: String) async throws -> Data {
+        guard let url = http.resolvedURL(relativePath) else { throw MediaIntegrationError.invalidResponse }
+        let headers = try await authorizedHeaders()
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
+        let (data, response) = try await http.session.countedData(for: request)
+        try Task.checkCancellation()
+        guard let httpResponse = response as? HTTPURLResponse else { throw MediaIntegrationError.invalidResponse }
+        guard (200..<300).contains(httpResponse.statusCode) else {
+            throw MediaIntegrationError.http(httpResponse.statusCode, retryAfter: nil)
+        }
+        guard data.count <= 32 * 1024 * 1024 else { throw MediaIntegrationError.invalidResponse }
+        return data
+    }
+
+    func get<T: Decodable>(_ path: [String], method: String = "GET", query: [URLQueryItem] = [],
+                           body: [String: Any]? = nil, extraHeaders: [String: String] = [:]) async throws -> T {
+        let data = try await raw(path, method: method, query: query, body: body, extraHeaders: extraHeaders)
+        return try JSONDecoder().decode(T.self, from: data)
+    }
+
+    func mutate(_ path: [String], method: String, body: [String: Any]? = nil,
+                extraHeaders: [String: String] = [:]) async throws {
+        _ = try await raw(path, method: method, body: body, extraHeaders: extraHeaders)
+    }
+    private func raw(_ path: [String], method: String, query: [URLQueryItem] = [], body: [String: Any]? = nil,
+                     extraHeaders: [String: String] = [:]) async throws -> Data {
+        if let backoffUntil, backoffUntil > Date() { throw MediaIntegrationError.http(429, retryAfter: backoffUntil.timeIntervalSinceNow) }
+        let headers = try await authorizedHeaders(extra: extraHeaders)
         do {
             return try await http.send(["api", "v2"] + path, method: method, query: query, headers: headers,
                 body: body.map { try MediaIntegrationHTTP.body($0) }).0

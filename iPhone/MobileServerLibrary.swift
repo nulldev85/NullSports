@@ -16,6 +16,9 @@ struct MobileServerLibraryScreen: View {
                     await withTaskGroup(of: Void.self) { group in
                         group.addTask { await model.start() }
                         if let silo { group.addTask { await silo.refresh() } }
+                        if profile.brand == .silo, let client = media.siloClient(for: profile) {
+                            group.addTask { await MobileSiloDownloadManager.shared.reconcileWithServer(profile: profile, client: client) }
+                        }
                     }
                 }
         } else {
@@ -39,6 +42,7 @@ private struct MobileServerLibraryContent: View {
     @State private var audiobookGroupTab: SiloAudiobookGroupBy?
     @State private var pushedAudiobookGroup: SiloAudiobookGroup?
     @State private var showingSiloSearch = false
+    @State private var showingDownloads = false
     @State private var localProgressRevision = 0
 
     private var isAudiobookLibrary: Bool {
@@ -160,6 +164,9 @@ private struct MobileServerLibraryContent: View {
                 MobileSiloSearchScreen(profile: model.profile, client: siloClient)
             }
         }
+        .navigationDestination(isPresented: $showingDownloads) {
+            MobileSiloDownloadsScreen()
+        }
         .onChange(of: model.library?.id) { _, _ in
             audiobookGroupTab = nil
         }
@@ -196,6 +203,11 @@ private struct MobileServerLibraryContent: View {
                                         Label(place.title, systemImage: silo.place == place ? "checkmark" : place.symbol)
                                     }
                                 }
+                                Button {
+                                    showingDownloads = true
+                                } label: {
+                                    Label("Downloads", systemImage: "arrow.down.circle")
+                                }
                             }
                         }
                         if silo == nil {
@@ -220,18 +232,23 @@ private struct MobileServerLibraryContent: View {
             Spacer(minLength: 8)
 
             if silo != nil {
-                Button {
-                    showingSiloSearch = true
-                } label: {
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: 16, weight: .bold))
-                        .foregroundStyle(LineupPresentationStyle.text)
-                        .frame(width: 40, height: 40)
-                        .background(LineupPresentationStyle.row, in: Circle())
-                        .overlay(Circle().strokeBorder(LineupPresentationStyle.border, lineWidth: 0.85))
+                HStack(spacing: 8) {
+                    MobileSiloDownloadsHeaderButton {
+                        showingDownloads = true
+                    }
+                    Button {
+                        showingSiloSearch = true
+                    } label: {
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 16, weight: .bold))
+                            .foregroundStyle(LineupPresentationStyle.text)
+                            .frame(width: 40, height: 40)
+                            .background(LineupPresentationStyle.row, in: Circle())
+                            .overlay(Circle().strokeBorder(LineupPresentationStyle.border, lineWidth: 0.85))
+                    }
+                    .buttonStyle(MobileCardButtonStyle())
+                    .accessibilityLabel("Search \(model.profile.name)")
                 }
-                .buttonStyle(MobileCardButtonStyle())
-                .accessibilityLabel("Search \(model.profile.name)")
             }
         }
         .padding(.horizontal, 16).padding(.top, 8)

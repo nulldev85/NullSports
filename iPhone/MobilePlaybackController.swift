@@ -174,11 +174,21 @@ final class MobilePlaybackController: ObservableObject {
     /// at the live edge. A title that stops is reopened where it was, and one
     /// that reaches its end has finished, not failed.
     var isLive = true
+    struct OfflineSubtitleTrack: Hashable, Sendable {
+        let url: URL
+        let title: String
+        let language: String
+    }
     private var nativeSiloPlayback: SiloPlaybackSession?
     private var pendingSiloSidecars: [SiloPlaybackSession.Sidecar] = []
+    private var pendingOfflineSubtitles: [OfflineSubtitleTrack] = []
     private var siloSidecarRestore: Task<Void, Never>?
     private var siloSubtitleWasOff = false
     private var siloSubtitleTitle: String?
+
+    func configureOfflineSubtitles(_ tracks: [OfflineSubtitleTrack]) {
+        pendingOfflineSubtitles = tracks
+    }
 
     func configureSiloPlayback(_ session: SiloPlaybackSession?) {
         nativeSiloPlayback = session
@@ -1518,7 +1528,22 @@ final class MobilePlaybackController: ObservableObject {
     }
 
     private func restoreSiloSidecarsIfNeeded() {
-        guard !loading, canAttachOnlineSubtitles, !pendingSiloSidecars.isEmpty, siloSidecarRestore == nil else { return }
+        guard !loading, canAttachOnlineSubtitles, siloSidecarRestore == nil else { return }
+        if !pendingOfflineSubtitles.isEmpty {
+            let offline = pendingOfflineSubtitles
+            pendingOfflineSubtitles = []
+            for track in offline where FileManager.default.fileExists(atPath: track.url.path) {
+                switch engine {
+                case .aether:
+                    _ = aetherSession?.addSubtitle(url: track.url, title: track.title, language: track.language)
+                case .mpv:
+                    mpvSession?.addSubtitle(url: track.url, title: track.title, language: track.language)
+                }
+            }
+            if engine == .aether { checkAetherPlayback() }
+            applySubtitleAppearance()
+        }
+        guard !pendingSiloSidecars.isEmpty else { return }
         let saved = pendingSiloSidecars, session = subtitleSessionID
         pendingSiloSidecars = []
         siloSidecarRestore = Task { [weak self] in

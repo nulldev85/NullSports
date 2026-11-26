@@ -56,6 +56,7 @@ final class MobileAudiobookPlayer {
     private(set) var bufferedTime: Double = 0
     private(set) var activePartIndex: Int = 0
     private(set) var rate: Double = 1.0
+    private(set) var isPlayingOffline: Bool = false
 
     // MARK: - Preferences
 
@@ -208,10 +209,63 @@ final class MobileAudiobookPlayer {
 
     // MARK: - Public Actions
 
+    /// Starts or resumes a downloaded audiobook straight from local storage,
+    /// working even with zero network connection (Airplane Mode).
+    func playDownloaded(_ record: SiloLocalDownloadRecord,
+                        client: SiloClient? = nil,
+                        startAt: Double? = nil,
+                        openPlayer: Bool = true) {
+        let detail: SiloAudiobookDetail
+        if let saved = record.audiobookDetail {
+            detail = saved
+        } else {
+            let duration = max(record.durationSeconds, 1)
+            let part = SiloAudiobookPart(
+                index: 0,
+                fileID: record.mediaFileID ?? record.id,
+                fileName: record.title,
+                container: "m4b",
+                codecAudio: "aac",
+                bitrate: 0,
+                fileSize: record.effectiveByteSize,
+                durationSeconds: duration,
+                startOffsetSeconds: 0,
+                endOffsetSeconds: duration,
+                rawChapters: []
+            )
+            let authors = record.authorLine.map { [SiloAudiobookPerson(id: "author:0", name: $0, photoURL: nil)] } ?? []
+            let narrators = record.narratorLine.map { [SiloAudiobookPerson(id: "narrator:0", name: $0, photoURL: nil)] } ?? []
+            detail = SiloAudiobookDetail(
+                contentID: record.contentID,
+                title: record.title,
+                overview: record.overview,
+                year: record.year,
+                genres: record.genres,
+                publisher: nil,
+                posterURL: record.remotePosterURL.flatMap(URL.init(string:)),
+                backdropURL: nil,
+                authors: authors,
+                narrators: narrators,
+                series: nil,
+                otherNarrations: [],
+                alsoByAuthor: [],
+                similar: [],
+                parts: [part],
+                chapters: [],
+                totalDurationSeconds: duration,
+                resumePositionSeconds: 0,
+                isPlayed: false,
+                isFavorite: false,
+                inWatchlist: false
+            )
+        }
+        play(book: detail, client: client, profileID: record.serverProfileID, startAt: startAt, openPlayer: openPlayer)
+    }
+
     /// Starts or resumes an audiobook. If the same book is already loaded and
     /// `startAt` is nil, resumes immediately without tearing down the stream.
     func play(book: SiloAudiobookDetail,
-              client: SiloClient,
+              client: SiloClient?,
               profileID: UUID,
               startAt: Double? = nil,
               openPlayer: Bool = true) {
@@ -223,9 +277,10 @@ final class MobileAudiobookPlayer {
         if openPlayer { isExpanded = true }
 
         // Same book already loaded: seek or resume in place.
-        if self.book?.contentID == book.contentID, self.serverProfileID == profileID, siloSession != nil {
+        if self.book?.contentID == book.contentID, self.serverProfileID == profileID,
+           (siloSession != nil || isPlayingOffline) {
             self.book = book
-            self.client = client
+            if let client { self.client = client }
             if let startAt {
                 seek(to: startAt, autoplay: true)
             } else if !isPlaying {
@@ -342,8 +397,8 @@ final class MobileAudiobookPlayer {
 
     func resume() {
         guard let book else { return }
-        // If playback previously errored or reached the end with no live session, reopen cleanly.
-        if siloSession == nil || player.currentItem == nil {
+        // If playback previously errored or reached the end with no live session/item, reopen cleanly.
+        if (!isPlayingOffline && siloSession == nil) || player.currentItem == nil {
             let restartAt = (currentTime >= max(0, book.totalDurationSeconds - 2)) ? 0 : currentTime
             let idx = max(0, SiloAudiobookTimeline.partIndex(in: book.parts, at: restartAt))
             openPart(index: idx, absolutePosition: restartAt, autoplay: true)
@@ -430,7 +485,7 @@ final class MobileAudiobookPlayer {
         currentTime = target
 
         // Different part: seamlessly tear down old part session and open target part.
-        if targetPartIndex != activePartIndex || siloSession == nil || player.currentItem == nil {
+        if targetPartIndex != activePartIndex || (!isPlayingOffline && siloSession == nil) || player.currentItem == nil {
             activePartIndex = targetPartIndex
             openPart(index: targetPartIndex, absolutePosition: target, autoplay: autoplay)
             return
@@ -634,6 +689,7 @@ final class MobileAudiobookPlayer {
         }
 
         isPlaying = false
+        isPlayingOffline = false
         isLoading = false
         isSwitchingPart = false
         isExpanded = false
@@ -658,24 +714,51 @@ final class MobileAudiobookPlayer {
                           autoplay: Bool,
                           previousSessionToStop: SiloPlaybackSession? = nil,
                           beforeStart: (@Sendable () async -> Void)? = nil) {
-        guard let book, let client, index >= 0, index < book.parts.count else { return }
+        guard let book, index >= 0, index < book.parts.count else { return }
         let part = book.parts[index]
         let localStart = SiloAudiobookTimeline.localTime(in: part, for: absolutePosition)
+        let localPartURL = serverProfileID.flatMap {
+            MobileSiloDownloadManager.shared.localAudiobookPartURL(
+                profileID: $0,
+                contentID: book.contentID,
+                partIndex: index
+            )
+        }
 
         loadGeneration += 1
         let generation = loadGeneration
         loadTask?.cancel()
 
-        isLoading = true
-        isSwitchingPart = siloSession != nil || previousSessionToStop != nil
+        isLoading = localPartURL == nil
+        isSwitchingPart = siloSession != nil || previousSessionToStop != nil || isPlayingOffline
         error = nil
         activePartIndex = index
 
         let previousSession = previousSessionToStop ?? siloSession
         siloSession = nil
         currentAsset = nil
+        isPlayingOffline = localPartURL != nil
         teardownPlayerItemObservers()
         _player?.pause()
+
+        if let localPartURL {
+            loadTask = Task { [weak self] in
+                guard let self else { return }
+                if let beforeStart { await beforeStart() }
+                if let previousSession { await previousSession.stop() }
+                guard !Task.isCancelled, self.loadGeneration == generation else { return }
+                self.installLocalFile(url: localPartURL, startAt: localStart, autoplay: autoplay)
+            }
+            return
+        }
+
+        guard let client else {
+            isLoading = false
+            isSwitchingPart = false
+            isPlaying = false
+            error = "Connect to your Silo server or download this audiobook to play offline."
+            return
+        }
 
         loadTask = Task { [weak self] in
             guard let self else { return }
@@ -724,11 +807,22 @@ final class MobileAudiobookPlayer {
         }
     }
 
+    private func installLocalFile(url: URL, startAt: Double, autoplay: Bool) {
+        currentAsset = nil
+        isPlayingOffline = true
+        installPlayerItem(url: url, startAt: startAt, autoplay: autoplay)
+    }
+
     private func installAsset(_ asset: SiloPlaybackAsset, part: SiloAudiobookPart, autoplay: Bool) {
         currentAsset = asset
+        isPlayingOffline = false
+        installPlayerItem(url: asset.url, startAt: asset.lease.playerStart, autoplay: autoplay)
+    }
+
+    private func installPlayerItem(url: URL, startAt: Double, autoplay: Bool) {
         teardownPlayerItemObservers()
 
-        let item = AVPlayerItem(url: asset.url)
+        let item = AVPlayerItem(url: url)
         item.audioTimePitchAlgorithm = .timeDomain
         item.preferredForwardBufferDuration = 30
 
@@ -779,7 +873,6 @@ final class MobileAudiobookPlayer {
         player.replaceCurrentItem(with: item)
         installPeriodicTimeObserver()
 
-        let startAt = asset.lease.playerStart
         let beginPlayback: @MainActor () -> Void = { [weak self] in
             guard let self else { return }
             self.isLoading = false
@@ -934,7 +1027,7 @@ final class MobileAudiobookPlayer {
     }
 
     private func syncProgressNow(paused: Bool) {
-        guard let book, let client, siloSession != nil else { return }
+        guard let book, (siloSession != nil || isPlayingOffline) else { return }
         let position = currentTime
         let duration = book.totalDurationSeconds
         lastSyncAt = Date()
@@ -954,13 +1047,38 @@ final class MobileAudiobookPlayer {
                 completed: false
             )
             NotificationCenter.default.post(name: .lineupAudiobookProgressDidSync, object: contentID)
+            if isPlayingOffline || client == nil {
+                MobileSiloDownloadManager.shared.queueOfflineProgress(
+                    profileID: profileID,
+                    mediaItemID: contentID,
+                    positionSeconds: position,
+                    durationSeconds: duration,
+                    isAudiobook: true
+                )
+            }
         }
-        Task {
-            try? await client.syncAudiobookProgress(
-                contentID: contentID,
-                positionSeconds: position,
-                durationSeconds: duration
-            )
+        if let client {
+            Task {
+                do {
+                    try await client.syncAudiobookProgress(
+                        contentID: contentID,
+                        positionSeconds: position,
+                        durationSeconds: duration
+                    )
+                } catch {
+                    if let profileID = await MainActor.run(body: { self.serverProfileID }) {
+                        await MainActor.run {
+                            MobileSiloDownloadManager.shared.queueOfflineProgress(
+                                profileID: profileID,
+                                mediaItemID: contentID,
+                                positionSeconds: position,
+                                durationSeconds: duration,
+                                isAudiobook: true
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -1172,6 +1290,15 @@ final class MobileAudiobookPlayer {
     private func loadArtwork(url: URL?) {
         artworkTask?.cancel()
         artworkImage = nil
+        if let profileID = serverProfileID, let contentID = book?.contentID,
+           let rec = MobileSiloDownloadManager.shared.record(forAudiobook: contentID, profileID: profileID),
+           let localPoster = MobileSiloDownloadManager.shared.localPosterURL(for: rec),
+           let data = try? Data(contentsOf: localPoster),
+           let image = UIImage(data: data) {
+            artworkImage = image
+            updateNowPlayingInfo()
+            return
+        }
         guard let url else { return }
         artworkTask = Task { [weak self] in
             if let loaded = await LineupArt.load(url, pixels: 900) {

@@ -64,6 +64,10 @@ struct MediaDetailScreen: View {
     @State private var similarTitle = ""
     @State private var addingServer = false
     @State private var siloPerson: MobileSiloPersonRoute?
+    @Environment(MobileSiloDownloadManager.self) private var injectedSiloDownloads: MobileSiloDownloadManager?
+    private var siloDownloads: MobileSiloDownloadManager { injectedSiloDownloads ?? .shared }
+    @State private var playingOffline: MobileOfflineVideoSession?
+    @State private var showingSeasonQualityPicker = false
     #else
     @State private var siloPerson: TVSiloPersonRoute?
     @State private var siloBoxSet: TVSiloBoxSetRoute?
@@ -215,6 +219,36 @@ struct MediaDetailScreen: View {
         #else
         // From the start means from the start here too, as on the TV.
         .lineupFullScreenCover(item: $chosen) { episode in MediaSourcePicker(item: episode, startsOver: startingOver, scope: pageScope) }
+        .lineupFullScreenCover(item: $playingOffline) { session in
+            MobileOfflineVideoPlayerCover(session: session) { nextRecord in
+                playingOffline = MobileOfflineVideoSession(record: nextRecord, nextEpisode: nil)
+            }
+        }
+        .lineupSheet(isPresented: $showingSeasonQualityPicker) {
+            if let server = media.siloServer(of: subject) {
+                let cap = siloDownloads.capability(for: server.profile.id)
+                let options = (cap?.allowsBulkQuality == true)
+                    ? (cap?.resolvedQualityOptions ?? [SiloDownloadQualityOption(preset: "original", bitrate_kbps: nil, max_height: nil)])
+                    : [SiloDownloadQualityOption(preset: "original", bitrate_kbps: nil, max_height: nil)]
+                MobileSiloQualityPickerSheet(
+                    title: "Download \(selectedSeason?.name ?? "Season")",
+                    options: options
+                ) { chosenQuality in
+                    showingSeasonQualityPicker = false
+                    Task {
+                        await siloDownloads.startSeasonDownload(
+                            series: subject,
+                            seasonNumber: selectedSeason?.indexNumber,
+                            episodes: episodes,
+                            profile: server.profile,
+                            client: server.client,
+                            quality: chosenQuality
+                        )
+                    }
+                }
+                .presentationDetents([.medium])
+            }
+        }
         #endif
     }
 
@@ -473,6 +507,13 @@ struct MediaDetailScreen: View {
 
     private func choosePlayback(_ item: MediaItem?, fromBeginning: Bool = false) {
         guard let item else { return }
+        #if !os(tvOS)
+        if let offline = siloDownloads.completedRecord(for: item, profileID: media.siloServer(of: item)?.profile.id),
+           siloDownloads.localMediaURL(for: offline) != nil {
+            playingOffline = MobileOfflineVideoSession(record: offline, nextEpisode: nil, startsOver: fromBeginning)
+            return
+        }
+        #endif
         startingOver = fromBeginning
         chosen = item
     }
@@ -505,6 +546,31 @@ struct MediaDetailScreen: View {
                 iconButton(watched ? "checkmark.circle.fill" : "checkmark.circle", label: watchedAction, selected: watched,
                            action: toggleDetailWatched)
                 if siloExtras != nil { watchlistButton }
+                if ["Movie", "Episode"].contains(subject.type),
+                   let server = media.siloServer(of: subject),
+                   siloDownloads.canDownload(on: server.profile.id)
+                       || siloDownloads.record(for: subject, profileID: server.profile.id) != nil {
+                    MobileSiloDownloadButton(
+                        record: siloDownloads.record(for: subject, profileID: server.profile.id),
+                        capability: siloDownloads.capability(for: server.profile.id),
+                        isAudioOnly: false,
+                        buttonSize: buttonHeight,
+                        onStartQuality: { quality in
+                            Task {
+                                await siloDownloads.startMovieOrEpisodeDownload(
+                                    item: subject,
+                                    profile: server.profile,
+                                    client: server.client,
+                                    quality: quality
+                                )
+                            }
+                        },
+                        onPlayOffline: { rec in
+                            playingOffline = MobileOfflineVideoSession(record: rec, nextEpisode: nil, startsOver: false)
+                        },
+                        client: server.client
+                    )
+                }
                 if subject.isSeries {
                     iconButton("shuffle", label: "Shuffle Episodes") { choosePlayback(episodes.randomElement() ?? playTarget) }
                         .disabled(episodes.isEmpty)
@@ -626,22 +692,56 @@ struct MediaDetailScreen: View {
             seasonHeading.padding(.horizontal, horizontalPadding).lineupFocusRegion()
             #else
             PhoneShelfHeader(title: selectedSeason?.name ?? "Episodes", symbol: "list.number") {
-                if seasons.count > 1 {
-                    Button { setSeasonMenu(!seasonMenuOpen) } label: {
-                        HStack(spacing: 3) {
-                            Text("Seasons")
-                            Image(systemName: "chevron.down").font(.system(size: 12, weight: .heavy, design: .rounded))
-                                .rotationEffect(.degrees(seasonMenuOpen ? -180 : 0))
+                HStack(spacing: 12) {
+                    if let server = media.siloServer(of: subject),
+                       let cap = siloDownloads.capability(for: server.profile.id),
+                       cap.allowsSeasonDownload,
+                       !episodes.isEmpty {
+                        Button {
+                            if cap.allowsBulkQuality && cap.resolvedQualityOptions.count > 1 {
+                                showingSeasonQualityPicker = true
+                            } else {
+                                Task {
+                                    await siloDownloads.startSeasonDownload(
+                                        series: subject,
+                                        seasonNumber: selectedSeason?.indexNumber,
+                                        episodes: episodes,
+                                        profile: server.profile,
+                                        client: server.client,
+                                        quality: "original"
+                                    )
+                                }
+                            }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "arrow.down.circle")
+                                    .font(.system(size: 13, weight: .bold))
+                                Text("Download")
+                            }
+                            .font(.inter(13, .bold))
+                            .foregroundStyle(LineupStyle.highlight)
+                            .fixedSize()
                         }
-                        .font(.inter(14, .bold))
-                        .foregroundStyle(LineupStyle.highlight)
-                        .fixedSize()
-                        .contentShape(Rectangle())
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Download \(selectedSeason?.name ?? "Season")")
                     }
-                    .buttonStyle(.plain)
-                    .anchorPreference(key: MediaSeasonMenuAnchor.self, value: .bounds) { $0 }
-                    .accessibilityLabel("Seasons")
-                    .accessibilityHint(seasonMenuOpen ? "Closes the list of seasons" : "Shows the list of seasons")
+                    if seasons.count > 1 {
+                        Button { setSeasonMenu(!seasonMenuOpen) } label: {
+                            HStack(spacing: 3) {
+                                Text("Seasons")
+                                Image(systemName: "chevron.down").font(.system(size: 12, weight: .heavy, design: .rounded))
+                                    .rotationEffect(.degrees(seasonMenuOpen ? -180 : 0))
+                            }
+                            .font(.inter(14, .bold))
+                            .foregroundStyle(LineupStyle.highlight)
+                            .fixedSize()
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .anchorPreference(key: MediaSeasonMenuAnchor.self, value: .bounds) { $0 }
+                        .accessibilityLabel("Seasons")
+                        .accessibilityHint(seasonMenuOpen ? "Closes the list of seasons" : "Shows the list of seasons")
+                    }
                 }
             }
             #endif
@@ -681,7 +781,7 @@ struct MediaDetailScreen: View {
                         ForEach(episodes) { episode in
                             MediaEpisodeCard(episode: episode)
                                 .lineupHoldMenu(episode.name, symbol: "tv",
-                                                items: { media.episodeMenuItems(for: episode) }) {
+                                                items: { episodeContextMenuItems(for: episode) }) {
                                     choosePlayback(episode)
                                 }
                                 .frame(width: 265)
@@ -1316,6 +1416,18 @@ struct MediaEpisodeCard: View {
                             .padding(8)
                     }
                 }
+                #if !os(tvOS)
+                .overlay(alignment: .topTrailing) {
+                    if let rec = MobileSiloDownloadManager.shared.completedRecord(for: episode), rec.isCompleted {
+                        Image(systemName: "arrow.down.circle.fill")
+                            .font(.system(size: 15, weight: .bold))
+                            .foregroundStyle(LineupStyle.highlight)
+                            .padding(4)
+                            .background(Color.black.opacity(0.68), in: Circle())
+                            .padding(8)
+                    }
+                }
+                #endif
     }
 
     @ViewBuilder private func artworkFrame(playback: MediaCardPlayback?) -> some View {
@@ -1491,7 +1603,13 @@ extension MediaDetailScreen {
     /// What Silo adds to the page of a film or show from a Silo server.
     fileprivate func loadSiloExtras() async {
         siloExtras = nil; siloLikeThis = []; inWatchlist = false; siloProfileID = nil
-        guard ["Movie", "Series"].contains(item.type), let server = media.siloServer(of: item) else { return }
+        guard let server = media.siloServer(of: item) else { return }
+        #if !os(tvOS)
+        if siloDownloads.capability(for: server.profile.id) == nil {
+            _ = await siloDownloads.refreshCapability(for: server.profile, client: server.client)
+        }
+        #endif
+        guard ["Movie", "Series"].contains(item.type) else { return }
         guard let found = try? await server.client.siloTitleExtras(itemID: item.id, isMovie: item.type == "Movie"),
               !Task.isCancelled else { return }
         siloProfileID = server.profile.id
@@ -1529,6 +1647,35 @@ extension MediaDetailScreen {
     }
 
     #if !os(tvOS)
+    fileprivate func episodeContextMenuItems(for episode: MediaItem) -> [MobileMenuItem] {
+        var items = media.episodeMenuItems(for: episode)
+        guard let server = media.siloServer(of: episode) ?? media.siloServer(of: subject) else { return items }
+        if let existing = siloDownloads.record(for: episode, profileID: server.profile.id) {
+            if existing.isCompleted {
+                items.insert(MobileMenuItem("Play Downloaded", symbol: "arrow.down.circle.fill") {
+                    playingOffline = MobileOfflineVideoSession(record: existing, nextEpisode: nil, startsOver: false)
+                }, at: 0)
+            }
+            items.append(MobileMenuItem(existing.isCompleted ? "Remove Download" : "Cancel Download",
+                                        symbol: "trash", isDestructive: true) {
+                siloDownloads.deleteDownload(id: existing.id, client: server.client)
+            })
+        } else if siloDownloads.canDownload(on: server.profile.id) {
+            items.insert(MobileMenuItem("Download Episode", symbol: "arrow.down.circle") {
+                Task {
+                    await siloDownloads.startMovieOrEpisodeDownload(
+                        item: episode,
+                        seriesItem: subject,
+                        profile: server.profile,
+                        client: server.client,
+                        quality: "original"
+                    )
+                }
+            }, at: 0)
+        }
+        return items
+    }
+
     fileprivate var watchlistButton: some View {
         Button(action: toggleSiloWatchlist) {
             Image(systemName: inWatchlist ? "bookmark.fill" : "bookmark")
