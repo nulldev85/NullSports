@@ -492,28 +492,39 @@ private struct MobileNavigationChrome: ViewModifier {
             // Extend only the floating overlay into the bottom container area.
             // Page clearance still comes from the actual capsule boundary.
             .overlay(alignment: .bottom) {
-                VStack(spacing: 8) {
-                    if showMiniPlayer {
-                        MobileAudiobookMiniPlayer(liquidGlass: glass)
-                            .padding(.horizontal, MobileLineupNavigationLayout.sideMargin)
-                            .transition(.move(edge: .bottom).combined(with: .opacity))
-                    }
+                ZStack {
                     if showCustomBar {
                         MobileLineupNavigationBar(selection: $selection, navigation: navigation,
                                                   compact: navigation.isCompact, liquidGlass: glass) { tab in
                             navigation.activate(tab) { selection = tab.rawValue }
                         }
+                        .padding(.bottom, MobileLineupNavigationLayout.bottomGap(safeAreaBottom: navigation.windowBottomInset))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                        .ignoresSafeArea(.container, edges: .bottom)
                         .transition(reduceMotion ? .identity : .opacity.combined(with: .offset(y: 8)))
                     }
                 }
-                .padding(.bottom, showCustomBar
-                    ? MobileLineupNavigationLayout.bottomGap(safeAreaBottom: navigation.windowBottomInset)
-                    : (navigation.windowBottomInset + 56))
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-                .ignoresSafeArea(.container, edges: .bottom)
                 // Keep the animation outside the conditional so the glass
-                // control and mini-player animate cleanly when appearing/disappearing.
+                // control also animates when it appears and disappears.
                 .animation(reduceMotion ? nil : MobileNavigationStyle.transitionAnimation, value: navigation.isCompact)
+            }
+            // Persistent Audiobook Mini-Player sits cleanly 8pt directly above
+            // the navigation bar without disturbing the bar's own layout/animation.
+            .overlay(alignment: .bottom) {
+                let miniBottom: CGFloat = showCustomBar
+                    ? (MobileLineupNavigationLayout.bottomGap(safeAreaBottom: navigation.windowBottomInset)
+                       + MobileLineupNavigationLayout.itemHeight + 2 * MobileLineupNavigationLayout.padding + 8)
+                    : (navigation.windowBottomInset + 56)
+                ZStack {
+                    if showMiniPlayer {
+                        MobileAudiobookMiniPlayer(liquidGlass: glass)
+                            .padding(.horizontal, MobileLineupNavigationLayout.sideMargin)
+                            .padding(.bottom, miniBottom)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                            .ignoresSafeArea(.container, edges: .bottom)
+                            .transition(reduceMotion ? .identity : .move(edge: .bottom).combined(with: .opacity))
+                    }
+                }
                 .animation(reduceMotion ? nil : .smooth(duration: 0.26), value: showMiniPlayer)
             }
     }
