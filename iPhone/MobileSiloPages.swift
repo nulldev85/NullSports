@@ -7,28 +7,43 @@ struct MobileSiloPage: View {
     let model: SiloPagesModel
     let open: (MediaItem) -> Void
     let seeAll: (ServerLibraryRow) -> Void
+    @State private var localProgressRevision = 0
 
     var body: some View {
-        switch model.place {
-        case .home: home
-        case .forYou: forYou
-        case .calendar: MobileSiloCalendar(model: model, open: open)
-        case .library: EmptyView()
+        Group {
+            switch model.place {
+            case .home: home
+            case .forYou: forYou
+            case .calendar: MobileSiloCalendar(model: model, open: open)
+            case .library: EmptyView()
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .lineupAudiobookProgressDidSync)) { _ in
+            localProgressRevision &+= 1
         }
     }
 
     // MARK: Home
 
+    private var displayedHomeRows: [ServerLibraryRow] {
+        _ = localProgressRevision
+        return SiloLocalAudiobookProgressStore.shared.mergeContinueListening(
+            into: model.home.rows,
+            profileID: model.profile.id
+        )
+    }
+
     @ViewBuilder
     private var home: some View {
+        let rows = displayedHomeRows
         switch model.homePhase {
         case .failed(let message):
             MobileSiloState.failure(message) { Task { await model.refresh() } }
-        case .loaded where model.home.rows.isEmpty:
+        case .loaded where rows.isEmpty:
             MobileSiloState.empty("Nothing on Home yet. Start watching something and it'll show up here.")
         case .loaded:
             LazyVStack(alignment: .leading, spacing: 30) {
-                ForEach(model.home.rows) { row in
+                ForEach(rows) { row in
                     MobileSiloRow(row: row, badges: model.badges, seeAll: { seeAll(row) }, open: open) { item in
                         guard model.canRemove(item, from: row) else { return [] }
                         let nextUp = model.home.dismissals[row.id]?[item.id]?.surface == .nextUp
@@ -170,8 +185,9 @@ struct MobileSiloCell: View {
     var body: some View {
         Group {
             if item.opensPage {
-                MediaItemCard(item: item)
-                    .lineupHoldMenu(item.name, symbol: "film", items: { menu() + media.cardMenuItems(for: item) }) {
+                MediaItemCard(item: item, shape: item.isAudiobook ? .square : .poster)
+                    .lineupHoldMenu(item.name, symbol: item.isAudiobook ? "headphones" : "film",
+                                    items: { item.isAudiobook ? menu() : (menu() + media.cardMenuItems(for: item)) }) {
                         open(item)
                     }
             } else {

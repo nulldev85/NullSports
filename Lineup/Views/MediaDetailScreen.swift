@@ -226,12 +226,28 @@ struct MediaDetailScreen: View {
             VStack(alignment: .leading, spacing: 20) {
                 hero
                 VStack(alignment: .leading, spacing: 16) {
-                    GeometryReader { titleArea in
-                        MobileFanartTitle(item: subject, width: titleArea.size.width, height: 88, alignment: .center) {
+                    if let episodeContext = subject.episodeContextLabel {
+                        VStack(spacing: 8) {
+                            Text(episodeContext)
+                                .font(.inter(12.5, .bold))
+                                .tracking(0.4)
+                                .foregroundStyle(LineupStyle.highlight)
+                                .padding(.horizontal, 11)
+                                .padding(.vertical, 4)
+                                .background(LineupStyle.highlight.opacity(0.14), in: Capsule())
+                                .lineLimit(1)
                             Text(subject.name).font(titleFont).lineLimit(2).minimumScaleFactor(0.8)
                                 .multilineTextAlignment(.center).frame(maxWidth: .infinity)
                         }
-                    }.frame(height: 88)
+                        .frame(maxWidth: .infinity)
+                    } else {
+                        GeometryReader { titleArea in
+                            MobileFanartTitle(item: subject, width: titleArea.size.width, height: 88, alignment: .center) {
+                                Text(subject.name).font(titleFont).lineLimit(2).minimumScaleFactor(0.8)
+                                    .multilineTextAlignment(.center).frame(maxWidth: .infinity)
+                            }
+                        }.frame(height: 88)
+                    }
                     if let ratings = pageRatings ?? media.knownRatings(for: subject), !ratings.isEmpty {
                         MediaRatingChips(ratings: ratings, centered: true).frame(maxWidth: .infinity, alignment: .center)
                     }

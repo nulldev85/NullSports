@@ -20,6 +20,11 @@ private struct SiloPlaybackAcknowledgement: Decodable {
 /// separate from a remux's player clock, including after a remote seek.
 @MainActor
 final class SiloPlaybackSession {
+    enum PlaybackMode: Sendable {
+        case video
+        case audiobook
+    }
+
     struct Sidecar: Sendable { let data: Data; let title: String; let language: String }
     private(set) var sidecars: [Sidecar] = []
     var sourceProfileID: UUID?
@@ -32,6 +37,9 @@ final class SiloPlaybackSession {
     var retryAllowed: (() -> Bool)?
     private var client: SiloClient?
     private var fileID = ""
+    private var mode: PlaybackMode = .video
+    private var progressPersistence = "server"
+    private var bestEffortProgress = false
     private var retryTask: Task<Void, Never>?
     private var installationID = ""
     private var profileID = ""
@@ -53,10 +61,16 @@ final class SiloPlaybackSession {
     /// Silo's own player adds it: a player cannot send the header.
     private var mediaToken: String?
 
-    func open(client: SiloClient, fileID: String, position: Double) async throws -> SiloPlaybackAsset {
+    func open(client: SiloClient, fileID: String, position: Double,
+              mode: PlaybackMode = .video,
+              progressPersistence: String = "server",
+              bestEffortProgress: Bool = false) async throws -> SiloPlaybackAsset {
         guard !closed, self.client == nil, position.isFinite, position >= 0 else { throw MediaIntegrationError.invalidResponse }
         self.client = client
         self.fileID = fileID
+        self.mode = mode
+        self.progressPersistence = progressPersistence
+        self.bestEffortProgress = bestEffortProgress
         let capability: SiloPlaybackCapabilities = try await client.transport.get(["playback", "capabilities"])
         guard capability.allowed, capability.state == "available" else {
             throw MediaIntegrationError.unavailable("Silo playback is \(capability.state.replacingOccurrences(of: "_", with: " ")) for this account.")
@@ -68,12 +82,12 @@ final class SiloPlaybackSession {
         }
         installationID = installation; profileID = profile
         if capability.features.contains("seek_reanchor_v1") { features.append("seek_reanchor_v1") }
-        let evidence = Self.playerCapabilities()
+        let evidence = mode == .audiobook ? Self.audiobookCapabilities() : Self.playerCapabilities()
         capabilities = evidence.capabilities; context = evidence.context
         let body: [String: Any] = ["installation_id": installation, "protocol_version": 3,
             "client_features": features, "file_id": fileID, "profile_id": profile,
             "playback_attempt_id": attemptID, "quality_preference": "auto", "subtitle_fidelity_preference": "compatible",
-            "start_position": position, "progress_persistence": "server", "allow_alternate_versions": false,
+            "start_position": position, "progress_persistence": progressPersistence, "allow_alternate_versions": false,
             "client_capabilities": capabilities, "client_playback_context": context]
         let decision: SiloPlaybackDecision = try await client.transport.get(["playback", "start"], method: "POST", body: body)
         mediaToken = await client.transport.currentCredential().accessToken
@@ -245,7 +259,9 @@ final class SiloPlaybackSession {
                 self.client = nil; self.sequence = 0; self.progressWriting = false
                 self.features = ["playback_plan_v3"]; self.attemptID = UUID().uuidString
                 self.lastProgressAt = .distantPast
-                let prepared = try await self.open(client: client, fileID: self.fileID, position: position)
+                let prepared = try await self.open(client: client, fileID: self.fileID, position: position,
+                                                   mode: self.mode, progressPersistence: self.progressPersistence,
+                                                   bestEffortProgress: self.bestEffortProgress)
                 guard !self.closed, self.retryAllowed?() != false else { await self.stop(); return }
                 self.lastPaused = paused
                 self.isReplanning = false
@@ -274,7 +290,9 @@ final class SiloPlaybackSession {
                 }
             } catch {
                 guard !Task.isCancelled else { return }
-                self?.failed?("Silo playback progress could not be synced. " + error.localizedDescription)
+                if self?.bestEffortProgress != true {
+                    self?.failed?("Silo playback progress could not be synced. " + error.localizedDescription)
+                }
             }
         }
     }
@@ -401,6 +419,74 @@ final class SiloPlaybackSession {
             "output": [:], "deliveries": ["original_http": delivery(containers, claims: ["client_managed_dynamic_range_v1"]),
                                           "progressive": delivery(["mp4", "matroska", "mkv", "mpegts"]),
                                           "hls": delivery(["fmp4", "mp4", "mpegts", "ts"])]]
+        return (capabilities, context)
+    }
+
+    /// Native AVPlayer audio capabilities for Silo audiobooks.
+    /// Declaring exact AVPlayer-supported audio containers lets `.m4b`, `.m4a`,
+    /// `.mp3`, `.flac`, `.aac`, and `.wav` direct-play untouched while asking
+    /// Silo to transparently adapt unsupported containers (like `.ogg` or `.wma`)
+    /// into HLS/MP4 AAC so every audiobook on the server plays cleanly.
+    nonisolated static func audiobookCapabilities() -> (capabilities: [String: Any], context: [String: Any]) {
+        #if os(tvOS)
+        let platform = "tvos", form = "tv"
+        #else
+        let platform = "ios", form = "phone"
+        #endif
+        let audio = ["aac", "mp3", "alac", "flac", "ac3", "eac3", "pcm_s16le", "pcm_s24le", "opus"]
+        let originalContainers = ["m4b", "m4a", "mp4", "mp3", "aac", "flac", "alac", "wav", "aiff", "caf", "mpegts", "ts"]
+        let progressiveContainers = ["mp4", "m4a", "m4b", "mp3", "aac", "mpegts"]
+        let hlsContainers = ["fmp4", "mp4", "mpegts", "ts"]
+        let capabilities: [String: Any] = [
+            "video_evidence": "declared",
+            "audio_evidence": "declared",
+            "codecs_video": ["h264"],
+            "codecs_video_hardware": ["h264"],
+            "codecs_audio": audio,
+            "containers": originalContainers,
+            "hdr": false,
+            "max_resolution": "1080p"
+        ]
+        func delivery(_ formats: [String]) -> [String: Any] {
+            [
+                "enabled": true,
+                "supported_on_device": true,
+                "containers": formats,
+                "video_codecs": ["h264"],
+                "audio_decode_codecs": audio,
+                "audio_passthrough_codecs": [],
+                "subtitles": [
+                    "embedded_text": false,
+                    "sidecar_text": false,
+                    "ass_styling": false,
+                    "embedded_bitmap": false,
+                    "sidecar_bitmap": false,
+                    "font_attachments": false
+                ],
+                "features": [],
+                "auth_header_refresh": false,
+                "validated_claims": [],
+                "transformations": []
+            ]
+        }
+        let context: [String: Any] = [
+            "protocol_version": 3,
+            "form_factor": form,
+            "app_version": Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.20.0",
+            "app_build": Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "",
+            "device": [
+                "platform": platform,
+                "manufacturer": "Apple",
+                "model": UIDevice.current.model,
+                "os_version": UIDevice.current.systemVersion
+            ],
+            "output": [:],
+            "deliveries": [
+                "original_http": delivery(originalContainers),
+                "progressive": delivery(progressiveContainers),
+                "hls": delivery(hlsContainers)
+            ]
+        ]
         return (capabilities, context)
     }
 }

@@ -168,6 +168,12 @@ struct MediaBrowseDestination: View {
             StreamingServicesScreen()
         } else if LibraryTrendingRow.row(id: item.id) != nil {
             TrendingRowScreen(id: item.id, title: item.name)
+        } else if item.isAudiobook {
+            #if os(iOS)
+            MobileAudiobookDetailView(item: item)
+            #else
+            MediaDetailScreen(item: item)
+            #endif
         } else if item.hasDetailPage || item.isPlayable {
             MediaDetailScreen(item: item)
         } else {

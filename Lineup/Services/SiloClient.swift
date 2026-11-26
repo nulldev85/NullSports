@@ -92,14 +92,15 @@ struct SiloTitle: Decodable, Sendable {
     struct Cast: Decodable, Sendable { let name: String?; let character: String? }
 
     func media(http: MediaIntegrationHTTP, forcedType: String? = nil, series: MediaItem? = nil) -> MediaItem {
-        let normalized = forcedType ?? ["movie": "Movie", "series": "Series", "episode": "Episode", "season": "Season"][type ?? ""] ?? "Video"
+        let normalized = forcedType ?? ["movie": "Movie", "series": "Series", "episode": "Episode", "season": "Season", "audiobook": "Audiobook"][type ?? ""] ?? "Video"
         let seconds = duration_seconds ?? runtime.map { Double($0) * 60 }
         var ids: [String: String] = [:]
         if let imdb_id { ids["Imdb"] = imdb_id }
         if let tmdb_id { ids["Tmdb"] = tmdb_id }
         if let tvdb_id { ids["Tvdb"] = tvdb_id }
+        let aspectRatio: Double = normalized == "Episode" ? 16 / 9 : (normalized == "Audiobook" ? 1.0 : 2 / 3)
         return MediaItem(id: content_id, name: title, type: normalized, overview: overview,
-            productionYear: year, primaryImageAspectRatio: normalized == "Episode" ? 16 / 9 : 2 / 3,
+            productionYear: year, primaryImageAspectRatio: aspectRatio,
             childCount: episode_count, genres: genres, officialRating: content_rating,
             communityRating: rating_imdb ?? rating_tmdb, criticRating: rating_rt_critic.map(Double.init),
             runTimeTicks: Self.ticks(seconds), premiereDate: air_date ?? release_date,
@@ -263,9 +264,15 @@ struct SiloClient: MediaServerClient {
 
     func views(userID: String) async throws -> [MediaItem] {
         let page: SiloPage<SiloLibrary> = try await transport.get(["user", "libraries"])
-        return page.items.filter { ["movies", "series", "mixed"].contains($0.type) }.map {
-            MediaItem(id: "silo-library:" + $0.id, name: $0.name, type: "CollectionFolder", overview: nil,
-                productionYear: nil, primaryImageAspectRatio: nil, childCount: nil)
+        #if os(iOS)
+        let supported = ["movies", "series", "mixed", "audiobooks"]
+        #else
+        let supported = ["movies", "series", "mixed"]
+        #endif
+        return page.items.filter { supported.contains($0.type) }.map {
+            let prefix = $0.type == "audiobooks" ? "silo-audiobook-library:" : "silo-library:"
+            return MediaItem(id: prefix + $0.id, name: $0.name, type: "CollectionFolder", overview: nil,
+                productionYear: nil, primaryImageAspectRatio: $0.type == "audiobooks" ? 1.0 : nil, childCount: nil)
         }
     }
     private func catalog(_ query: [URLQueryItem], limit: Int, pages: Int = 1,
@@ -308,6 +315,10 @@ struct SiloClient: MediaServerClient {
             return try await catalog([.init(name: "source", value: "library_collection"), .init(name: "library_id", value: library),
                 .init(name: "collection_id", value: collection)] + typeQuery, limit: limit)
         }
+        if parentID.hasPrefix("silo-audiobook-library:") {
+            return try await catalog([.init(name: "library_id", value: String(parentID.dropFirst("silo-audiobook-library:".count))),
+                .init(name: "type", value: "audiobook"), .init(name: "sort", value: "title")], limit: limit)
+        }
         if parentID.hasPrefix("silo-library:") {
             return try await catalog([.init(name: "library_id", value: String(parentID.dropFirst("silo-library:".count))),
                 .init(name: "type", value: type ?? "video"), .init(name: "sort", value: "title")], limit: limit)
@@ -334,7 +345,7 @@ struct SiloClient: MediaServerClient {
                 productionYear: nil, primaryImageAspectRatio: nil, childCount: nil)
             return try await episodes(series: series, seasonNumber: number)
         }
-        if ["silo-library:", "silo-collection:", "silo-curated:"].contains(where: { parent.id.hasPrefix($0) }) {
+        if ["silo-library:", "silo-audiobook-library:", "silo-collection:", "silo-curated:"].contains(where: { parent.id.hasPrefix($0) }) {
             return try await items(userID: userID, parentID: parent.id, sortBy: sortBy, limit: limit)
         }
         return []
@@ -455,7 +466,7 @@ struct SiloClient: MediaServerClient {
         []
     }
     func search(userID: String, query: String, types: [String]) async throws -> [MediaItem] {
-        let requested = Set(types).intersection(["Movie", "Series", "Episode"])
+        let requested = Set(types).intersection(["Movie", "Series", "Episode", "Audiobook"])
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !requested.isEmpty, !term.isEmpty else { return [] }
 
@@ -464,11 +475,16 @@ struct SiloClient: MediaServerClient {
         // fall back to PostgreSQL whenever the server's search index covers only
         // movies and series.
         if requested.contains("Movie"), requested.contains("Series") {
-            return try await searchCatalog(term, type: "video", accepted: ["Movie", "Series"])
+            let videos = try await searchCatalog(term, type: "video", accepted: ["Movie", "Series"])
+            if requested.contains("Audiobook") {
+                let books = (try? await searchCatalog(term, type: "audiobook", accepted: ["Audiobook"])) ?? []
+                return videos + books
+            }
+            return videos
         }
 
         var result: [MediaItem] = []
-        for kind in ["Movie", "Series", "Episode"] where requested.contains(kind) {
+        for kind in ["Movie", "Series", "Episode", "Audiobook"] where requested.contains(kind) {
             result += try await searchCatalog(term, type: kind.lowercased(), accepted: [kind])
         }
         return result
@@ -610,7 +626,17 @@ private struct SiloFilters: Decodable, Sendable { let genres: [String]? }
 extension SiloClient: ServerLibraryBrowsing {
     /// A library's own id, from the id Lineup gives it.
     static func libraryID(_ library: MediaItem) -> String? {
-        library.id.hasPrefix("silo-library:") ? String(library.id.dropFirst("silo-library:".count)) : nil
+        if library.id.hasPrefix("silo-audiobook-library:") {
+            return String(library.id.dropFirst("silo-audiobook-library:".count))
+        }
+        if library.id.hasPrefix("silo-library:") {
+            return String(library.id.dropFirst("silo-library:".count))
+        }
+        return nil
+    }
+
+    static func isAudiobookLibrary(_ library: MediaItem) -> Bool {
+        library.isAudiobookLibrary
     }
 
     func serverLibraries(userID: String) async throws -> [MediaItem] {
@@ -619,9 +645,12 @@ extension SiloClient: ServerLibraryBrowsing {
 
     func serverLibraryHome(userID: String, library: MediaItem) async throws -> ServerLibraryHome {
         guard let id = Self.libraryID(library) else { return ServerLibraryHome() }
-        let answer: SiloSections = try await transport.get(["library", id, "sections"],
+        let isAudio = Self.isAudiobookLibrary(library)
+        async let sectionsTask: SiloSections = transport.get(["library", id, "sections"],
             query: [.init(name: "poster_width", value: "500")])
+        let answer = try await sectionsTask
         var home = ServerLibraryHome()
+        var existingByID: [String: MediaItem] = [:]
         for section in answer.sections {
             let titles = section.items ?? []
             for title in titles { if let badges = title.badges { home.badges[title.content_id] = badges } }
@@ -629,10 +658,36 @@ extension SiloClient: ServerLibraryBrowsing {
                 ServerLibraryCollection(item: Self.collectionItem(card, http: http, library: id), detail: nil)
             }
             let items = titles.map { $0.media(http: http) }
+            for item in items where existingByID[item.id] == nil { existingByID[item.id] = item }
             guard !items.isEmpty || !collections.isEmpty else { continue }
             home.rows.append(ServerLibraryRow(id: section.id, title: section.title, items: items,
                                               collections: collections, source: .section(section.id),
                                               total: section.total_count))
+        }
+        // Silo marks an audiobook library's Continue Listening section as a
+        // featured single-book hero on some servers. Hydrate all in-progress
+        // audiobooks from `/api/v2/progress` so every started book remains in
+        // Continue Listening simultaneously.
+        if isAudio {
+            let activeBooks = await inProgressAudiobooks(libraryID: id, existing: existingByID)
+            if !activeBooks.isEmpty {
+                if let idx = home.rows.firstIndex(where: {
+                    let lower = $0.title.lowercased()
+                    return lower.contains("continue") || lower.contains("now listening")
+                }) {
+                    var merged = activeBooks
+                    let seen = Set(merged.map(\.id))
+                    merged += home.rows[idx].items.filter { !seen.contains($0.id) }
+                    home.rows[idx].items = merged
+                    home.rows[idx].total = merged.count
+                } else {
+                    home.rows.insert(
+                        ServerLibraryRow(id: "audiobook-continue-listening", title: "Continue Listening",
+                                         items: activeBooks, total: activeBooks.count),
+                        at: 0
+                    )
+                }
+            }
         }
         return home
     }
@@ -671,8 +726,9 @@ extension SiloClient: ServerLibraryBrowsing {
         case .random: "random"
         }
         let sort = browse.sort == .random ? field : (browse.descending ? "-" : "") + field
+        let catalogType = Self.isAudiobookLibrary(library) ? "audiobook" : (browse.kind.itemType?.lowercased() ?? "video")
         var query: [URLQueryItem] = [.init(name: "library_id", value: id),
-                                     .init(name: "type", value: browse.kind.itemType?.lowercased() ?? "video"),
+                                     .init(name: "type", value: catalogType),
                                      .init(name: "sort", value: sort)]
         if let genre = browse.genre { query.append(.init(name: "genre", value: genre)) }
         var found = try await page(query, cursor: cursor)
@@ -719,8 +775,9 @@ extension SiloClient: ServerLibraryBrowsing {
 
     func serverLibraryGenres(userID: String, library: MediaItem) async throws -> [String] {
         guard let id = Self.libraryID(library) else { return [] }
+        let catalogType = Self.isAudiobookLibrary(library) ? "audiobook" : "video"
         let filters: SiloFilters = try await transport.get(["catalog", "filters"], query: [
-            .init(name: "library_id", value: id), .init(name: "type", value: "video"),
+            .init(name: "library_id", value: id), .init(name: "type", value: catalogType),
             .init(name: "skip_technical", value: "true")])
         return filters.genres ?? []
     }

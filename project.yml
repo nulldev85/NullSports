@@ -6,7 +6,7 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "0.20.1"
+    MARKETING_VERSION: "0.21.0"
     CURRENT_PROJECT_VERSION: "104"
 packages:
   # VLCKit's official Swift Package is only published on the 4.0 alpha line
@@ -330,7 +330,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.nulldev85.NullSports.iOS
         PRODUCT_MODULE_NAME: LineupiOS
-        MARKETING_VERSION: "0.20.1"
+        MARKETING_VERSION: "0.21.0"
         CURRENT_PROJECT_VERSION: "159"
         PRODUCT_NAME: Lineup
         TARGETED_DEVICE_FAMILY: "1"

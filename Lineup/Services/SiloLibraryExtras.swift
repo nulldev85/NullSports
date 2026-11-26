@@ -291,7 +291,8 @@ extension SiloClient: ServerLibraryJumping {
     /// Where each letter starts in a library's titles in title order.
     func serverLibraryLetters(library: MediaItem, browse: ServerLibraryBrowse) async throws -> ServerLibraryLetters {
         guard let id = Self.libraryID(library), browse.jumpsByLetter else { return ServerLibraryLetters() }
-        let body: [String: Any] = ["library_id": id, "type": browse.kind.itemType?.lowercased() ?? "video",
+        let catalogType = Self.isAudiobookLibrary(library) ? "audiobook" : (browse.kind.itemType?.lowercased() ?? "video")
+        let body: [String: Any] = ["library_id": id, "type": catalogType,
                                    "match": "all", "groups": [Any](), "order": browse.descending ? "desc" : "asc"]
         let answer: SiloLettersAnswer = try await transport.get(["catalog", "letters"], method: "POST", body: body)
         return ServerLibraryLetters(
@@ -303,8 +304,9 @@ extension SiloClient: ServerLibraryJumping {
     func serverLibraryTitles(library: MediaItem, browse: ServerLibraryBrowse,
                              from position: Int) async throws -> ServerLibraryPage {
         guard let id = Self.libraryID(library) else { return ServerLibraryPage() }
+        let catalogType = Self.isAudiobookLibrary(library) ? "audiobook" : (browse.kind.itemType?.lowercased() ?? "video")
         return try await page([.init(name: "library_id", value: id),
-                               .init(name: "type", value: browse.kind.itemType?.lowercased() ?? "video"),
+                               .init(name: "type", value: catalogType),
                                .init(name: "sort", value: (browse.descending ? "-" : "") + "title"),
                                .init(name: "seek", value: String(max(0, position)))], cursor: nil)
     }

@@ -9,6 +9,9 @@ struct LineupApp: App {
     #endif
     @State private var library = SportsLibrary()
     @State private var media = MediaLibrary()
+    #if os(iOS)
+    @State private var audiobookPlayer = MobileAudiobookPlayer.shared
+    #endif
     @StateObject private var cloud = CloudSettingsSync.shared
     @StateObject private var reminders = GameReminders.shared
     @Environment(\.scenePhase) private var scenePhase
@@ -63,6 +66,9 @@ struct LineupApp: App {
         RootView()
             .environment(library)
                 .environment(media)
+                #if os(iOS)
+                .environment(audiobookPlayer)
+                #endif
                 .environmentObject(reminders)
                 .environmentObject(cloud)
                 .environmentObject(library.refreshProgress)

@@ -10,7 +10,10 @@ private struct MobileScheduleRefreshContext: Equatable {
 struct MainView: View {
     @Environment(SportsLibrary.self) private var library
     @Environment(MediaLibrary.self) private var media
+    @Environment(MobileAudiobookPlayer.self) private var injectedAudiobookPlayer: MobileAudiobookPlayer?
     @Environment(\.scenePhase) private var scenePhase
+
+    private var audiobookPlayer: MobileAudiobookPlayer { injectedAudiobookPlayer ?? .shared }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var tab = 0
     @State private var playing: XtreamStream?
@@ -48,6 +51,13 @@ struct MainView: View {
                     .padding(.horizontal, 16)
                     .padding(.top, 4)
             }
+        }
+        .fullScreenCover(isPresented: Binding(
+            get: { audiobookPlayer.isExpanded && audiobookPlayer.hasActiveBook },
+            set: { audiobookPlayer.isExpanded = $0 }
+        )) {
+            MobileAudiobookPlayerView()
+                .environment(audiobookPlayer)
         }
         // Touch-and-hold choices anywhere in the tabs rise over all of them.
         .lineupHoldMenuHost()
