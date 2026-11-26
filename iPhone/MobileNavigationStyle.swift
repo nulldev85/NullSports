@@ -462,13 +462,18 @@ private struct MobileNavigationChrome: ViewModifier {
     let liquidGlass: Bool
     let fullscreen: Bool
     @StateObject private var navigation = MobileTabNavigation()
+    @Environment(MobileAudiobookPlayer.self) private var injectedAudiobookPlayer: MobileAudiobookPlayer?
     @Environment(\.mobileUsesVerticalBars) private var verticalBars
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage(MobileNavigationOrder.storageKey) private var savedOrder = MobileNavigationOrder.defaultValue
 
+    private var audiobookPlayer: MobileAudiobookPlayer { injectedAudiobookPlayer ?? .shared }
+
     func body(content: Content) -> some View {
         let glass = liquidGlass && MobileNavigationStyle.supportsGlass
+        let showCustomBar = !verticalBars && (!glass || navigation.isCompact) && !fullscreen
+        let showMiniPlayer = audiobookPlayer.hasActiveBook && !audiobookPlayer.isExpanded && !fullscreen
         content
             .environment(\.mobileUsesLineupNavigation, !verticalBars && (!glass || navigation.isCompact))
             .environment(\.mobileUsesNativeTabBarLayout, (verticalBars || glass) && !fullscreen)
@@ -487,21 +492,29 @@ private struct MobileNavigationChrome: ViewModifier {
             // Extend only the floating overlay into the bottom container area.
             // Page clearance still comes from the actual capsule boundary.
             .overlay(alignment: .bottom) {
-                ZStack {
-                    if !verticalBars && (!glass || navigation.isCompact) && !fullscreen {
+                VStack(spacing: 8) {
+                    if showMiniPlayer {
+                        MobileAudiobookMiniPlayer(liquidGlass: glass)
+                            .padding(.horizontal, MobileLineupNavigationLayout.sideMargin)
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
+                    if showCustomBar {
                         MobileLineupNavigationBar(selection: $selection, navigation: navigation,
                                                   compact: navigation.isCompact, liquidGlass: glass) { tab in
                             navigation.activate(tab) { selection = tab.rawValue }
                         }
-                        .padding(.bottom, MobileLineupNavigationLayout.bottomGap(safeAreaBottom: navigation.windowBottomInset))
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-                        .ignoresSafeArea(.container, edges: .bottom)
                         .transition(reduceMotion ? .identity : .opacity.combined(with: .offset(y: 8)))
                     }
                 }
+                .padding(.bottom, showCustomBar
+                    ? MobileLineupNavigationLayout.bottomGap(safeAreaBottom: navigation.windowBottomInset)
+                    : (navigation.windowBottomInset + 56))
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                .ignoresSafeArea(.container, edges: .bottom)
                 // Keep the animation outside the conditional so the glass
-                // control also animates when it appears and disappears.
+                // control and mini-player animate cleanly when appearing/disappearing.
                 .animation(reduceMotion ? nil : MobileNavigationStyle.transitionAnimation, value: navigation.isCompact)
+                .animation(reduceMotion ? nil : .smooth(duration: 0.26), value: showMiniPlayer)
             }
     }
 }

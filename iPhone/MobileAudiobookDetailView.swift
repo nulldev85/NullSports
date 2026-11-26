@@ -46,7 +46,16 @@ struct MobileAudiobookDetailView: View {
 
     private var effectiveResumeSeconds: Double {
         if isCurrentActiveBook { return audiobookPlayer.currentTime }
-        return detail?.resumePositionSeconds ?? 0
+        let serverPos = detail?.resumePositionSeconds ?? 0
+        if let profileID = serverContext?.profile.id {
+            return SiloLocalAudiobookProgressStore.shared.resolvedResumePosition(
+                profileID: profileID,
+                contentID: item.id,
+                serverPosition: serverPos,
+                serverCompleted: detail?.isPlayed ?? false
+            )
+        }
+        return serverPos
     }
 
     private var effectiveTotalDuration: Double {
@@ -108,11 +117,8 @@ struct MobileAudiobookDetailView: View {
             }
         }
         .scrollIndicators(.hidden)
-        .ignoresSafeArea(edges: .top)
         .background(LineupStyle.background.ignoresSafeArea())
-        .navigationTitle(detail?.title ?? item.name)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(.hidden, for: .navigationBar)
+        .modifier(FullBleedHeader())
         .navigationDestination(item: $pushedBook) { next in
             MobileAudiobookDetailView(item: next)
                 .environment(\.mediaStreamScope, serverContext?.profile.id ?? pageScope)
@@ -162,15 +168,15 @@ struct MobileAudiobookDetailView: View {
             }
             .ignoresSafeArea(edges: .top)
 
-            VStack(spacing: 16) {
-                MobileAudiobookCoverImage(url: coverURL, pixels: 800)
-                    .frame(width: 224, height: 224)
-                    .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+            VStack(spacing: 18) {
+                MobileAudiobookCoverImage(url: coverURL, pixels: 960)
+                    .frame(width: 274, height: 274)
+                    .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
                     .overlay(
-                        RoundedRectangle(cornerRadius: 20, style: .continuous)
+                        RoundedRectangle(cornerRadius: 22, style: .continuous)
                             .strokeBorder(Color.white.opacity(0.16), lineWidth: 1)
                     )
-                    .shadow(color: .black.opacity(0.55), radius: 26, y: 14)
+                    .shadow(color: .black.opacity(0.55), radius: 28, y: 14)
 
                 VStack(spacing: 6) {
                     if let series = detail?.series, !series.name.isEmpty {
@@ -209,7 +215,7 @@ struct MobileAudiobookDetailView: View {
                         .padding(.top, 4)
                 }
             }
-            .padding(.top, 108)
+            .padding(.top, 98)
             .padding(.bottom, 8)
             .padding(.horizontal, 18)
         }
@@ -663,6 +669,8 @@ struct MobileAudiobookDetailView: View {
         do {
             try await ctx.client.setPlayed(userID: ctx.profile.userID, itemID: item.id, isPlayed: next)
             isPlayed = next
+            SiloLocalAudiobookProgressStore.shared.markCompleted(profileID: ctx.profile.id, contentID: item.id, completed: next)
+            NotificationCenter.default.post(name: .lineupAudiobookProgressDidSync, object: item.id)
         } catch {}
     }
 }

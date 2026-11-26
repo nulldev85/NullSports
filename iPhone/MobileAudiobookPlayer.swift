@@ -234,14 +234,28 @@ final class MobileAudiobookPlayer {
             return
         }
 
-        // Switching to a new audiobook: flush the outgoing book's progress
-        // reliably before starting the new book so both remain in Continue Listening.
+        // Switching to a new audiobook: save outgoing book locally AND flush to Silo
+        // so both books remain tracked in Continue Listening simultaneously.
         let previousSession = siloSession
         let previousBook = self.book
         let previousClient = self.client
+        let previousProfileID = self.serverProfileID
         let previousPosition = max(currentTime, previousBook != nil ? 1.0 : 0)
         siloSession = nil
         currentAsset = nil
+
+        if let previousBook, let previousProfileID, previousPosition > 0 {
+            SiloLocalAudiobookProgressStore.shared.save(
+                profileID: previousProfileID,
+                contentID: previousBook.contentID,
+                title: previousBook.title,
+                posterURL: previousBook.posterURL?.absoluteString,
+                positionSeconds: previousPosition,
+                durationSeconds: previousBook.totalDurationSeconds,
+                completed: false
+            )
+            NotificationCenter.default.post(name: .lineupAudiobookProgressDidSync, object: previousBook.contentID)
+        }
 
         let flushPrevious: (@Sendable () async -> Void)?
         if let previousBook, let previousClient, previousPosition > 0 {
@@ -251,9 +265,6 @@ final class MobileAudiobookPlayer {
                     positionSeconds: previousPosition,
                     durationSeconds: previousBook.totalDurationSeconds
                 )
-                await MainActor.run {
-                    NotificationCenter.default.post(name: .lineupAudiobookProgressDidSync, object: previousBook.contentID)
-                }
             }
         } else {
             flushPrevious = nil
@@ -270,19 +281,38 @@ final class MobileAudiobookPlayer {
         self.bookmarks = loadBookmarks(for: book.contentID)
         cancelSleepTimer()
 
+        let resolvedResume = SiloLocalAudiobookProgressStore.shared.resolvedResumePosition(
+            profileID: profileID,
+            contentID: book.contentID,
+            serverPosition: book.resumePositionSeconds,
+            serverCompleted: book.isPlayed
+        )
+
         let initialTime: Double
         if let startAt {
             initialTime = SiloAudiobookTimeline.clampedBookTime(startAt, duration: book.totalDurationSeconds)
-        } else if book.isPlayed && book.resumePositionSeconds <= 0 {
+        } else if book.isPlayed && resolvedResume <= 0 {
             initialTime = 0
         } else {
-            initialTime = SiloAudiobookTimeline.clampedBookTime(book.resumePositionSeconds, duration: book.totalDurationSeconds)
+            initialTime = SiloAudiobookTimeline.clampedBookTime(resolvedResume, duration: book.totalDurationSeconds)
         }
 
         self.currentTime = initialTime
         self.bufferedTime = initialTime
         let partIndex = SiloAudiobookTimeline.partIndex(in: book.parts, at: initialTime)
         self.activePartIndex = max(0, partIndex)
+
+        // Immediately record this book locally as active so it appears in Continue Listening right away.
+        SiloLocalAudiobookProgressStore.shared.save(
+            profileID: profileID,
+            contentID: book.contentID,
+            title: book.title,
+            posterURL: book.posterURL?.absoluteString,
+            positionSeconds: max(initialTime, 1.0),
+            durationSeconds: book.totalDurationSeconds,
+            completed: false
+        )
+        NotificationCenter.default.post(name: .lineupAudiobookProgressDidSync, object: book.contentID)
 
         loadArtwork(url: book.posterURL)
         installRemoteCommands()
@@ -545,6 +575,10 @@ final class MobileAudiobookPlayer {
 
     func markFinished() async {
         guard let book, let client else { return }
+        if let profileID = serverProfileID {
+            SiloLocalAudiobookProgressStore.shared.markCompleted(profileID: profileID, contentID: book.contentID, completed: true)
+            NotificationCenter.default.post(name: .lineupAudiobookProgressDidSync, object: book.contentID)
+        }
         try? await client.setPlayed(userID: "", itemID: book.contentID, isPlayed: true)
     }
 
@@ -564,6 +598,7 @@ final class MobileAudiobookPlayer {
         let sessionToStop = siloSession
         let closingBook = book
         let closingClient = client
+        let closingProfileID = serverProfileID
         let finalPos = currentTime
 
         siloSession = nil
@@ -571,6 +606,19 @@ final class MobileAudiobookPlayer {
         teardownPlayerItemObservers()
         _player?.pause()
         _player?.replaceCurrentItem(with: nil)
+
+        if let closingBook, let closingProfileID, finalPos > 0 {
+            SiloLocalAudiobookProgressStore.shared.save(
+                profileID: closingProfileID,
+                contentID: closingBook.contentID,
+                title: closingBook.title,
+                posterURL: closingBook.posterURL?.absoluteString,
+                positionSeconds: finalPos,
+                durationSeconds: closingBook.totalDurationSeconds,
+                completed: false
+            )
+            NotificationCenter.default.post(name: .lineupAudiobookProgressDidSync, object: closingBook.contentID)
+        }
 
         if let closingBook, let closingClient, finalPos > 0 {
             Task {
@@ -777,6 +825,10 @@ final class MobileAudiobookPlayer {
             currentTime = book.totalDurationSeconds
             cancelSleepTimer()
             updateNowPlayingInfo()
+            if let profileID = serverProfileID {
+                SiloLocalAudiobookProgressStore.shared.markCompleted(profileID: profileID, contentID: book.contentID, completed: true)
+                NotificationCenter.default.post(name: .lineupAudiobookProgressDidSync, object: book.contentID)
+            }
             let finishedClient = client
             let finishedSession = siloSession
             siloSession = nil
@@ -891,15 +943,24 @@ final class MobileAudiobookPlayer {
         guard abs(position - lastSyncedPosition) >= 1.0 || paused else { return }
         lastSyncedPosition = position
         let contentID = book.contentID
+        if let profileID = serverProfileID {
+            SiloLocalAudiobookProgressStore.shared.save(
+                profileID: profileID,
+                contentID: contentID,
+                title: book.title,
+                posterURL: book.posterURL?.absoluteString,
+                positionSeconds: position,
+                durationSeconds: duration,
+                completed: false
+            )
+            NotificationCenter.default.post(name: .lineupAudiobookProgressDidSync, object: contentID)
+        }
         Task {
             try? await client.syncAudiobookProgress(
                 contentID: contentID,
                 positionSeconds: position,
                 durationSeconds: duration
             )
-            await MainActor.run {
-                NotificationCenter.default.post(name: .lineupAudiobookProgressDidSync, object: contentID)
-            }
         }
     }
 

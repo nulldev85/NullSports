@@ -220,6 +220,214 @@ struct SiloAudiobookBookmark: Identifiable, Codable, Hashable, Sendable {
     }
 }
 
+/// Locally persisted audiobook listening progress per Silo server profile.
+///
+/// Silo's server enforces a default 5% `min_resume_threshold` on `/api/v2/sync/progress`
+/// (which on a 15-hour audiobook discards the first 45 minutes of listening!).
+/// Keeping a lightweight local progress table alongside Silo sync guarantees
+/// every started audiobook is tracked from second 1 and stays in Continue Listening
+/// simultaneously, while seamlessly merging with Silo's cross-device progress.
+struct SiloLocalAudiobookProgress: Codable, Identifiable, Hashable, Sendable {
+    let profileID: UUID
+    let contentID: String
+    var title: String
+    var posterURL: String?
+    var positionSeconds: Double
+    var durationSeconds: Double
+    var completed: Bool
+    var updatedAt: Date
+
+    var id: String { "\(profileID.uuidString)|\(contentID)" }
+
+    func mediaItem() -> MediaItem {
+        let pct = SiloTitle.fraction(positionSeconds, duration: durationSeconds)
+        return MediaItem(
+            id: contentID,
+            name: title,
+            type: "Audiobook",
+            overview: nil,
+            productionYear: nil,
+            primaryImageAspectRatio: 1.0,
+            childCount: nil,
+            runTimeTicks: SiloTitle.ticks(durationSeconds > 0 ? durationSeconds : nil),
+            userData: MediaUserData(
+                played: completed,
+                isFavorite: nil,
+                playedPercentage: completed ? 100 : pct
+            ),
+            posterURL: posterURL,
+            serverID: profileID
+        )
+    }
+}
+
+/// Persists local audiobook listening progress in `UserDefaults` so multiple
+/// audiobooks remain in Continue Listening even below Silo's 5% server floor.
+final class SiloLocalAudiobookProgressStore: @unchecked Sendable {
+    static let shared = SiloLocalAudiobookProgressStore()
+    static let storageKey = "Lineup.audiobook.localProgress.v1"
+
+    private let defaults: UserDefaults
+    private let lock = NSLock()
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+    }
+
+    func allEntries() -> [SiloLocalAudiobookProgress] {
+        lock.lock(); defer { lock.unlock() }
+        return readLocked()
+    }
+
+    func entry(profileID: UUID, contentID: String) -> SiloLocalAudiobookProgress? {
+        lock.lock(); defer { lock.unlock() }
+        return readLocked().first { $0.profileID == profileID && $0.contentID == contentID }
+    }
+
+    func save(profileID: UUID,
+              contentID: String,
+              title: String,
+              posterURL: String?,
+              positionSeconds: Double,
+              durationSeconds: Double,
+              completed: Bool = false,
+              now: Date = Date()) {
+        let safePos = max(0, positionSeconds.isFinite ? positionSeconds : 0)
+        let safeDur = max(0, durationSeconds.isFinite ? durationSeconds : 0)
+        lock.lock(); defer { lock.unlock() }
+        var entries = readLocked()
+        entries.removeAll { $0.profileID == profileID && $0.contentID == contentID }
+        let record = SiloLocalAudiobookProgress(
+            profileID: profileID,
+            contentID: contentID,
+            title: title,
+            posterURL: posterURL,
+            positionSeconds: completed ? 0 : safePos,
+            durationSeconds: safeDur,
+            completed: completed,
+            updatedAt: now
+        )
+        entries.insert(record, at: 0)
+        if entries.count > 120 { entries = Array(entries.prefix(120)) }
+        writeLocked(entries)
+    }
+
+    func markCompleted(profileID: UUID, contentID: String, completed: Bool, now: Date = Date()) {
+        lock.lock(); defer { lock.unlock() }
+        var entries = readLocked()
+        if let idx = entries.firstIndex(where: { $0.profileID == profileID && $0.contentID == contentID }) {
+            entries[idx].completed = completed
+            if completed { entries[idx].positionSeconds = 0 }
+            entries[idx].updatedAt = now
+            writeLocked(entries)
+        }
+    }
+
+    /// Resolves the best resume position between Silo's server progress and
+    /// Lineup's local record (e.g. when Silo discarded sub-5% listening).
+    func resolvedResumePosition(profileID: UUID,
+                                contentID: String,
+                                serverPosition: Double,
+                                serverCompleted: Bool) -> Double {
+        let safeServer = (serverPosition.isFinite && serverPosition > 0) ? serverPosition : 0
+        guard let local = entry(profileID: profileID, contentID: contentID) else {
+            return safeServer
+        }
+        if local.completed && safeServer <= 0 { return 0 }
+        if serverCompleted && local.positionSeconds <= 0 { return 0 }
+        // If Silo has no saved resume (below Silo's 5% floor), always restore our local position.
+        if safeServer <= 0 { return local.positionSeconds }
+        // If both exist, prefer local when recently updated on this device, otherwise the server's.
+        if abs(local.updatedAt.timeIntervalSinceNow) < 3600 {
+            return max(local.positionSeconds, safeServer)
+        }
+        return safeServer
+    }
+
+    /// All locally tracked in-progress audiobooks for `profileID`, newest first.
+    func inProgressItems(for profileID: UUID) -> [MediaItem] {
+        lock.lock(); defer { lock.unlock() }
+        return readLocked()
+            .filter { $0.profileID == profileID && !$0.completed && $0.positionSeconds > 0 }
+            .sorted { $0.updatedAt > $1.updatedAt }
+            .map { $0.mediaItem() }
+    }
+
+    /// Merges locally tracked in-progress audiobooks into a Silo audiobook library's
+    /// Recommended rows so every started book appears in Continue Listening simultaneously.
+    func mergeContinueListening(into rows: [ServerLibraryRow], profileID: UUID) -> [ServerLibraryRow] {
+        let localItems = inProgressItems(for: profileID)
+        guard !localItems.isEmpty else { return rows }
+        var updatedRows = rows
+        if let idx = updatedRows.firstIndex(where: {
+            let lower = $0.title.lowercased()
+            return lower.contains("listening")
+        }) {
+            var merged: [MediaItem] = []
+            var seen: Set<String> = []
+            // Local items are ordered newest-first; keep server metadata/poster if available.
+            let serverByID = Dictionary(updatedRows[idx].items.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            for local in localItems where seen.insert(local.id).inserted {
+                if let serverItem = serverByID[local.id] {
+                    // Preserve server artwork/year while using the richer progress percentage.
+                    let pct = max(local.userData?.playedPercentage ?? 0, serverItem.userData?.playedPercentage ?? 0)
+                    let combined = MediaItem(
+                        id: serverItem.id,
+                        name: serverItem.name,
+                        type: "Audiobook",
+                        overview: serverItem.overview,
+                        productionYear: serverItem.productionYear,
+                        primaryImageAspectRatio: 1.0,
+                        childCount: serverItem.childCount,
+                        genres: serverItem.genres,
+                        runTimeTicks: serverItem.runTimeTicks ?? local.runTimeTicks,
+                        userData: MediaUserData(
+                            played: false,
+                            isFavorite: serverItem.userData?.isFavorite,
+                            playedPercentage: pct > 0 ? pct : nil
+                        ),
+                        posterURL: serverItem.posterURL ?? local.posterURL,
+                        backdropURL: serverItem.backdropURL,
+                        logoArtworkURL: serverItem.logoArtworkURL,
+                        serverID: profileID
+                    )
+                    merged.append(combined)
+                } else {
+                    merged.append(local)
+                }
+            }
+            for item in updatedRows[idx].items where seen.insert(item.id).inserted {
+                merged.append(item)
+            }
+            updatedRows[idx].items = merged
+            updatedRows[idx].total = merged.count
+        } else {
+            let insertAt = updatedRows.firstIndex(where: { $0.title.lowercased().contains("continue watching") })
+                .map { $0 + 1 } ?? 0
+            updatedRows.insert(
+                ServerLibraryRow(id: "audiobook-continue-listening", title: "Continue Listening",
+                                 items: localItems, total: localItems.count),
+                at: insertAt
+            )
+        }
+        return updatedRows
+    }
+
+    private func readLocked() -> [SiloLocalAudiobookProgress] {
+        guard let data = defaults.data(forKey: Self.storageKey),
+              let decoded = try? JSONDecoder().decode([SiloLocalAudiobookProgress].self, from: data) else {
+            return []
+        }
+        return decoded
+    }
+
+    private func writeLocked(_ entries: [SiloLocalAudiobookProgress]) {
+        if let data = try? JSONEncoder().encode(entries) {
+            defaults.set(data, forKey: Self.storageKey)
+        }
+    }
+}
+
 /// Pure timeline math for single-file and multi-part audiobooks:
 /// stitches per-file durations, flattens embedded chapters (or synthesizes
 /// part chapters when files carry no embedded chapters), maps global book time

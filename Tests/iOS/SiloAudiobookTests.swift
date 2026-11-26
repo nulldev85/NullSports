@@ -337,6 +337,39 @@ final class SiloAudiobookTests: XCTestCase {
         XCTAssertEqual(people.first?.photoURL?.path, "/api/v2/art/fh.jpg")
     }
 
+    func testLocalAudiobookProgressStoreTracksMultipleBooksBelowServerFloor() throws {
+        let suite = "SiloLocalAudiobookProgress.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let store = SiloLocalAudiobookProgressStore(defaults: defaults)
+        let profileID = UUID()
+        let t1 = Date(timeIntervalSinceNow: -120)
+        let t2 = Date(timeIntervalSinceNow: -30)
+
+        // Two long audiobooks listened for < 5% (below Silo's server min_resume_threshold).
+        store.save(profileID: profileID, contentID: "book:old", title: "Old Book", posterURL: nil,
+                   positionSeconds: 180, durationSeconds: 50_000, completed: false, now: t1)
+        store.save(profileID: profileID, contentID: "book:new", title: "Blood Reunion", posterURL: "https://example.test/br.jpg",
+                   positionSeconds: 45, durationSeconds: 52_620, completed: false, now: t2)
+
+        XCTAssertEqual(store.resolvedResumePosition(profileID: profileID, contentID: "book:new", serverPosition: 0, serverCompleted: false), 45)
+        XCTAssertEqual(store.inProgressItems(for: profileID).map(\.id), ["book:new", "book:old"])
+
+        // Merging into a server Continue Listening row that only has 1 old book preserves all active books.
+        let serverOld = MediaItem(id: "book:server", name: "Server Book", type: "Audiobook", overview: nil,
+                                  productionYear: 2024, primaryImageAspectRatio: 1.0, childCount: nil,
+                                  userData: MediaUserData(played: false, isFavorite: nil, playedPercentage: 22),
+                                  serverID: profileID)
+        let rows = [ServerLibraryRow(id: "cl", title: "Continue Listening", items: [serverOld], total: 1)]
+        let merged = store.mergeContinueListening(into: rows, profileID: profileID)
+        XCTAssertEqual(merged.first?.items.map(\.id), ["book:new", "book:old", "book:server"])
+
+        // Marking a book finished removes it from local Continue Listening.
+        store.markCompleted(profileID: profileID, contentID: "book:old", completed: true)
+        XCTAssertEqual(store.inProgressItems(for: profileID).map(\.id), ["book:new"])
+    }
+
     @MainActor
     func testSiloAudiobookPlaybackSessionDeclaresAudioContainersAndClientPersistence() async throws {
         let network = stubSession()

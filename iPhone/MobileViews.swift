@@ -52,18 +52,6 @@ struct MainView: View {
                     .padding(.top, 4)
             }
         }
-        // Persistent Audiobook Mini-Player sits cleanly above the bottom tab bar
-        // whenever an audiobook is loaded and minimized.
-        .overlay(alignment: .bottom) {
-            Group {
-                if audiobookPlayer.hasActiveBook && !audiobookPlayer.isExpanded && !inlinePlayerFullscreen {
-                    MobileAudiobookMiniPlayer(liquidGlass: navigationGlass)
-                        .padding(.bottom, 76)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
-                }
-            }
-            .animation(.smooth(duration: 0.26), value: audiobookPlayer.hasActiveBook && !audiobookPlayer.isExpanded)
-        }
         .fullScreenCover(isPresented: Binding(
             get: { audiobookPlayer.isExpanded && audiobookPlayer.hasActiveBook },
             set: { audiobookPlayer.isExpanded = $0 }

@@ -39,6 +39,7 @@ private struct MobileServerLibraryContent: View {
     @State private var audiobookGroupTab: SiloAudiobookGroupBy?
     @State private var pushedAudiobookGroup: SiloAudiobookGroup?
     @State private var showingSiloSearch = false
+    @State private var localProgressRevision = 0
 
     private var isAudiobookLibrary: Bool {
         model.library?.isAudiobookLibrary == true
@@ -163,6 +164,7 @@ private struct MobileServerLibraryContent: View {
             audiobookGroupTab = nil
         }
         .onReceive(NotificationCenter.default.publisher(for: .lineupAudiobookProgressDidSync)) { _ in
+            localProgressRevision &+= 1
             guard isAudiobookLibrary || silo?.place == .home else { return }
             Task {
                 if silo?.place == .home {
@@ -322,16 +324,26 @@ private struct MobileServerLibraryContent: View {
 
     // MARK: Recommended
 
+    private var displayedRecommendedRows: [ServerLibraryRow] {
+        _ = localProgressRevision
+        guard isAudiobookLibrary else { return model.home.rows }
+        return SiloLocalAudiobookProgressStore.shared.mergeContinueListening(
+            into: model.home.rows,
+            profileID: model.profile.id
+        )
+    }
+
     @ViewBuilder
     private var recommended: some View {
+        let rows = displayedRecommendedRows
         switch model.homePhase {
         case .failed(let message):
             failure(message)
-        case .loaded where model.home.rows.isEmpty:
+        case .loaded where rows.isEmpty:
             empty("Nothing to recommend here yet.")
         case .loaded:
             LazyVStack(alignment: .leading, spacing: 30) {
-                ForEach(model.home.rows) { row in rowView(row) }
+                ForEach(rows) { row in rowView(row) }
             }
         default:
             loading

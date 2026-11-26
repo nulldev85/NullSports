@@ -107,7 +107,6 @@ struct MobileAudiobookMiniPlayer: View {
                     player.isExpanded = true
                 }
             }
-            .padding(.horizontal, 14)
         }
     }
 
