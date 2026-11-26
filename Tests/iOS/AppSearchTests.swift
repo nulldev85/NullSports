@@ -187,4 +187,46 @@ final class AppSearchTests: XCTestCase {
         AppSearchHistory.save([], defaults: defaults)
         XCTAssertTrue(AppSearchHistory.load(defaults: defaults).isEmpty)
     }
+
+    func testEpisodeContextLabelClarifiesSeriesAndEpisodeCode() {
+        let fullEpisode = MediaItem(
+            id: "ep-1", name: "Vision Quest", type: "Episode", overview: nil, productionYear: 2015,
+            primaryImageAspectRatio: nil, childCount: nil,
+            indexNumber: 5, parentIndexNumber: 6, seriesName: "Archer (2009)"
+        )
+        XCTAssertEqual(fullEpisode.episodeContextLabel, "Archer (2009) · S06E05")
+
+        let seriesOnly = MediaItem(
+            id: "ep-2", name: "Vision Quest", type: "Episode", overview: nil, productionYear: 2015,
+            primaryImageAspectRatio: nil, childCount: nil,
+            seriesName: "  Archer (2009)  "
+        )
+        XCTAssertEqual(seriesOnly.episodeContextLabel, "Archer (2009)")
+
+        let codeOnly = MediaItem(
+            id: "ep-3", name: "Vision Quest", type: "Episode", overview: nil, productionYear: 2015,
+            primaryImageAspectRatio: nil, childCount: nil,
+            indexNumber: 5, parentIndexNumber: 6, seriesName: "   "
+        )
+        XCTAssertEqual(codeOnly.episodeContextLabel, "S06E05")
+
+        let emptyEpisode = MediaItem(
+            id: "ep-4", name: "Vision Quest", type: "Episode", overview: nil, productionYear: 2015,
+            primaryImageAspectRatio: nil, childCount: nil
+        )
+        XCTAssertNil(emptyEpisode.episodeContextLabel)
+
+        let series = MediaItem(
+            id: "ser-1", name: "VisionQuest", type: "Series", overview: nil, productionYear: 2026,
+            primaryImageAspectRatio: nil, childCount: nil,
+            indexNumber: 1, parentIndexNumber: 1, seriesName: "VisionQuest"
+        )
+        XCTAssertNil(series.episodeContextLabel)
+
+        let movie = MediaItem(
+            id: "mov-1", name: "Vision Quest", type: "Movie", overview: nil, productionYear: 1985,
+            primaryImageAspectRatio: nil, childCount: nil
+        )
+        XCTAssertNil(movie.episodeContextLabel)
+    }
 }

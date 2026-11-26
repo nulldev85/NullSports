@@ -470,6 +470,16 @@ struct MediaItem: Codable, Identifiable, Hashable, Sendable {
         return String(format: "S%02dE%02d", season, indexNumber)
     }
 
+    /// Context shown above an episode's title on its own detail screen (e.g.
+    /// opened from Search), such as "Archer (2009) · S06E05", so the episode
+    /// name is never mistaken for a separate show.
+    var episodeContextLabel: String? {
+        guard type == "Episode" else { return nil }
+        let series = seriesName?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let parts = [series, episodeCode].compactMap { $0 }.filter { !$0.isEmpty }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
     enum CodingKeys: String, CodingKey {
         case id = "Id"
         case providerName = "Name"
