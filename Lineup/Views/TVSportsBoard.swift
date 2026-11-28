@@ -747,13 +747,7 @@ private struct TVFeaturedGameHero: View {
                 shape.fill(Color(red: 0.06, green: 0.065, blue: 0.085))
                 shape.fill(
                     LinearGradient(
-                        stops: [
-                            .init(color: awayColor.opacity(focused ? 0.48 : 0.38), location: 0),
-                            .init(color: awayColor.opacity(0.16), location: 0.32),
-                            .init(color: Color.black.opacity(0.28), location: 0.50),
-                            .init(color: homeColor.opacity(0.16), location: 0.68),
-                            .init(color: homeColor.opacity(focused ? 0.48 : 0.38), location: 1)
-                        ],
+                        colors: [awayColor.opacity(focused ? 0.44 : 0.34), homeColor.opacity(focused ? 0.44 : 0.34)],
                         startPoint: .leading,
                         endPoint: .trailing
                     )
@@ -1058,16 +1052,10 @@ struct TVGameCard: View, Equatable {
         .background {
             ZStack {
                 shape.fill(Color(red: 0.068, green: 0.072, blue: 0.092))
-                // Signature dual team-color gradient wash
+                // Signature dual team-color gradient colliding cleanly across the card
                 shape.fill(
                     LinearGradient(
-                        stops: [
-                            .init(color: awayColor.opacity(focused ? 0.44 : 0.30), location: 0),
-                            .init(color: awayColor.opacity(focused ? 0.16 : 0.10), location: 0.34),
-                            .init(color: Color.black.opacity(0.22), location: 0.50),
-                            .init(color: homeColor.opacity(focused ? 0.16 : 0.10), location: 0.66),
-                            .init(color: homeColor.opacity(focused ? 0.44 : 0.30), location: 1)
-                        ],
+                        colors: [awayColor.opacity(focused ? 0.40 : 0.28), homeColor.opacity(focused ? 0.40 : 0.28)],
                         startPoint: .leading,
                         endPoint: .trailing
                     )

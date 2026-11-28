@@ -1609,16 +1609,10 @@ private struct MobileMatchupRow: View, Equatable {
         .background {
             ZStack {
                 shape.fill(Color(red: 0.068, green: 0.072, blue: 0.090).opacity(isFinal ? 0.84 : 0.94))
-                // Signature dual team-color gradient wash
+                // Signature dual team-color gradient colliding cleanly across the card
                 shape.fill(
                     LinearGradient(
-                        stops: [
-                            .init(color: awayColor.opacity(isFinal ? 0.16 : 0.32), location: 0),
-                            .init(color: awayColor.opacity(isFinal ? 0.06 : 0.12), location: 0.34),
-                            .init(color: Color.black.opacity(0.18), location: 0.50),
-                            .init(color: homeColor.opacity(isFinal ? 0.06 : 0.12), location: 0.66),
-                            .init(color: homeColor.opacity(isFinal ? 0.16 : 0.32), location: 1)
-                        ],
+                        colors: [awayColor.opacity(isFinal ? 0.16 : 0.30), homeColor.opacity(isFinal ? 0.16 : 0.30)],
                         startPoint: .leading,
                         endPoint: .trailing
                     )

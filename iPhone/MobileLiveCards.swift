@@ -527,16 +527,10 @@ struct MobileFeaturedGameHero: View {
         .background {
             ZStack {
                 shape.fill(Color(red: 0.06, green: 0.065, blue: 0.085))
-                // Signature dual team-color stadium wash
+                // Signature dual team-color gradient colliding smoothly across the card
                 shape.fill(
                     LinearGradient(
-                        stops: [
-                            .init(color: awayColor.opacity(0.42), location: 0),
-                            .init(color: awayColor.opacity(0.16), location: 0.32),
-                            .init(color: Color.black.opacity(0.24), location: 0.50),
-                            .init(color: homeColor.opacity(0.16), location: 0.68),
-                            .init(color: homeColor.opacity(0.42), location: 1)
-                        ],
+                        colors: [awayColor.opacity(0.38), homeColor.opacity(0.38)],
                         startPoint: .leading,
                         endPoint: .trailing
                     )
