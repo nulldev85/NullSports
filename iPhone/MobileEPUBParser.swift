@@ -155,18 +155,21 @@ enum MobileEPUBError: LocalizedError {
 }
 
 enum MobileEPUBParser {
-    /// Unpacks and parses an EPUB, CBZ, or FB2 book into a unified `MobileEPUBBook`.
+    /// Unpacks and parses an EPUB, MOBI/AZW, CBZ, or FB2 book into a unified `MobileEPUBBook`.
     static func parse(epubURL: URL, extractTo destination: URL, formatHint: String = "epub") throws -> MobileEPUBBook {
         let lowerFmt = formatHint.lowercased()
-        if ["mobi", "azw", "azw3", "cbr"].contains(lowerFmt) {
+        if lowerFmt == "cbr" {
             throw MobileEPUBError.unsupportedFormat(lowerFmt)
         }
         if lowerFmt == "fb2" {
             return try parsePlainFB2(fileURL: epubURL, destination: destination)
         }
+        if ["mobi", "azw", "azw3", "prc"].contains(lowerFmt) {
+            return try parseMOBI(fileURL: epubURL, destination: destination)
+        }
 
         let fm = FileManager.default
-        let marker = destination.appendingPathComponent(".lineup_unpacked_v2")
+        let marker = destination.appendingPathComponent(".lineup_unpacked_v3")
         if !fm.fileExists(atPath: marker.path) {
             try? fm.removeItem(at: destination)
             try fm.createDirectory(at: destination, withIntermediateDirectories: true)
@@ -175,7 +178,7 @@ enum MobileEPUBParser {
             if data.count >= 68 {
                 let sig = data.subdata(in: 60..<68)
                 if sig == Data("BOOKMOBI".utf8) || sig == Data("TEXtREAd".utf8) {
-                    throw MobileEPUBError.unsupportedFormat("mobi")
+                    return try parseMOBI(fileURL: epubURL, destination: destination)
                 }
             }
             if data.count >= 4,
@@ -559,6 +562,311 @@ enum MobileEPUBParser {
         let item = MobileEPUBBook.SpineItem(index: 0, idRef: "fb2-0", href: "book.html", fileURL: outURL, title: bookTitle, wordCount: words)
         let toc = [MobileEPUBBook.TOCEntry(id: "fb2:0", title: bookTitle, href: "book.html", fragment: nil, spineIndex: 0, depth: 0)]
         return MobileEPUBBook(title: bookTitle, author: nil, rootDirectory: destination, opfDirectory: destination, spine: [item], toc: toc, totalWords: words)
+    }
+
+    // MARK: - Native Pure-Swift MOBI / PalmDOC / AZW Parser
+
+    private static func parseMOBI(fileURL: URL, destination: URL) throws -> MobileEPUBBook {
+        let fm = FileManager.default
+        let data = try Data(contentsOf: fileURL)
+        let bytes = [UInt8](data)
+        guard bytes.count >= 86 else {
+            throw MobileEPUBError.invalidArchiveDetail("This MOBI file is truncated or incomplete.")
+        }
+
+        func be16(_ o: Int) -> UInt16 {
+            guard o + 2 <= bytes.count else { return 0 }
+            return (UInt16(bytes[o]) << 8) | UInt16(bytes[o + 1])
+        }
+        func be32(_ o: Int) -> UInt32 {
+            guard o + 4 <= bytes.count else { return 0 }
+            return (UInt32(bytes[o]) << 24) | (UInt32(bytes[o + 1]) << 16)
+                | (UInt32(bytes[o + 2]) << 8) | UInt32(bytes[o + 3])
+        }
+
+        let numRecords = Int(be16(76))
+        guard numRecords >= 2, 78 + numRecords * 8 <= bytes.count else {
+            throw MobileEPUBError.invalidArchiveDetail("Could not read MOBI record table.")
+        }
+
+        var offsets: [Int] = []
+        offsets.reserveCapacity(numRecords + 1)
+        for i in 0..<numRecords {
+            offsets.append(Int(be32(78 + i * 8)))
+        }
+        offsets.append(bytes.count)
+
+        func recordRange(_ index: Int) -> Range<Int>? {
+            guard index >= 0, index < numRecords else { return nil }
+            let start = offsets[index]
+            let end = min(bytes.count, max(start, offsets[index + 1]))
+            guard start >= 0, start <= end, end <= bytes.count else { return nil }
+            return start..<end
+        }
+
+        guard let rec0 = recordRange(0), rec0.count >= 16 else {
+            throw MobileEPUBError.invalidArchiveDetail("MOBI header record is missing.")
+        }
+
+        let r0 = rec0.lowerBound
+        let compression = be16(r0)
+        let textRecordCount = Int(be16(r0 + 8))
+        let encryptionType = be16(r0 + 12)
+
+        if encryptionType != 0 {
+            throw MobileEPUBError.invalidArchiveDetail("This Kindle/MOBI book is DRM-encrypted and cannot be opened.")
+        }
+        if compression != 1 && compression != 2 {
+            throw MobileEPUBError.invalidArchiveDetail("This Kindle book uses Huff/CDIC compression (\(compression)) which isn’t supported natively. Convert to EPUB on Silo.")
+        }
+
+        // Parse optional MOBI header inside Record 0
+        var textEncoding: UInt32 = 65001
+        var firstImageIndex: Int = numRecords
+        var extraDataFlags: UInt16 = 0
+        var parsedTitle = String(bytes: bytes[0..<32].prefix(while: { $0 != 0 }), encoding: .utf8)?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+
+        if rec0.count >= 32,
+           bytes[r0 + 16] == 0x4D, bytes[r0 + 17] == 0x4F,
+           bytes[r0 + 18] == 0x42, bytes[r0 + 19] == 0x49 { // "MOBI"
+            let mobiHeaderLen = Int(be32(r0 + 20))
+            textEncoding = be32(r0 + 28)
+            if rec0.count >= 92 {
+                let nameOff = Int(be32(r0 + 84))
+                let nameLen = Int(be32(r0 + 88))
+                if nameOff > 0, nameLen > 0, r0 + nameOff + nameLen <= rec0.upperBound {
+                    if let full = String(bytes: bytes[(r0 + nameOff)..<(r0 + nameOff + nameLen)], encoding: .utf8)?
+                        .trimmingCharacters(in: .whitespacesAndNewlines), !full.isEmpty {
+                        parsedTitle = full
+                    }
+                }
+            }
+            if rec0.count >= 112 {
+                let imgIdx = Int(be32(r0 + 108))
+                if imgIdx > 0 && imgIdx < numRecords { firstImageIndex = imgIdx }
+            }
+            if mobiHeaderLen >= 228, rec0.count >= 244 {
+                extraDataFlags = be16(r0 + 242)
+            }
+        }
+        if parsedTitle.isEmpty {
+            parsedTitle = fileURL.deletingPathExtension().lastPathComponent
+        }
+
+        // Decompress text records (1 ... textRecordCount)
+        let maxTextRec = min(textRecordCount, numRecords - 1)
+        var rawText = Data()
+        rawText.reserveCapacity(maxTextRec * 4096)
+
+        for idx in 1...max(1, maxTextRec) {
+            guard let range = recordRange(idx), !range.isEmpty else { continue }
+            var end = range.upperBound
+
+            // Strip trailing MOBI extra data bytes (multibyte overlap & trailing entries)
+            if extraDataFlags != 0 {
+                var flags = extraDataFlags >> 1
+                while flags != 0 && end > range.lowerBound {
+                    if (flags & 1) != 0 {
+                        // Read backward-encoded variable-length integer
+                        var size = 0
+                        var shift = 0
+                        var p = end - 1
+                        while p >= range.lowerBound && shift < 28 {
+                            let b = Int(bytes[p])
+                            size |= (b & 0x7F) << shift
+                            shift += 7
+                            p -= 1
+                            if (b & 0x80) != 0 { break }
+                        }
+                        if size > 0 && end - size >= range.lowerBound {
+                            end -= size
+                        }
+                    }
+                    flags >>= 1
+                }
+                if (extraDataFlags & 1) != 0 && end > range.lowerBound {
+                    let overlap = Int(bytes[end - 1] & 0x03) + 1
+                    if end - overlap >= range.lowerBound {
+                        end -= overlap
+                    }
+                }
+            }
+
+            guard end > range.lowerBound else { continue }
+            if compression == 1 {
+                rawText.append(contentsOf: bytes[range.lowerBound..<end])
+            } else {
+                rawText.append(decompressPalmDOC(bytes: bytes, start: range.lowerBound, end: end))
+            }
+        }
+
+        guard !rawText.isEmpty else {
+            throw MobileEPUBError.emptySpine
+        }
+
+        var htmlString: String
+        if textEncoding == 1252 {
+            htmlString = String(data: rawText, encoding: .windowsCP1252)
+                ?? String(data: rawText, encoding: .isoLatin1)
+                ?? String(decoding: rawText, as: UTF8.self)
+        } else {
+            htmlString = String(data: rawText, encoding: .utf8)
+                ?? String(data: rawText, encoding: .windowsCP1252)
+                ?? String(decoding: rawText, as: UTF8.self)
+        }
+
+        try? fm.removeItem(at: destination)
+        try fm.createDirectory(at: destination, withIntermediateDirectories: true)
+
+        // Extract embedded images starting at firstImageIndex and rewrite recindex attributes
+        let imagesDir = destination.appendingPathComponent("images", isDirectory: true)
+        var imageNames: [Int: String] = [:]
+        if firstImageIndex < numRecords {
+            var imgNum = 1
+            for recIdx in firstImageIndex..<numRecords {
+                guard let r = recordRange(recIdx), r.count >= 12 else { imgNum += 1; continue }
+                let ext: String?
+                if bytes[r.lowerBound] == 0xFF && bytes[r.lowerBound + 1] == 0xD8 {
+                    ext = "jpg"
+                } else if bytes[r.lowerBound] == 0x89 && bytes[r.lowerBound + 1] == 0x50 {
+                    ext = "png"
+                } else if bytes[r.lowerBound] == 0x47 && bytes[r.lowerBound + 1] == 0x49 {
+                    ext = "gif"
+                } else {
+                    ext = nil
+                }
+                if let ext {
+                    try? fm.createDirectory(at: imagesDir, withIntermediateDirectories: true)
+                    let name = String(format: "img_%04d.%@", imgNum, ext)
+                    let imgData = Data(bytes[r])
+                    try? imgData.write(to: imagesDir.appendingPathComponent(name), options: .atomic)
+                    imageNames[imgNum] = "images/\(name)"
+                }
+                imgNum += 1
+            }
+        }
+
+        if !imageNames.isEmpty,
+           let regex = try? NSRegularExpression(pattern: #"recindex\s*=\s*["']?0*(\d+)["']?"#, options: [.caseInsensitive]) {
+            let ns = htmlString as NSString
+            let matches = regex.matches(in: htmlString, range: NSRange(location: 0, length: ns.length))
+            var mutable = htmlString
+            for match in matches.reversed() where match.numberOfRanges >= 2 {
+                if let idx = Int(ns.substring(with: match.range(at: 1))),
+                   let relPath = imageNames[idx],
+                   let swiftRange = Range(match.range, in: mutable) {
+                    mutable.replaceSubrange(swiftRange, with: "src=\"\(relPath)\"")
+                }
+            }
+            htmlString = mutable
+        }
+
+        // Strip outer <html>/<body> wrappers if present so we can cleanly split chapters
+        let bodyInner: String
+        if let bodyStart = htmlString.range(of: #"<body[^>]*>"#, options: [.regularExpression, .caseInsensitive]),
+           let bodyEnd = htmlString.range(of: #"</body>"#, options: [.regularExpression, .caseInsensitive, .backwards]),
+           bodyStart.upperBound <= bodyEnd.lowerBound {
+            bodyInner = String(htmlString[bodyStart.upperBound..<bodyEnd.lowerBound])
+        } else {
+            bodyInner = htmlString
+        }
+
+        // Split into chapters on <mbp:pagebreak/> markers so long MOBI books paginate crisply
+        let rawSections = splitMOBISections(bodyInner)
+        var spine: [MobileEPUBBook.SpineItem] = []
+        for (idx, sectionHTML) in rawSections.enumerated() {
+            let fileName = String(format: "chapter_%04d.html", idx + 1)
+            let chapURL = destination.appendingPathComponent(fileName)
+            let wrapped = """
+            <!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1.0,maximum-scale=1.0"></head>
+            <body>\(sectionHTML)</body></html>
+            """
+            try Data(wrapped.utf8).write(to: chapURL, options: .atomic)
+            let title = extractHeading(fileURL: chapURL) ?? (rawSections.count == 1 ? parsedTitle : "Section \(idx + 1)")
+            let words = estimateWordCount(fileURL: chapURL)
+            spine.append(MobileEPUBBook.SpineItem(
+                index: idx, idRef: "mobi-\(idx)", href: fileName,
+                fileURL: chapURL, title: title, wordCount: words
+            ))
+        }
+        guard !spine.isEmpty else { throw MobileEPUBError.emptySpine }
+        let toc = spine.map {
+            MobileEPUBBook.TOCEntry(id: "mobi:\($0.index)", title: $0.title, href: $0.href, fragment: nil, spineIndex: $0.index, depth: 0)
+        }
+        return MobileEPUBBook(
+            title: parsedTitle,
+            author: nil,
+            rootDirectory: destination,
+            opfDirectory: destination,
+            spine: spine,
+            toc: toc,
+            totalWords: spine.reduce(0) { $0 + $1.wordCount }
+        )
+    }
+
+    private static func decompressPalmDOC(bytes: [UInt8], start: Int, end: Int) -> Data {
+        var out: [UInt8] = []
+        out.reserveCapacity((end - start) * 2)
+        var i = start
+        while i < end {
+            let b = bytes[i]
+            i += 1
+            if b == 0x00 || (b >= 0x09 && b <= 0x7F) {
+                out.append(b)
+            } else if b >= 0x01 && b <= 0x08 {
+                let count = min(Int(b), end - i)
+                for _ in 0..<count {
+                    out.append(bytes[i])
+                    i += 1
+                }
+            } else if b >= 0x80 && b <= 0xBF {
+                guard i < end else { break }
+                let next = bytes[i]
+                i += 1
+                let pair = ((Int(b) << 8) | Int(next)) & 0x3FFF
+                let distance = pair >> 3
+                let length = (pair & 0x07) + 3
+                guard distance > 0, distance <= out.count else { continue }
+                for _ in 0..<length {
+                    let srcIdx = out.count - distance
+                    if srcIdx >= 0 && srcIdx < out.count {
+                        out.append(out[srcIdx])
+                    }
+                }
+            } else {
+                out.append(0x20)
+                out.append(b ^ 0x80)
+            }
+        }
+        return Data(out)
+    }
+
+    private static func splitMOBISections(_ html: String) -> [String] {
+        guard let regex = try? NSRegularExpression(pattern: #"<mbp:pagebreak\s*/?>|<div[^>]*page-break[^>]*>"#, options: [.caseInsensitive]) else {
+            return [html]
+        }
+        let ns = html as NSString
+        let matches = regex.matches(in: html, range: NSRange(location: 0, length: ns.length))
+        guard !matches.isEmpty else { return [html] }
+
+        var sections: [String] = []
+        var cursor = 0
+        for m in matches {
+            let chunk = ns.substring(with: NSRange(location: cursor, length: max(0, m.range.location - cursor)))
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if !stripHTML(chunk).isEmpty || chunk.lowercased().contains("<img") {
+                sections.append(chunk)
+            }
+            cursor = m.range.location + m.range.length
+        }
+        if cursor < ns.length {
+            let tail = ns.substring(from: cursor).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !stripHTML(tail).isEmpty || tail.lowercased().contains("<img") {
+                sections.append(tail)
+            }
+        }
+        return sections.isEmpty ? [html] : sections
     }
 }
 

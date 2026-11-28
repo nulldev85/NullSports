@@ -1377,6 +1377,8 @@ struct MobileEbookReaderView: View {
                 scrubValue = parsed.overallProgress(spineIndex: spineIndex, chapterFraction: chapterFraction)
             }
             loading = false
+            // Immediately record this opened book so Continue Reading tracks every book opened.
+            saveLocalProgress()
         } catch {
             loadError = error.localizedDescription
             loading = false
@@ -1384,21 +1386,13 @@ struct MobileEbookReaderView: View {
     }
 
     private func turnPageForward() {
-        if pageInChapter < pagesInChapter {
-            UIImpactFeedbackGenerator(style: .soft).impactOccurred()
-            webBridge.stepPage(by: 1)
-        } else {
-            goToNextChapter(startAtEnd: false)
-        }
+        UIImpactFeedbackGenerator(style: .soft).impactOccurred()
+        webBridge.stepPage(by: 1)
     }
 
     private func turnPageBackward() {
-        if pageInChapter > 1 {
-            UIImpactFeedbackGenerator(style: .soft).impactOccurred()
-            webBridge.stepPage(by: -1)
-        } else {
-            goToPreviousChapter(startAtEnd: true)
-        }
+        UIImpactFeedbackGenerator(style: .soft).impactOccurred()
+        webBridge.stepPage(by: -1)
     }
 
     private func goToNextChapter(startAtEnd: Bool) {
@@ -1653,6 +1647,7 @@ private final class EPUBWebBridge: ObservableObject {
 
     func applySettings(_ settings: SiloEbookReaderSettings) {
         guard let webView else { return }
+        webView.scrollView.isScrollEnabled = (settings.readingMode == .scroll)
         let js = Self.styleUpdateScript(settings)
         webView.evaluateJavaScript(js, completionHandler: nil)
     }
@@ -1750,7 +1745,8 @@ private struct EPUBWebViewRepresentable: UIViewRepresentable {
         webView.scrollView.backgroundColor = .clear
         webView.scrollView.showsHorizontalScrollIndicator = false
         webView.scrollView.showsVerticalScrollIndicator = false
-        webView.scrollView.bounces = true
+        webView.scrollView.bounces = (settings.readingMode == .scroll)
+        webView.scrollView.isScrollEnabled = (settings.readingMode == .scroll)
         webView.scrollView.contentInsetAdjustmentBehavior = .never
 
         // Tap gesture for Apple Books-style left/center/right zones
@@ -1778,6 +1774,8 @@ private struct EPUBWebViewRepresentable: UIViewRepresentable {
     func updateUIView(_ webView: WKWebView, context: Context) {
         context.coordinator.parent = self
         bridge.webView = webView
+        webView.scrollView.isScrollEnabled = (settings.readingMode == .scroll)
+        webView.scrollView.bounces = (settings.readingMode == .scroll)
         if context.coordinator.loadedURL != chapterURL {
             context.coordinator.loadedURL = chapterURL
             webView.loadFileURL(chapterURL, allowingReadAccessTo: readAccessRoot)
@@ -1894,11 +1892,46 @@ private struct EPUBWebViewRepresentable: UIViewRepresentable {
                 try { window.webkit.messageHandlers.lineupReader.postMessage(msg); } catch (e) {}
             }
 
+            function ensureEOFMarker() {
+                var eof = document.getElementById('__lineup_eof');
+                if (!eof && document.body) {
+                    eof = document.createElement('span');
+                    eof.id = '__lineup_eof';
+                    eof.style.display = 'inline-block';
+                    eof.style.width = '1px';
+                    eof.style.height = '1px';
+                    document.body.appendChild(eof);
+                }
+                return eof;
+            }
+
+            function measureTotalPages(w) {
+                var body = document.body;
+                if (!body) return 1;
+                var bodyRect = body.getBoundingClientRect();
+                var maxRight = Math.max(w, body.scrollWidth || w);
+                var eof = ensureEOFMarker();
+                if (eof) {
+                    var eofRight = eof.getBoundingClientRect().right - bodyRect.left;
+                    if (isFinite(eofRight) && eofRight > maxRight) {
+                        maxRight = eofRight;
+                    }
+                }
+                return Math.max(1, Math.ceil((maxRight - 4) / w));
+            }
+
+            function applyPageTransform(w, animated) {
+                if (!document.body) return;
+                document.body.style.transition = animated
+                    ? 'transform 0.24s cubic-bezier(0.22, 1, 0.36, 1)'
+                    : 'none';
+                document.body.style.transform = 'translateX(' + (-state.pageIndex * w) + 'px)';
+            }
+
             function reportMetrics() {
                 if (state.paginated) {
                     var w = Math.max(1, window.innerWidth);
-                    var scrollW = Math.max(w, document.documentElement.scrollWidth);
-                    var total = Math.max(1, Math.round(scrollW / w));
+                    var total = measureTotalPages(w);
                     state.totalPages = total;
                     state.pageIndex = Math.min(total - 1, Math.max(0, state.pageIndex));
                     var frac = total <= 1 ? 0 : (state.pageIndex / (total - 1));
@@ -1925,27 +1958,35 @@ private struct EPUBWebViewRepresentable: UIViewRepresentable {
                 var w = Math.max(280, window.innerWidth);
                 var h = Math.max(320, window.innerHeight);
                 var padH = cfg.marginH || 28;
+                var colW = Math.max(200, w - padH * 2);
                 var layoutCSS = state.paginated
                     ? `
-                      html, body {
+                      html {
                         margin: 0 !important;
                         padding: 0 !important;
+                        width: ${w}px !important;
                         height: ${h}px !important;
                         overflow: hidden !important;
                       }
                       body {
+                        margin: 0 !important;
                         box-sizing: border-box !important;
-                        padding: 16px ${padH}px 22px ${padH}px !important;
-                        column-width: ${w - padH * 2}px !important;
-                        column-gap: ${padH * 2}px !important;
-                        column-fill: auto !important;
+                        padding: 14px ${padH}px 20px ${padH}px !important;
+                        width: ${w}px !important;
                         height: ${h}px !important;
-                        width: auto !important;
+                        column-width: ${colW}px !important;
+                        -webkit-column-width: ${colW}px !important;
+                        column-gap: ${padH * 2}px !important;
+                        -webkit-column-gap: ${padH * 2}px !important;
+                        column-fill: auto !important;
+                        overflow: visible !important;
+                        will-change: transform;
                       }
                     `
                     : `
                       html, body {
                         margin: 0 !important;
+                        width: auto !important;
                         height: auto !important;
                         overflow-x: hidden !important;
                         overflow-y: auto !important;
@@ -1954,6 +1995,9 @@ private struct EPUBWebViewRepresentable: UIViewRepresentable {
                         box-sizing: border-box !important;
                         padding: 20px ${padH}px 88px ${padH}px !important;
                         column-width: auto !important;
+                        -webkit-column-width: auto !important;
+                        transform: none !important;
+                        transition: none !important;
                       }
                     `;
 
@@ -2031,9 +2075,13 @@ private struct EPUBWebViewRepresentable: UIViewRepresentable {
                 setTimeout(function() {
                     if (state.paginated) {
                         var wNow = Math.max(1, window.innerWidth);
-                        var total = Math.max(1, Math.round(document.documentElement.scrollWidth / wNow));
+                        var total = measureTotalPages(wNow);
+                        state.totalPages = total;
                         state.pageIndex = Math.min(total - 1, Math.max(0, state.pageIndex));
-                        window.scrollTo(state.pageIndex * wNow, 0);
+                        applyPageTransform(wNow, false);
+                    } else if (document.body) {
+                        document.body.style.transform = '';
+                        document.body.style.transition = '';
                     }
                     reportMetrics();
                 }, 40);
@@ -2042,7 +2090,8 @@ private struct EPUBWebViewRepresentable: UIViewRepresentable {
             window.__lineupStepPage = function(delta) {
                 if (!state.paginated) return;
                 var w = Math.max(1, window.innerWidth);
-                var total = Math.max(1, Math.round(document.documentElement.scrollWidth / w));
+                var total = measureTotalPages(w);
+                state.totalPages = total;
                 var next = state.pageIndex + delta;
                 if (next < 0) {
                     post({ type: 'edge', delta: -1 });
@@ -2053,7 +2102,7 @@ private struct EPUBWebViewRepresentable: UIViewRepresentable {
                     return;
                 }
                 state.pageIndex = next;
-                window.scrollTo({ left: next * w, top: 0, behavior: 'smooth' });
+                applyPageTransform(w, true);
                 reportMetrics();
             };
 
@@ -2062,9 +2111,10 @@ private struct EPUBWebViewRepresentable: UIViewRepresentable {
                     var clamped = Math.min(1, Math.max(0, frac || 0));
                     if (state.paginated) {
                         var w = Math.max(1, window.innerWidth);
-                        var total = Math.max(1, Math.round(document.documentElement.scrollWidth / w));
+                        var total = measureTotalPages(w);
+                        state.totalPages = total;
                         state.pageIndex = Math.min(total - 1, Math.max(0, Math.round(clamped * (total - 1))));
-                        window.scrollTo(state.pageIndex * w, 0);
+                        applyPageTransform(w, false);
                     } else {
                         var maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
                         window.scrollTo(0, clamped * maxScroll);
@@ -2105,9 +2155,12 @@ private struct EPUBWebViewRepresentable: UIViewRepresentable {
                         var rect = mark.getBoundingClientRect();
                         if (state.paginated) {
                             var w = Math.max(1, window.innerWidth);
-                            var page = Math.max(0, Math.floor((rect.left + window.scrollX) / w));
+                            var bodyLeft = document.body.getBoundingClientRect().left;
+                            var relLeft = rect.left - bodyLeft;
+                            var total = measureTotalPages(w);
+                            var page = Math.min(total - 1, Math.max(0, Math.floor(relLeft / w)));
                             state.pageIndex = page;
-                            window.scrollTo(page * w, 0);
+                            applyPageTransform(w, true);
                         } else {
                             mark.scrollIntoView({ behavior: 'smooth', block: 'center' });
                         }

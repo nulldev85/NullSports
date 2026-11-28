@@ -481,7 +481,7 @@ final class SiloLocalEbookProgressStore: @unchecked Sendable {
     func inProgress(profileID: UUID) -> [SiloLocalEbookProgress] {
         lock.lock(); defer { lock.unlock() }
         return readLocked()
-            .filter { $0.profileID == profileID && !$0.completed && $0.progress > 0.002 }
+            .filter { $0.profileID == profileID && !$0.completed }
             .sorted { $0.updatedAt > $1.updatedAt }
     }
 
@@ -518,10 +518,13 @@ final class SiloLocalEbookProgressStore: @unchecked Sendable {
         }
     }
 
-    /// Merges locally recorded in-progress eBooks into a Silo eBook library's
-    /// Recommended rows so Continue Reading stays immediately up to date after
-    /// closing the reader, even before the server's section cache refreshes.
-    func mergeContinueReading(into rows: [ServerLibraryRow], profileID: UUID) -> [ServerLibraryRow] {
+    /// Merges every opened, unfinished eBook into Silo's rows.
+    /// When `placeBelowContinueListening` is true (Silo Home), inserts the
+    /// "Continue Reading" shelf right underneath "Continue Listening" (or
+    /// "Continue Watching" if no audiobooks are active).
+    func mergeContinueReading(into rows: [ServerLibraryRow],
+                              profileID: UUID,
+                              placeBelowContinueListening: Bool = false) -> [ServerLibraryRow] {
         let local = inProgress(profileID: profileID)
         guard !local.isEmpty else { return rows }
         var result = rows
@@ -546,7 +549,7 @@ final class SiloLocalEbookProgressStore: @unchecked Sendable {
                     userData: MediaUserData(
                         played: entry.completed,
                         isFavorite: match.userData?.isFavorite,
-                        playedPercentage: entry.completed ? 100 : pct
+                        playedPercentage: entry.completed ? 100 : max(1, pct)
                     ),
                     posterURL: match.posterURL ?? entry.posterURL,
                     backdropURL: match.backdropURL,
@@ -555,9 +558,12 @@ final class SiloLocalEbookProgressStore: @unchecked Sendable {
             }
             return entry.mediaItem()
         }
-        if let idx = result.firstIndex(where: {
-            let lower = $0.title.lowercased()
-            return lower.contains("continue") || lower.contains("currently reading") || lower.contains("reading")
+        if let idx = result.firstIndex(where: { row in
+            let lower = row.title.lowercased()
+            return lower.contains("continue reading")
+                || lower.contains("currently reading")
+                || lower.contains("reading now")
+                || (row.id.lowercased().contains("ebook") && lower.contains("continue"))
         }) {
             var merged = localItems
             let seen = Set(merged.map(\.id))
@@ -565,11 +571,29 @@ final class SiloLocalEbookProgressStore: @unchecked Sendable {
             result[idx].items = merged
             result[idx].total = merged.count
         } else {
-            result.insert(
-                ServerLibraryRow(id: "ebook-continue-reading", title: "Continue Reading",
-                                 items: localItems, total: localItems.count),
-                at: 0
+            let newRow = ServerLibraryRow(
+                id: "ebook-continue-reading",
+                title: "Continue Reading",
+                items: localItems,
+                total: localItems.count
             )
+            if placeBelowContinueListening {
+                if let listenIdx = result.firstIndex(where: {
+                    let lower = $0.title.lowercased()
+                    return lower.contains("continue listening") || lower.contains("now listening")
+                }) {
+                    result.insert(newRow, at: listenIdx + 1)
+                } else if let watchIdx = result.firstIndex(where: {
+                    let lower = $0.title.lowercased()
+                    return lower.contains("continue watching") || lower.contains("next up")
+                }) {
+                    result.insert(newRow, at: watchIdx + 1)
+                } else {
+                    result.insert(newRow, at: 0)
+                }
+            } else {
+                result.insert(newRow, at: 0)
+            }
         }
         return result
     }

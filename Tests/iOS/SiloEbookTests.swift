@@ -62,22 +62,42 @@ final class SiloEbookTests: XCTestCase {
         let store = SiloLocalEbookProgressStore(defaults: defaults)
         let profileID = UUID()
 
+        // Book 1 opened at 0% (page 1) and Book 2 at 35%: BOTH must remain tracked!
+        let t1 = Date(timeIntervalSince1970: 1000)
+        let t2 = Date(timeIntervalSince1970: 2000)
         store.save(
             profileID: profileID,
             contentID: "ebook-1",
             fileID: "file-1",
             title: "Dune",
             posterURL: nil,
+            location: "ch:0:0.0000",
+            progress: 0.0,
+            now: t1
+        )
+        store.save(
+            profileID: profileID,
+            contentID: "ebook-2",
+            fileID: "file-2",
+            title: "Hyperion",
+            posterURL: nil,
             location: "ch:2:0.5000",
-            progress: 0.35
+            progress: 0.35,
+            now: t2
         )
 
-        let rows = store.mergeContinueReading(into: [], profileID: profileID)
-        XCTAssertEqual(rows.count, 1)
-        XCTAssertEqual(rows[0].title, "Continue Reading")
-        XCTAssertEqual(rows[0].items.first?.id, "ebook-1")
-        XCTAssertEqual(rows[0].items.first?.isEbook, true)
-        XCTAssertEqual(rows[0].items.first?.userData?.playedPercentage ?? 0, 35, accuracy: 0.5)
+        // When merged on Silo Home with Continue Watching + Continue Listening,
+        // Continue Reading must appear directly below Continue Listening with BOTH books.
+        let homeRows = [
+            ServerLibraryRow(id: "cw", title: "Continue Watching", items: []),
+            ServerLibraryRow(id: "cl", title: "Continue Listening", items: []),
+            ServerLibraryRow(id: "recent", title: "Recently Added", items: [])
+        ]
+        let rows = store.mergeContinueReading(into: homeRows, profileID: profileID, placeBelowContinueListening: true)
+        XCTAssertEqual(rows.count, 4)
+        XCTAssertEqual(rows[2].title, "Continue Reading")
+        XCTAssertEqual(rows[2].items.map(\.id), ["ebook-2", "ebook-1"])
+        XCTAssertEqual(rows[2].items.first?.isEbook, true)
     }
 
     func testMediaItemEbookFlags() {
