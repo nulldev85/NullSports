@@ -114,15 +114,24 @@ extension XtreamStream {
     /// has no catch-up.
     init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
-        num = try values.decodeIfPresent(Int.self, forKey: .num)
+        num = values.lenientInt(.num)
         name = try values.decode(String.self, forKey: .name)
         streamType = try values.decodeIfPresent(String.self, forKey: .streamType)
-        streamID = try values.decode(Int.self, forKey: .streamID)
+        if let parsedID = values.lenientInt(.streamID) {
+            streamID = parsedID
+        } else {
+            streamID = try values.decode(Int.self, forKey: .streamID)
+        }
         streamIcon = try values.decodeIfPresent(String.self, forKey: .streamIcon)
         epgChannelID = try values.decodeIfPresent(String.self, forKey: .epgChannelID)
-        categoryID = try values.decodeIfPresent(String.self, forKey: .categoryID)
+        categoryID = values.lenientString(.categoryID)
         if let raw = try? values.decodeIfPresent([LenientCategoryID].self, forKey: .categoryIDs) {
             let ids = raw.compactMap(\.value)
+            categoryIDs = ids.isEmpty ? nil : ids
+        } else if let rawString = try? values.decodeIfPresent(String.self, forKey: .categoryIDs) {
+            let ids = rawString.split(separator: ",")
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
             categoryIDs = ids.isEmpty ? nil : ids
         } else {
             categoryIDs = nil

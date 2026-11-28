@@ -63,6 +63,7 @@ struct M3UPlaylist: Codable, Sendable {
                 .hasPrefix("#EXTM3U") else { throw PlaylistError.content }
         var streams: [XtreamStream] = [], categories: [XtreamCategory] = []
         var urls: [Int: URL] = [:], groups: Set<String> = [], duplicateCounts: [String: Int] = [:], pending: (String, [String: String])?
+        var pendingExtGroup: String?
         var guide: URL?
         for raw in text.split(whereSeparator: \.isNewline) {
             let line = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -70,6 +71,7 @@ struct M3UPlaylist: Codable, Sendable {
                 let attributes = attributes(line)
                 guide = (attributes["x-tvg-url"] ?? attributes["url-tvg"]).flatMap { try? PlaylistCredentials.webURL($0) }
             } else if line.hasPrefix("#EXTINF:") {
+                pendingExtGroup = nil
                 var quote: Character?
                 let comma = line.indices.first { index in
                     let character = line[index]
@@ -80,10 +82,15 @@ struct M3UPlaylist: Codable, Sendable {
                 }
                 if let comma { pending = (String(line[line.index(after: comma)...]), attributes(String(line[..<comma]))) }
                 else { pending = nil }
+            } else if line.hasPrefix("#EXTGRP:") {
+                let value = String(line.dropFirst("#EXTGRP:".count)).trimmingCharacters(in: .whitespacesAndNewlines)
+                if !value.isEmpty { pendingExtGroup = value }
             } else if !line.hasPrefix("#"), !line.isEmpty, let (title, attributes) = pending {
                 pending = nil
+                let fallbackGroup = pendingExtGroup
+                pendingExtGroup = nil
                 guard let url = try? PlaylistCredentials.webURL(line) else { continue }
-                let group = attributes["group-title"].flatMap { $0.isEmpty ? nil : $0 } ?? "Live TV"
+                let group = attributes["group-title"].flatMap { $0.isEmpty ? nil : $0 } ?? fallbackGroup ?? "Live TV"
                 let baseID = stableID(url.absoluteString)
                 let id: Int
                 if urls[baseID] == nil {

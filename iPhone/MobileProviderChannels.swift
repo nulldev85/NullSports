@@ -47,26 +47,34 @@ struct MobileProviderSnapshot: Sendable {
 actor MobileProviderCatalog {
     static let shared = MobileProviderCatalog()
     typealias Loader = @Sendable (XtreamProfile, String) async throws -> MobileProviderSnapshot
-    private let loader: Loader
+    typealias DuplicateAwareLoader = @Sendable (XtreamProfile, String, Bool) async throws -> MobileProviderSnapshot
+    private let loader: DuplicateAwareLoader
     private var cached: [String: MobileProviderSnapshot] = [:]
     private var pending: [String: Task<MobileProviderSnapshot, Error>] = [:]
     private var waiters: [UUID: CheckedContinuation<Void, Error>] = [:]
 
     func invalidate() { cached.removeAll() }
 
-    init(loader: @escaping Loader = { profile, secret in try await MobileProviderCatalog.download(profile, secret: secret) }) {
-        self.loader = loader
+    init() {
+        self.loader = { profile, secret, keepDuplicates in
+            try await MobileProviderCatalog.download(profile, secret: secret, keepDuplicates: keepDuplicates)
+        }
     }
 
-    private static func key(_ profile: XtreamProfile, secret: String) -> String {
-        // Renaming is harmless; changing any connection input retires its cache.
+    init(loader: @escaping Loader) {
+        self.loader = { profile, secret, _ in try await loader(profile, secret) }
+    }
+
+    private static func key(_ profile: XtreamProfile, secret: String, keepDuplicates: Bool) -> String {
+        // Renaming is harmless; changing any connection input or duplicate preference retires its cache.
         let data = (try? JSONEncoder().encode([profile.id.uuidString, profile.serverURL,
-            profile.username, profile.connectionKind ?? "", secret])) ?? Data()
+            profile.username, profile.connectionKind ?? "", secret, keepDuplicates ? "dup" : "dedup"])) ?? Data()
         return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 
-    func snapshot(for profile: XtreamProfile, secret: String) async throws -> MobileProviderSnapshot {
-        let key = Self.key(profile, secret: secret)
+    func snapshot(for profile: XtreamProfile, secret: String, keepDuplicates: Bool? = nil) async throws -> MobileProviderSnapshot {
+        let keep = keepDuplicates ?? SportsLibrary.showsDuplicateChannels(in: .standard)
+        let key = Self.key(profile, secret: secret, keepDuplicates: keep)
         try Task.checkCancellation()
         cached = cached.filter { Date().timeIntervalSince($0.value.fetchedAt) < 120 }
         if let value = cached[key] { return value }
@@ -80,7 +88,7 @@ actor MobileProviderCatalog {
             if let task = pending[key] { return try await task.value }
         }
         let load = loader
-        let task = Task { try await load(profile, secret) }
+        let task = Task { try await load(profile, secret, keep) }
         pending[key] = task
         defer {
             pending[key] = nil
@@ -110,10 +118,10 @@ actor MobileProviderCatalog {
         waiters.removeValue(forKey: id)?.resume(throwing: CancellationError())
     }
 
-    nonisolated static func download(_ profile: XtreamProfile, secret: String) async throws -> MobileProviderSnapshot {
+    nonisolated static func download(_ profile: XtreamProfile, secret: String, keepDuplicates: Bool = false) async throws -> MobileProviderSnapshot {
         let client = XtreamClient(profile: profile, password: secret)
-        async let categories = client.categories(ifChangedFrom: nil)
-        async let streams = client.streams(ifChangedFrom: nil)
+        async let categories = client.categories(ifChangedFrom: nil, keepDuplicates: keepDuplicates)
+        async let streams = client.streams(ifChangedFrom: nil, keepDuplicates: keepDuplicates)
         async let programs = client.programsToday(ifChangedFrom: nil)
         let result = try await (categories, streams, programs)
         guard let groups = result.0.payload?.value, let channels = result.1.payload?.value,

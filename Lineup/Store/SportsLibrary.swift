@@ -93,7 +93,7 @@ private struct RestoredLibrary: Sendable {
 final class SportsLibrary {
     /// The fields a cached channel list was read with: 2 since channels
     /// carried catch-up. See `LibraryState.channelFormat`.
-    nonisolated static let channelFormat = 2
+    nonisolated static let channelFormat = 3
     private(set) var isSwitchingProfile = false
     private let profileDefaults: UserDefaults
     private let credentials: ProviderCredentialStore
@@ -758,9 +758,14 @@ final class SportsLibrary {
             let state = restored.state
             guideUpdatedAt = state?.guideUpdatedAt
             libraryUpdatedAt = state?.libraryUpdatedAt
-            categoriesDigest = state?.categoriesDigest
-            // A list read with older fields is read again, in full.
-            streamsDigest = state?.channelFormat == Self.channelFormat ? state?.streamsDigest : nil
+            let keepDuplicates = Self.showsDuplicateChannels(in: profileDefaults)
+            let digestMatchesDuplicates = (state?.streamsDigest?.hasSuffix("|dup") ?? false) == keepDuplicates
+            categoriesDigest = digestMatchesDuplicates ? state?.categoriesDigest : nil
+            // A list read with older fields or a different duplicate-channel mode is read again, in full.
+            streamsDigest = (state?.channelFormat == Self.channelFormat && digestMatchesDuplicates) ? state?.streamsDigest : nil
+            if !digestMatchesDuplicates || state?.channelFormat != Self.channelFormat {
+                libraryUpdatedAt = nil
+            }
             guideDigest = state?.guideDigest
             guideChannelCount = state?.guideChannelCount
             if patchedCatalog {
@@ -3891,23 +3896,37 @@ final class SportsLibrary {
             await PlaylistDownloads.shared.invalidateAll()
             #if os(iOS)
             await MobileProviderCatalog.shared.invalidate()
+            #endif
+            // Wait briefly if a startup refresh is still in flight so this
+            // preference change is never silently dropped.
+            for _ in 0..<40 where libraryRefreshInFlight {
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+            // Always refresh the root/primary store first: combinedGuide mirrors
+            // the root store for the primary profile, so refreshing child contexts
+            // without refreshing root previously overwrote duplicates right back.
+            categoriesDigest = nil
+            streamsDigest = nil
+            libraryUpdatedAt = nil
+            await refreshLibrary(forceGuide: false, refreshChannels: true, invalidatesSession: true)
+            #if os(iOS)
             if !providerContexts.isEmpty {
-                for context in providerContexts.values {
+                for (profileID, context) in providerContexts where profileID != activeProfile?.id {
                     context.categoriesDigest = nil
                     context.streamsDigest = nil
+                    context.libraryUpdatedAt = nil
                 }
-                for profile in enabledProfiles {
+                for profile in enabledProfiles where profile.id != activeProfile?.id {
                     if let context = providerContexts[profile.id] {
+                        for _ in 0..<40 where context.libraryRefreshInFlight {
+                            try? await Task.sleep(for: .milliseconds(100))
+                        }
                         await context.refreshLibrary(forceGuide: false, refreshChannels: true, invalidatesSession: true)
                     }
                 }
                 _ = await combinedGuide()
-                return
             }
             #endif
-            categoriesDigest = nil
-            streamsDigest = nil
-            await refreshLibrary(forceGuide: false, refreshChannels: true, invalidatesSession: true)
         }
     }
 
@@ -4434,7 +4453,8 @@ final class SportsLibrary {
             snapshot = MobileProviderSnapshot(categories: context.categories, streams: context.streams,
                 programs: context.programsByChannel, fetchedAt: context.libraryUpdatedAt ?? .distantPast)
         } else {
-            do { snapshot = try await catalog.snapshot(for: profile, secret: secret) }
+            do { snapshot = try await catalog.snapshot(for: profile, secret: secret,
+                                                       keepDuplicates: Self.showsDuplicateChannels(in: profileDefaults)) }
             catch {
                 // Say why: a guide that will not read and a server that is
                 // down call for different things from the person reading it.
@@ -4548,7 +4568,8 @@ final class SportsLibrary {
               Self.sameProviderConnection(current, profile), let secret = credentials.password(profile.id) else {
             throw XtreamClient.XtreamError.unauthorized
         }
-        let snapshot = try await catalog.snapshot(for: current, secret: secret)
+        let snapshot = try await catalog.snapshot(for: current, secret: secret,
+                                                  keepDuplicates: Self.showsDuplicateChannels(in: profileDefaults))
         guard !Task.isCancelled, isProviderEnabled(current.id), credentials.password(current.id) == secret,
               profiles.contains(where: { Self.sameProviderConnection($0, current) }) else { throw CancellationError() }
         return snapshot
@@ -4859,7 +4880,9 @@ final class SportsLibrary {
         if profile.id == openedProfileID {
             alternate = nil
         } else {
-            guard let snapshot = try? await MobileProviderCatalog.shared.snapshot(for: profile, secret: secret) else { return nil }
+            guard let snapshot = try? await MobileProviderCatalog.shared.snapshot(
+                for: profile, secret: secret, keepDuplicates: Self.showsDuplicateChannels(in: profileDefaults)
+            ) else { return nil }
             alternate = snapshot
         }
         let current = gamesByLeague[game.league]?.first { $0.id == game.id } ?? game

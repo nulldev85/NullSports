@@ -273,11 +273,16 @@ struct MediaServersView: View {
     }
 
     #if !os(tvOS)
+    private static let lineupBrandColors: [Color] = [
+        Color(red: 0.90, green: 0.14, blue: 0.18),
+        Color(red: 0.08, green: 0.02, blue: 0.03)
+    ]
+
     private var librarySwitcherPill: some View {
         let server = serverLibraryProfile
         let title = server?.name ?? "Lineup"
         let tintColors = server.map { Self.libraryRowColors(for: $0.brand) }
-            ?? [LineupStyle.highlight, LineupStyle.highlight.opacity(0.65)]
+            ?? Self.lineupBrandColors
         return Button {
             setOptions(!optionsOpen)
         } label: {
@@ -334,7 +339,7 @@ struct MediaServersView: View {
     private var optionsSections: [MobileMenuSection] {
         let shown = serverLibraryProfile
         let lineup = MobileMenuItem("Lineup", imageName: "LineupBrandMark",
-                                    rowTintColors: [LineupStyle.highlight, LineupStyle.highlight.opacity(0.65)],
+                                    rowTintColors: Self.lineupBrandColors,
                                     id: "server-library-lineup",
                                     isSelected: shown == nil) { serverLibrary = "" }
         let servers = media.serverLibraryProfiles.map { server in

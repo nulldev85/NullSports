@@ -65,10 +65,14 @@ private struct TVServerLibraryChipFace: View {
     let brand: MediaServerBrand?
     let chosen: Bool
 
-    private var tints: [Color] { brand?.cardTints ?? [LineupStyle.highlight, .white] }
+    private var tints: [Color] {
+        brand?.cardTints ?? (usesBrandMark
+            ? [Color(red: 0.90, green: 0.14, blue: 0.18), Color(red: 0.08, green: 0.02, blue: 0.03)]
+            : [LineupStyle.highlight, .white])
+    }
 
     var body: some View {
-        let strength = brand == nil ? (focused ? 0.28 : 0.18) : (focused ? 0.40 : 0.26)
+        let strength = (brand == nil && !usesBrandMark) ? (focused ? 0.28 : 0.18) : (focused ? 0.44 : 0.32)
         HStack(spacing: 11) {
             if usesBrandMark {
                 Image("LineupBrandMark")
