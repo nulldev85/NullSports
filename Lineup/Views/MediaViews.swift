@@ -369,7 +369,14 @@ struct MediaServersView: View {
         case .emby:
             return [Color(red: 82/255, green: 181/255, blue: 75/255), Color(red: 0.18, green: 0.52, blue: 0.20)]
         case .silo:
-            return [Color(red: 0.09, green: 0.31, blue: 1.0), Color(red: 0.91, green: 0.12, blue: 0.26), Color(red: 1.0, green: 0.52, blue: 0.08)]
+            return [
+                Color(red: 0.09, green: 0.31, blue: 1.0),
+                Color(red: 0.09, green: 0.31, blue: 1.0),
+                Color(red: 0.09, green: 0.31, blue: 1.0),
+                Color(red: 0.11, green: 0.34, blue: 1.0),
+                Color(red: 0.91, green: 0.12, blue: 0.26),
+                Color(red: 1.0, green: 0.52, blue: 0.08)
+            ]
         }
     }
     #endif

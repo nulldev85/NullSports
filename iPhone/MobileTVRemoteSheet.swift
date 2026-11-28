@@ -10,7 +10,7 @@ struct MobileTVRemoteButton: View {
         if remote.isAvailable {
             Button {
                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                remote.isPresented = true
+                remote.present()
             } label: {
                 ZStack(alignment: .bottomTrailing) {
                     Image(systemName: "appletvremote.gen4.fill")
@@ -180,10 +180,11 @@ struct MobileTVRemoteSheet: View {
         .animation(.spring(response: 0.34, dampingFraction: 0.86), value: playerOpen)
         .animation(.spring(response: 0.32, dampingFraction: 0.86), value: handoffSession != nil)
         .onAppear {
-            remote.connectIfNeeded()
+            remote.markSheetVisible()
         }
         .onDisappear {
             searchDebounceTask?.cancel()
+            remote.markSheetDismissed()
         }
     }
 

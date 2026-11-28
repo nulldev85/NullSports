@@ -117,10 +117,56 @@ final class MobileTVRemoteClient {
     @ObservationIgnored private var connection: NWConnection?
     @ObservationIgnored private var connectionID = UUID()
     @ObservationIgnored private var reconnectTask: Task<Void, Never>?
+    @ObservationIgnored private var presentTask: Task<Void, Never>?
     @ObservationIgnored private var pendingHandoff: MobileActivePlaybackSession?
+    @ObservationIgnored private var isSheetVisible = false
     @ObservationIgnored private var isForeground = false
 
     private init() {}
+
+    /// Safely presents the Remote sheet, recovering automatically if a prior
+    /// presentation was swallowed during a full-screen player dismissal.
+    func present() {
+        presentTask?.cancel()
+        presentTask = nil
+        if isPresented && !isSheetVisible {
+            isPresented = false
+            presentTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(60))
+                guard let self, !Task.isCancelled else { return }
+                self.isPresented = true
+                self.armPresentationWatchdog()
+            }
+        } else {
+            isPresented = true
+            armPresentationWatchdog()
+        }
+    }
+
+    func markSheetVisible() {
+        isSheetVisible = true
+        presentTask?.cancel()
+        presentTask = nil
+        connectIfNeeded()
+    }
+
+    func markSheetDismissed() {
+        isSheetVisible = false
+        if isPresented {
+            isPresented = false
+        }
+    }
+
+    private func armPresentationWatchdog() {
+        presentTask?.cancel()
+        presentTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(750))
+            guard let self, !Task.isCancelled else { return }
+            if self.isPresented && !self.isSheetVisible {
+                self.isPresented = false
+            }
+        }
+    }
 
     func setSceneActive(_ active: Bool) {
         guard isForeground != active else { return }
@@ -189,13 +235,15 @@ final class MobileTVRemoteClient {
     /// connecting immediately and opening the Remote sheet once the player closes.
     func handoffFromPlayer(_ session: MobileActivePlaybackSession, presentAfterDismiss: Bool = true) {
         sendHandoff(session)
+        presentTask?.cancel()
         if presentAfterDismiss {
-            Task { @MainActor [weak self] in
-                try? await Task.sleep(for: .milliseconds(360))
-                self?.isPresented = true
+            presentTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(620))
+                guard let self, !Task.isCancelled else { return }
+                self.present()
             }
         } else {
-            isPresented = true
+            present()
         }
     }
 

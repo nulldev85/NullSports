@@ -2401,7 +2401,7 @@ private struct GuideChannelListRow: View, Equatable {
         .background(GuidePalette.rail, in: shape)
         .clipShape(shape)
         .overlay(shape.strokeBorder(Color.white.opacity(0.045), lineWidth: 1))
-        .lineupFocusLayer(isFocused, in: shape)
+        .lineupFocusLayer(isFocused, in: shape, lifts: false)
         .contentShape(shape)
         .focusable().focused(gridFocus, equals: focusID).focusEffectDisabled()
         .tvSelectAction(onPlay)
@@ -2761,23 +2761,45 @@ private struct GuideProgramCell: View {
         GuideProgramFace(program: program, empty: empty, quality: quality, now: now, anchor: anchor,
                          showsTime: showsTime)
             .equatable()
-        // The programme the remote is on rises off the row, as everything
-        // focused in the app does; nothing is drawn round it.
+        // Keep the focused block strictly in its own slot bounds (no scale bounce)
+        // so all four rounded borders stay completely unclipped and never jank back
+        // into the channel rail when selected or unfocused.
         .background {
             if isFocused {
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(GuidePalette.raised)
+                ZStack {
+                    shape.fill(GuidePalette.raised)
+                    shape.fill(
+                        LinearGradient(
+                            stops: [
+                                .init(color: Color.white.opacity(0.14), location: 0),
+                                .init(color: Color.white.opacity(0.04), location: 0.45),
+                                .init(color: .clear, location: 1)
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+                }
             }
         }
         .overlay {
             if isFocused {
-                shape.strokeBorder(Color.white.opacity(0.65), lineWidth: 2)
+                shape.strokeBorder(
+                    LinearGradient(
+                        colors: [
+                            Color.white.opacity(0.95),
+                            Color.white.opacity(0.72),
+                            Color.white.opacity(0.46)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ),
+                    lineWidth: 2.5
+                )
             }
         }
-        .scaleEffect(isFocused ? 1.06 : 1)
-        .lineupShadow(.lifted, on: isFocused)
         .zIndex(isFocused ? 2 : 0)
-        .animation(.spring(response: 0.24, dampingFraction: 0.8), value: isFocused)
+        .animation(.easeOut(duration: 0.14), value: isFocused)
         .contentShape(Rectangle()).focusable().focused(gridFocus, equals: focusID).focusEffectDisabled().tvSelectAction(onPlay)
         .tvRemoteTrackFocus(isFocused, select: onPlay, move: onMove)
         .onMoveCommand { _ = onMove($0) }
