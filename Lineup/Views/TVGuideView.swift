@@ -2265,6 +2265,7 @@ private struct GuideChannelRow: View, Equatable {
                         let focusID = GuideGridFocus(streamID: stream.id, programStart: program.start)
                         GuideProgramCell(program: program, empty: "", quality: quality, now: now, anchor: anchor, showsTime: width >= 110, onPlay: onPlay, onFocus: { onFocusProgram(program) }, gridFocus: gridFocus, focus: focus, focusID: focusID, onMove: { onMoveFocus($0, focusID) })
                             .frame(width: width, alignment: .leading)
+                            .clipped()
                             .offset(x: guideProgramX(program, anchor: anchor, layout: layout))
                     }
                 }
@@ -2839,9 +2840,9 @@ private struct GuideProgramFace: View, Equatable {
                         .font(.inter(23, .semibold))
                         .foregroundStyle(GuidePalette.rowText)
                         .lineLimit(1)
-                    if program.isNew == true { GuideTinyBadge(title: "NEW") }
+                    if showsTime && program.isNew == true { GuideTinyBadge(title: "NEW") }
                 }
-                if showsTime || isOnNow {
+                if showsTime {
                     HStack(spacing: 8) {
                         if isOnNow {
                             GuideLiveDot(size: 8)
@@ -2849,21 +2850,19 @@ private struct GuideProgramFace: View, Equatable {
                                 .font(.inter(16, .semibold)).tracking(1.2)
                                 .foregroundStyle(LineupStyle.liveStatus)
                         }
-                        if showsTime {
-                            Text(guideTimeRange(program))
-                                .font(.interDigits(17, .medium))
-                                .foregroundStyle(GuidePalette.secondary)
-                                .lineLimit(1)
-                            if let quality { GuideTinyBadge(title: quality) }
-                        }
+                        Text(guideTimeRange(program))
+                            .font(.interDigits(17, .medium))
+                            .foregroundStyle(GuidePalette.secondary)
+                            .lineLimit(1)
+                        if let quality { GuideTinyBadge(title: quality) }
                     }
                 }
             } else {
                 Text(empty).font(.inter(20)).foregroundStyle(GuidePalette.channelText)
             }
         }
-        .padding(.horizontal, 14).padding(.top, 12).padding(.bottom, 10)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, showsTime ? 14 : 6).padding(.top, 12).padding(.bottom, 10)
+        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
         .frame(height: layout.rowHeight - 8, alignment: .topLeading)
         .background {
             ZStack(alignment: .leading) {
@@ -2875,10 +2874,9 @@ private struct GuideProgramFace: View, Equatable {
                             visibleStart: anchor,
                             pointsPerSecond: Double(layout.slotWidth) / 1800,
                             cellWidth: Double(geometry.size.width))
-                        // A low-contrast wash, not a second progress bar; its
-                        // edge still ends where the timeline says now is.
+                        // A subtle elapsed-time wash aligned with the live playhead.
                         Rectangle()
-                            .fill(GuidePalette.rowText.opacity(0.10))
+                            .fill(GuidePalette.rowText.opacity(0.07))
                             .frame(width: CGFloat(played), height: geometry.size.height)
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                     }
@@ -2886,6 +2884,7 @@ private struct GuideProgramFace: View, Equatable {
             }
             .clipShape(shape)
         }
+        .clipShape(shape)
     }
 }
 
