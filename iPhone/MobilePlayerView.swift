@@ -265,18 +265,20 @@ struct MobilePlayerView: View {
     @ViewBuilder
     private var playbackOptionsOverlay: some View {
         if playbackOptionsOpen && !MobileScreenLock.shared.isLocked {
-            Color.black.opacity(0.38)
+            Color.black.opacity(0.46)
                 .ignoresSafeArea()
                 .contentShape(Rectangle())
                 .onTapGesture { closePlaybackOptions() }
                 .transition(.opacity)
             VStack(spacing: 0) {
+                Spacer(minLength: 0)
                 PlaybackOptionsPanel(tabs: PlaybackOptionsTab.allCases.filter { $0 != .chapters || !chapters.isEmpty },
                                      close: closePlaybackOptions, rows: playbackOptionRows)
-                    .frame(maxWidth: .infinity)
-                Spacer(minLength: 0)
+                    .frame(maxWidth: 560)
+                    .padding(.horizontal, 10)
+                    .padding(.bottom, 8)
             }
-            .transition(.move(edge: .top).combined(with: .opacity))
+            .transition(.move(edge: .bottom).combined(with: .opacity))
         }
     }
 

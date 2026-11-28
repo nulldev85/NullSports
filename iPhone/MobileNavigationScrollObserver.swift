@@ -142,6 +142,12 @@ final class MobileNavigationScrollObserver: NSObject, UIGestureRecognizerDelegat
         // scroll range. The nested Guide's vertical list still qualifies.
         guard range > 1, scroll.bounds.height > 0 else { return }
         let distance = scroll.contentOffset.y + insets.top
+        // Ignore rubber-band over-scroll past the bottom edge so bouncing at
+        // the end of a long page never jitters the navigation bar state.
+        if distance > range + 1, isCompact {
+            entries[key] = entry
+            return
+        }
         if let compact = entry.direction.sample(translation: translation, distanceFromTop: distance) {
             setCompact(compact)
         }
