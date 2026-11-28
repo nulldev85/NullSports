@@ -6,7 +6,7 @@ import SwiftUI
 /// presents categorized filter chips, shelves, and grids designed for Siri Remote focus.
 struct TVSiloSearchScreen: View {
     enum Category: String, CaseIterable, Identifiable {
-        case movies, shows, audiobooks, ebooks, people
+        case movies, shows, audiobooks, people
         var id: String { rawValue }
 
         var title: String {
@@ -14,7 +14,6 @@ struct TVSiloSearchScreen: View {
             case .movies: "Movies"
             case .shows: "Shows"
             case .audiobooks: "Audiobooks"
-            case .ebooks: "eBooks"
             case .people: "People"
             }
         }
@@ -24,7 +23,6 @@ struct TVSiloSearchScreen: View {
             case .movies: "film"
             case .shows: "tv"
             case .audiobooks: "headphones"
-            case .ebooks: "book.closed"
             case .people: "person.2"
             }
         }
@@ -39,7 +37,6 @@ struct TVSiloSearchScreen: View {
     @State private var movies: [MediaItem] = []
     @State private var shows: [MediaItem] = []
     @State private var audiobooks: [MediaItem] = []
-    @State private var ebooks: [MediaItem] = []
     @State private var people: [SiloSearchPerson] = []
     @State private var searching = false
     @State private var pushedItem: MediaItem?
@@ -48,7 +45,7 @@ struct TVSiloSearchScreen: View {
     private let gridColumns = [GridItem(.adaptive(minimum: 240, maximum: 290), spacing: 40, alignment: .top)]
 
     private var totalCount: Int {
-        movies.count + shows.count + audiobooks.count + ebooks.count + people.count
+        movies.count + shows.count + audiobooks.count + people.count
     }
 
     private func count(for category: Category) -> Int {
@@ -56,7 +53,6 @@ struct TVSiloSearchScreen: View {
         case .movies: movies.count
         case .shows: shows.count
         case .audiobooks: audiobooks.count
-        case .ebooks: ebooks.count
         case .people: people.count
         }
     }
@@ -104,7 +100,7 @@ struct TVSiloSearchScreen: View {
                 }
             }
 
-            TextField("Movies, shows, books, people…", text: $query)
+            TextField("Movies, shows, audiobooks, people…", text: $query)
                 .font(.inter(26, .medium))
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
@@ -158,7 +154,7 @@ struct TVSiloSearchScreen: View {
                 Text("Search \(profile.name)")
                     .font(.inter(32, .bold))
                     .foregroundStyle(.white)
-                Text("Find movies, TV shows, audiobooks, eBooks, actors, authors, and narrators directly on this Silo server.")
+                Text("Find movies, TV shows, audiobooks, actors, authors, and narrators directly on this Silo server.")
                     .font(.inter(22))
                     .foregroundStyle(LineupPanelStyle.quiet)
                     .multilineTextAlignment(.center)
@@ -193,9 +189,6 @@ struct TVSiloSearchScreen: View {
             if !audiobooks.isEmpty {
                 mediaShelf(title: "Audiobooks", items: audiobooks, shape: .square, category: .audiobooks)
             }
-            if !ebooks.isEmpty {
-                mediaShelf(title: "eBooks", items: ebooks, shape: .poster, category: .ebooks)
-            }
             if !people.isEmpty {
                 peopleShelf
             }
@@ -211,8 +204,6 @@ struct TVSiloSearchScreen: View {
             mediaGrid(items: shows, shape: .poster)
         case .audiobooks:
             mediaGrid(items: audiobooks, shape: .square)
-        case .ebooks:
-            mediaGrid(items: ebooks, shape: .poster)
         case .people:
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 220, maximum: 260), spacing: 36)], spacing: 44) {
                 ForEach(people) { person in
@@ -323,7 +314,6 @@ struct TVSiloSearchScreen: View {
             movies = []
             shows = []
             audiobooks = []
-            ebooks = []
             people = []
             searching = false
             return
@@ -336,20 +326,17 @@ struct TVSiloSearchScreen: View {
 
         async let videoTask = (try? client.search(userID: profile.userID, query: term, types: ["Movie", "Series"])) ?? []
         async let booksTask = (try? client.search(userID: profile.userID, query: term, types: ["Audiobook"])) ?? []
-        async let ebooksTask = (try? client.search(userID: profile.userID, query: term, types: ["Ebook"])) ?? []
         async let peopleTask = client.searchPeople(query: term, limit: 24)
 
-        let (videos, books, foundEbooks, foundPeople) = await (videoTask, booksTask, ebooksTask, peopleTask)
+        let (videos, books, foundPeople) = await (videoTask, booksTask, peopleTask)
         guard !Task.isCancelled else { return }
 
         let taggedVideos = videos.map { $0.servedBy(profile.id) }
         let taggedBooks = books.map { $0.servedBy(profile.id) }
-        let taggedEbooks = foundEbooks.map { $0.servedBy(profile.id) }
 
         movies = taggedVideos.filter { $0.type == "Movie" }
         shows = taggedVideos.filter { $0.type == "Series" || $0.type == "Episode" || $0.type == "Season" }
         audiobooks = taggedBooks
-        ebooks = taggedEbooks
         people = foundPeople
         searching = false
     }
@@ -419,7 +406,7 @@ private struct TVSiloSearchPersonScreen: View {
         }
         .task {
             loading = true
-            let video = (try? await client.search(userID: profile.userID, query: person.name, types: ["Movie", "Series", "Audiobook", "Ebook"])) ?? []
+            let video = (try? await client.search(userID: profile.userID, query: person.name, types: ["Movie", "Series", "Audiobook"])) ?? []
             items = video.map { $0.servedBy(profile.id) }
             loading = false
         }

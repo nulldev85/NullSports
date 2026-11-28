@@ -264,7 +264,11 @@ struct SiloClient: MediaServerClient {
 
     func views(userID: String) async throws -> [MediaItem] {
         let page: SiloPage<SiloLibrary> = try await transport.get(["user", "libraries"])
+        #if os(iOS)
         let supported = ["movies", "series", "mixed", "audiobooks", "ebooks"]
+        #else
+        let supported = ["movies", "series", "mixed", "audiobooks"]
+        #endif
         return page.items.filter { supported.contains($0.type) }.map {
             let prefix: String
             let aspect: Double?
