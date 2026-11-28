@@ -271,14 +271,14 @@ struct MobilePlayerView: View {
                 .onTapGesture { closePlaybackOptions() }
                 .transition(.opacity)
             VStack(spacing: 0) {
-                Spacer(minLength: 0)
                 PlaybackOptionsPanel(tabs: PlaybackOptionsTab.allCases.filter { $0 != .chapters || !chapters.isEmpty },
                                      close: closePlaybackOptions, rows: playbackOptionRows)
                     .frame(maxWidth: 560)
                     .padding(.horizontal, 10)
-                    .padding(.bottom, 8)
+                    .padding(.top, 6)
+                Spacer(minLength: 0)
             }
-            .transition(.move(edge: .bottom).combined(with: .opacity))
+            .transition(.move(edge: .top).combined(with: .opacity))
         }
     }
 

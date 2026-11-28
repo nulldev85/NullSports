@@ -111,6 +111,19 @@ struct PlaybackOptionsPanel: View {
             .id(tab)
             .frame(maxHeight: panelHeight)
             .lineupFocusRegion()
+            #if os(iOS)
+            HStack {
+                Spacer(minLength: 0)
+                Capsule()
+                    .fill(Color.white.opacity(0.24))
+                    .frame(width: 36, height: 4.5)
+                Spacer(minLength: 0)
+            }
+            .padding(.top, 6)
+            .padding(.bottom, 9)
+            .contentShape(Rectangle())
+            .gesture(iOSDismissDragGesture)
+            #endif
         }
         .foregroundStyle(LineupStyle.mediaText)
         #if os(tvOS)
@@ -163,7 +176,7 @@ struct PlaybackOptionsPanel: View {
         }
         .clipShape(shape)
         .lineupShadow(.overlay)
-        .offset(y: max(0, dragDismissOffset))
+        .offset(y: min(0, dragDismissOffset))
         #endif
         .environment(\.colorScheme, .dark)
         .animation(.spring(response: 0.24, dampingFraction: 0.84), value: tab)
@@ -286,11 +299,6 @@ struct PlaybackOptionsPanel: View {
         }
         #else
         VStack(spacing: 10) {
-            Capsule()
-                .fill(Color.white.opacity(0.26))
-                .frame(width: 36, height: 4.5)
-                .padding(.top, 9)
-
             HStack(spacing: 10) {
                 Image(systemName: tab.symbol)
                     .font(.system(size: 14, weight: .bold, design: .rounded))
@@ -308,6 +316,7 @@ struct PlaybackOptionsPanel: View {
                 closeButton
             }
             .padding(.horizontal, 14)
+            .padding(.top, 12)
 
             // Every available tab sits side-by-side at once so nothing is hidden
             // off-screen behind an invisible horizontal scroll.
@@ -324,26 +333,30 @@ struct PlaybackOptionsPanel: View {
             .padding(.bottom, 10)
         }
         .contentShape(Rectangle())
-        .gesture(
-            DragGesture(minimumDistance: 12)
-                .onChanged { value in
-                    if value.translation.height > 0 {
-                        dragDismissOffset = value.translation.height
-                    }
-                }
-                .onEnded { value in
-                    if value.translation.height > 70 || value.predictedEndTranslation.height > 140 {
-                        dragDismissOffset = 0
-                        close()
-                    } else {
-                        withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
-                            dragDismissOffset = 0
-                        }
-                    }
-                }
-        )
+        .gesture(iOSDismissDragGesture)
         #endif
     }
+
+    #if os(iOS)
+    private var iOSDismissDragGesture: some Gesture {
+        DragGesture(minimumDistance: 12)
+            .onChanged { value in
+                if value.translation.height < 0 {
+                    dragDismissOffset = value.translation.height
+                }
+            }
+            .onEnded { value in
+                if value.translation.height < -70 || value.predictedEndTranslation.height < -140 {
+                    dragDismissOffset = 0
+                    close()
+                } else {
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+                        dragDismissOffset = 0
+                    }
+                }
+            }
+    }
+    #endif
 
     private var headerTabSpacing: CGFloat {
         #if os(tvOS)
