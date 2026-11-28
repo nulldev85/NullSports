@@ -1623,6 +1623,25 @@ private struct MobileMatchupRow: View, Equatable {
                         endPoint: .trailing
                     )
                 )
+                // Ghosted corner watermark crests reusing the exact cached 38pt crest
+                // scaled up so there is zero extra image decode during scrolling.
+                if !isEvent {
+                    Color.clear
+                        .overlay {
+                            HStack {
+                                TeamBadge(url: game.awayLogo, fallback: "", size: 38, tight: true)
+                                    .scaleEffect(2.2)
+                                    .opacity(isFinal ? 0.045 : 0.08)
+                                    .offset(x: -14, y: 6)
+                                Spacer()
+                                TeamBadge(url: game.homeLogo, fallback: "", size: 38, tight: true)
+                                    .scaleEffect(2.2)
+                                    .opacity(isFinal ? 0.045 : 0.08)
+                                    .offset(x: 14, y: 6)
+                            }
+                        }
+                        .allowsHitTesting(false)
+                }
                 // Subtle top glass specular sheen
                 VStack(spacing: 0) {
                     LinearGradient(colors: [Color.white.opacity(0.08), .clear],

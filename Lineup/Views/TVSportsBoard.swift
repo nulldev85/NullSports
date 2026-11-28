@@ -1084,6 +1084,25 @@ struct TVGameCard: View, Equatable {
                         endPoint: .trailing
                     )
                 )
+                // Ghosted corner watermark crests reusing the exact cached 56pt crest
+                // scaled up so there is zero extra image decode while scrolling.
+                if !game.isEvent {
+                    Color.clear
+                        .overlay {
+                            HStack {
+                                TeamBadge(url: game.awayLogo, fallback: "", size: 56, tight: true)
+                                    .scaleEffect(2.25)
+                                    .opacity(focused ? 0.12 : 0.08)
+                                    .offset(x: -20, y: 10)
+                                Spacer()
+                                TeamBadge(url: game.homeLogo, fallback: "", size: 56, tight: true)
+                                    .scaleEffect(2.25)
+                                    .opacity(focused ? 0.12 : 0.08)
+                                    .offset(x: 20, y: 10)
+                            }
+                        }
+                        .allowsHitTesting(false)
+                }
                 // Subtle top specular glass sheen
                 VStack(spacing: 0) {
                     LinearGradient(colors: [Color.white.opacity(focused ? 0.14 : 0.07), .clear],
