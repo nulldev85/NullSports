@@ -93,7 +93,17 @@ struct PlaybackOptionsPanel: View {
     }
 
     var body: some View {
+        #if os(tvOS)
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        #else
+        let shape = UnevenRoundedRectangle(
+            topLeadingRadius: 0,
+            bottomLeadingRadius: cornerRadius,
+            bottomTrailingRadius: cornerRadius,
+            topTrailingRadius: 0,
+            style: .continuous
+        )
+        #endif
         VStack(alignment: .leading, spacing: 0) {
             header
                 .lineupFocusRegion()
@@ -112,19 +122,26 @@ struct PlaybackOptionsPanel: View {
             .frame(maxHeight: panelHeight)
             .lineupFocusRegion()
             #if os(iOS)
+            Rectangle()
+                .fill(Color.white.opacity(0.07))
+                .frame(height: 1)
             HStack {
                 Spacer(minLength: 0)
                 Capsule()
-                    .fill(Color.white.opacity(0.24))
+                    .fill(Color.white.opacity(0.26))
                     .frame(width: 36, height: 4.5)
                 Spacer(minLength: 0)
             }
-            .padding(.top, 6)
+            .padding(.top, 7)
             .padding(.bottom, 9)
             .contentShape(Rectangle())
             .gesture(iOSDismissDragGesture)
             #endif
         }
+        #if os(iOS)
+        .frame(maxWidth: 640)
+        .frame(maxWidth: .infinity)
+        #endif
         .foregroundStyle(LineupStyle.mediaText)
         #if os(tvOS)
         .background {
@@ -154,28 +171,25 @@ struct PlaybackOptionsPanel: View {
         .background {
             ZStack {
                 shape.fill(.ultraThinMaterial)
-                shape.fill(LineupPresentationStyle.ground.opacity(0.86))
+                shape.fill(LineupPresentationStyle.ground.opacity(0.90))
                 VStack(spacing: 0) {
                     LinearGradient(
-                        colors: [LineupStyle.highlight.opacity(0.14), Color.white.opacity(0.04), .clear],
+                        colors: [LineupStyle.highlight.opacity(0.16), Color.white.opacity(0.04), .clear],
                         startPoint: .top, endPoint: .bottom
                     )
-                    .frame(height: 96)
+                    .frame(height: 120)
                     Spacer(minLength: 0)
                 }
+                shape.strokeBorder(
+                    LinearGradient(colors: [Color.white.opacity(0.06), Color.white.opacity(0.18)],
+                                   startPoint: .top, endPoint: .bottom),
+                    lineWidth: 1
+                )
             }
             .clipShape(shape)
+            .lineupShadow(.overlay)
+            .ignoresSafeArea(edges: [.top, .horizontal])
         }
-        .overlay {
-            shape.strokeBorder(
-                LinearGradient(colors: [Color.white.opacity(0.20), Color.white.opacity(0.06)],
-                               startPoint: .top, endPoint: .bottom),
-                lineWidth: 1
-            )
-            .allowsHitTesting(false)
-        }
-        .clipShape(shape)
-        .lineupShadow(.overlay)
         .offset(y: min(0, dragDismissOffset))
         #endif
         .environment(\.colorScheme, .dark)
@@ -316,7 +330,7 @@ struct PlaybackOptionsPanel: View {
                 closeButton
             }
             .padding(.horizontal, 14)
-            .padding(.top, 12)
+            .padding(.top, 4)
 
             // Every available tab sits side-by-side at once so nothing is hidden
             // off-screen behind an invisible horizontal scroll.
@@ -429,7 +443,7 @@ struct PlaybackOptionsPanel: View {
 
     private var panelHeight: CGFloat {
         #if os(iOS)
-        verticalSizeClass == .compact ? 190 : 284
+        verticalSizeClass == .compact ? 176 : 244
         #else
         460
         #endif

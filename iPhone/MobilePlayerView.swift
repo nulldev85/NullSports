@@ -273,9 +273,7 @@ struct MobilePlayerView: View {
             VStack(spacing: 0) {
                 PlaybackOptionsPanel(tabs: PlaybackOptionsTab.allCases.filter { $0 != .chapters || !chapters.isEmpty },
                                      close: closePlaybackOptions, rows: playbackOptionRows)
-                    .frame(maxWidth: 560)
-                    .padding(.horizontal, 10)
-                    .padding(.top, 6)
+                    .frame(maxWidth: .infinity)
                 Spacer(minLength: 0)
             }
             .transition(.move(edge: .top).combined(with: .opacity))
