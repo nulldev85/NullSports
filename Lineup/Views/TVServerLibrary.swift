@@ -147,6 +147,7 @@ private struct TVServerLibraryContent: View {
 
     private var audiobookPlayer: TVAudiobookPlayer { .shared }
     private var isAudiobookLibrary: Bool { model.library?.isAudiobookLibrary == true }
+    private var isEbookLibrary: Bool { model.library?.isEbookLibrary == true }
     private var audiobookLibraryID: String? {
         guard let library = model.library, library.isAudiobookLibrary else { return nil }
         return SiloClient.libraryID(library)
@@ -313,7 +314,8 @@ private struct TVServerLibraryContent: View {
                     if model.libraries.count > 1 { choosingLibrary = true }
                 }
                 Rectangle().fill(LineupStyle.line).frame(width: 2, height: 40).padding(.horizontal, 8)
-                ForEach(ServerLibraryModel.Tab.allCases) { tab in
+                let visibleTabs: [ServerLibraryModel.Tab] = (isAudiobookLibrary || isEbookLibrary) ? [.recommended, .library] : ServerLibraryModel.Tab.allCases
+                ForEach(visibleTabs) { tab in
                     TVServerLibraryChip(title: tab.title, brand: brand, chosen: audiobookGroupTab == nil && model.tab == tab) {
                         audiobookGroupTab = nil
                         model.tab = tab
@@ -496,7 +498,7 @@ private struct TVServerLibraryContent: View {
                             .overlay { ServerLibraryBadgesOverlay(badges: model.badges[item.id]) }
                     }
                     .focused($gridFocus, equals: item.libraryKey)
-                    .tvHoldMenu(item.name, symbol: item.isAudiobook ? "headphones" : "film") { media.tvCardChoices(for: item) }
+                    .tvHoldMenu(item.name, symbol: item.isAudiobook ? "headphones" : (item.isEbook ? "book.closed" : "film")) { media.tvCardChoices(for: item) }
                 } else {
                     TVSiloLibraryCard(item: item, badges: model.badges[item.id], open: { pushed = $0 })
                 }

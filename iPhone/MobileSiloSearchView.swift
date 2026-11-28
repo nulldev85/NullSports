@@ -5,7 +5,7 @@ import SwiftUI
 /// presents results cleanly categorized with filter pills and section counts.
 struct MobileSiloSearchScreen: View {
     enum Category: String, CaseIterable, Identifiable {
-        case movies, shows, audiobooks, people
+        case movies, shows, audiobooks, ebooks, people
         var id: String { rawValue }
 
         var title: String {
@@ -13,6 +13,7 @@ struct MobileSiloSearchScreen: View {
             case .movies: "Movies"
             case .shows: "Shows"
             case .audiobooks: "Audiobooks"
+            case .ebooks: "eBooks"
             case .people: "People"
             }
         }
@@ -22,6 +23,7 @@ struct MobileSiloSearchScreen: View {
             case .movies: "film"
             case .shows: "tv"
             case .audiobooks: "headphones"
+            case .ebooks: "book.closed"
             case .people: "person.2"
             }
         }
@@ -36,6 +38,7 @@ struct MobileSiloSearchScreen: View {
     @State private var movies: [MediaItem] = []
     @State private var shows: [MediaItem] = []
     @State private var audiobooks: [MediaItem] = []
+    @State private var ebooks: [MediaItem] = []
     @State private var people: [SiloSearchPerson] = []
     @State private var searching = false
     @State private var error: String?
@@ -44,7 +47,7 @@ struct MobileSiloSearchScreen: View {
     @FocusState private var searchFocused: Bool
 
     private var totalCount: Int {
-        movies.count + shows.count + audiobooks.count + people.count
+        movies.count + shows.count + audiobooks.count + ebooks.count + people.count
     }
 
     private func count(for category: Category) -> Int {
@@ -52,6 +55,7 @@ struct MobileSiloSearchScreen: View {
         case .movies: movies.count
         case .shows: shows.count
         case .audiobooks: audiobooks.count
+        case .ebooks: ebooks.count
         case .people: people.count
         }
     }
@@ -106,7 +110,7 @@ struct MobileSiloSearchScreen: View {
 
             TextField(
                 text: $query,
-                prompt: Text("Movies, shows, audiobooks, people…").foregroundStyle(LineupPresentationStyle.secondary)
+                prompt: Text("Movies, shows, books, people…").foregroundStyle(LineupPresentationStyle.secondary)
             ) {
                 Text("Search \(profile.name)")
             }
@@ -197,7 +201,7 @@ struct MobileSiloSearchScreen: View {
                 Text("Search \(profile.name)")
                     .font(.inter(18, .bold))
                     .foregroundStyle(.white)
-                Text("Find movies, TV shows, audiobooks, and people on this Silo server alone.")
+                Text("Find movies, TV shows, audiobooks, eBooks, and people on this Silo server alone.")
                     .font(.inter(14))
                     .foregroundStyle(LineupPresentationStyle.secondary)
                     .multilineTextAlignment(.center)
@@ -254,6 +258,11 @@ struct MobileSiloSearchScreen: View {
                     horizontalMediaShelf(audiobooks, shape: .square)
                 }
             }
+            if !ebooks.isEmpty {
+                sectionCard(category: .ebooks, count: ebooks.count) {
+                    horizontalMediaShelf(ebooks, shape: .poster)
+                }
+            }
             if !people.isEmpty {
                 sectionCard(category: .people, count: people.count) {
                     horizontalPeopleShelf(people)
@@ -275,6 +284,9 @@ struct MobileSiloSearchScreen: View {
         case .audiobooks:
             if audiobooks.isEmpty { emptyState("No audiobooks for “\(searchedTerm)”") }
             else { mediaGrid(audiobooks, shape: .square) }
+        case .ebooks:
+            if ebooks.isEmpty { emptyState("No eBooks for “\(searchedTerm)”") }
+            else { mediaGrid(ebooks, shape: .poster) }
         case .people:
             if people.isEmpty { emptyState("No people for “\(searchedTerm)”") }
             else { peopleGrid(people) }
@@ -420,6 +432,7 @@ struct MobileSiloSearchScreen: View {
             movies = []
             shows = []
             audiobooks = []
+            ebooks = []
             people = []
             searching = false
             error = nil
@@ -445,16 +458,21 @@ struct MobileSiloSearchScreen: View {
                 return .failure(error)
             }
         }
-        func fetchBooks() async -> [MediaItem] {
+        func fetchAudiobooks() async -> [MediaItem] {
             let items = (try? await siloClient.search(userID: userID, query: term, types: ["Audiobook"])) ?? []
+            return items.map { $0.servedBy(serverID) }
+        }
+        func fetchEbooks() async -> [MediaItem] {
+            let items = (try? await siloClient.search(userID: userID, query: term, types: ["Ebook"])) ?? []
             return items.map { $0.servedBy(serverID) }
         }
 
         async let videoTask = fetchVideos()
-        async let bookTask = fetchBooks()
+        async let bookTask = fetchAudiobooks()
+        async let ebookTask = fetchEbooks()
         async let peopleTask = siloClient.searchPeople(query: term, limit: 20)
 
-        let (videoResult, foundBooks, foundPeople) = await (videoTask, bookTask, peopleTask)
+        let (videoResult, foundBooks, foundEbooks, foundPeople) = await (videoTask, bookTask, ebookTask, peopleTask)
         guard !Task.isCancelled else { return }
 
         switch videoResult {
@@ -464,11 +482,12 @@ struct MobileSiloSearchScreen: View {
         case .failure(let err):
             movies = []
             shows = []
-            if foundBooks.isEmpty && foundPeople.isEmpty && !MediaLibrary.isCancellation(err) {
+            if foundBooks.isEmpty && foundEbooks.isEmpty && foundPeople.isEmpty && !MediaLibrary.isCancellation(err) {
                 error = err.localizedDescription
             }
         }
         audiobooks = foundBooks
+        ebooks = foundEbooks
         people = foundPeople
         searching = false
     }
