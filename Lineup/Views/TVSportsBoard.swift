@@ -657,7 +657,16 @@ private struct TVFeaturedGameHero: View {
             if game.isEvent {
                 HStack(spacing: 28) {
                     ZStack {
-                        Circle().fill(awayColor.opacity(0.34)).frame(width: 108, height: 108).blur(radius: 18)
+                        Circle()
+                            .fill(
+                                RadialGradient(
+                                    colors: [awayColor.opacity(0.42), .clear],
+                                    center: .center,
+                                    startRadius: 8,
+                                    endRadius: 64
+                                )
+                            )
+                            .frame(width: 128, height: 128)
                         LeagueLogo(league: game.isNFLRedZone ? .nfl : game.league, size: 84)
                     }
                     VStack(alignment: .leading, spacing: 8) {
@@ -857,9 +866,15 @@ private struct TVFeaturedGameHero: View {
     private func crest(logo: String, name: String, tint: Color) -> some View {
         ZStack {
             Circle()
-                .fill(tint.opacity(0.36))
-                .frame(width: 92, height: 92)
-                .blur(radius: 16)
+                .fill(
+                    RadialGradient(
+                        colors: [tint.opacity(0.42), .clear],
+                        center: .center,
+                        startRadius: 8,
+                        endRadius: 60
+                    )
+                )
+                .frame(width: 118, height: 118)
             TeamBadge(url: logo, fallback: String(name.prefix(3)).uppercased(), size: 88, tight: true)
         }
     }
@@ -968,7 +983,16 @@ struct TVGameCard: View, Equatable {
             if game.isEvent {
                 HStack(spacing: 18) {
                     ZStack {
-                        Circle().fill(awayColor.opacity(0.30)).frame(width: 66, height: 66).blur(radius: 12)
+                        Circle()
+                            .fill(
+                                RadialGradient(
+                                    colors: [awayColor.opacity(0.38), .clear],
+                                    center: .center,
+                                    startRadius: 4,
+                                    endRadius: 40
+                                )
+                            )
+                            .frame(width: 80, height: 80)
                         LeagueLogo(league: game.isNFLRedZone ? .nfl : game.league, size: 54)
                     }
                     VStack(alignment: .leading, spacing: 5) {
@@ -1060,22 +1084,6 @@ struct TVGameCard: View, Equatable {
                         endPoint: .trailing
                     )
                 )
-                // Ghosted watermark crests clipped cleanly inside the card
-                if !game.isEvent {
-                    Color.clear
-                        .overlay {
-                            HStack {
-                                TeamBadge(url: game.awayLogo, fallback: "", size: 126, tight: true)
-                                    .opacity(focused ? 0.12 : 0.07)
-                                    .offset(x: -26, y: 12)
-                                Spacer()
-                                TeamBadge(url: game.homeLogo, fallback: "", size: 126, tight: true)
-                                    .opacity(focused ? 0.12 : 0.07)
-                                    .offset(x: 26, y: 12)
-                            }
-                        }
-                        .allowsHitTesting(false)
-                }
                 // Subtle top specular glass sheen
                 VStack(spacing: 0) {
                     LinearGradient(colors: [Color.white.opacity(focused ? 0.14 : 0.07), .clear],
@@ -1125,9 +1133,15 @@ struct TVGameCard: View, Equatable {
         VStack(spacing: 8) {
             ZStack {
                 Circle()
-                    .fill(tint.opacity(0.32))
-                    .frame(width: 58, height: 58)
-                    .blur(radius: 12)
+                    .fill(
+                        RadialGradient(
+                            colors: [tint.opacity(0.38), .clear],
+                            center: .center,
+                            startRadius: 4,
+                            endRadius: 38
+                        )
+                    )
+                    .frame(width: 74, height: 74)
                 TeamBadge(url: logo, fallback: String(name.prefix(3)).uppercased(), size: 56, tight: true)
             }
 

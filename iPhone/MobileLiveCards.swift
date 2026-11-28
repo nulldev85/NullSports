@@ -413,9 +413,15 @@ struct MobileFeaturedGameHero: View {
                 HStack(spacing: 14) {
                     ZStack {
                         Circle()
-                            .fill(awayColor.opacity(0.28))
-                            .frame(width: 58, height: 58)
-                            .blur(radius: 10)
+                            .fill(
+                                RadialGradient(
+                                    colors: [awayColor.opacity(0.36), .clear],
+                                    center: .center,
+                                    startRadius: 4,
+                                    endRadius: 34
+                                )
+                            )
+                            .frame(width: 68, height: 68)
                         MobileLeagueLogo(league: game.isNFLRedZone ? .nfl : game.league, size: 48)
                     }
                     VStack(alignment: .leading, spacing: 4) {
@@ -594,9 +600,15 @@ struct MobileFeaturedGameHero: View {
         VStack(spacing: 6) {
             ZStack {
                 Circle()
-                    .fill(tint.opacity(0.32))
-                    .frame(width: 48, height: 48)
-                    .blur(radius: 11)
+                    .fill(
+                        RadialGradient(
+                            colors: [tint.opacity(0.38), .clear],
+                            center: .center,
+                            startRadius: 4,
+                            endRadius: 32
+                        )
+                    )
+                    .frame(width: 64, height: 64)
                 TeamBadge(url: logo, fallback: String(name.prefix(3)).uppercased(), size: 48, tight: true)
             }
             HStack(spacing: 3) {

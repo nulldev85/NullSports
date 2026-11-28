@@ -1517,9 +1517,15 @@ private struct MobileMatchupRow: View, Equatable {
                 HStack(spacing: 12) {
                     ZStack {
                         Circle()
-                            .fill(awayColor.opacity(0.26))
-                            .frame(width: 44, height: 44)
-                            .blur(radius: 8)
+                            .fill(
+                                RadialGradient(
+                                    colors: [awayColor.opacity(0.32), .clear],
+                                    center: .center,
+                                    startRadius: 2,
+                                    endRadius: 26
+                                )
+                            )
+                            .frame(width: 52, height: 52)
                         MobileLeagueLogo(league: game.isNFLRedZone ? .nfl : game.league, size: 36)
                     }
                     VStack(alignment: .leading, spacing: 3) {
@@ -1617,22 +1623,6 @@ private struct MobileMatchupRow: View, Equatable {
                         endPoint: .trailing
                     )
                 )
-                // Whisper-subtle ghosted watermark crests (strictly clipped)
-                if !isEvent {
-                    Color.clear
-                        .overlay {
-                            HStack {
-                                TeamBadge(url: game.awayLogo, fallback: "", size: 84, tight: true)
-                                    .opacity(isFinal ? 0.04 : 0.07)
-                                    .offset(x: -18, y: 6)
-                                Spacer()
-                                TeamBadge(url: game.homeLogo, fallback: "", size: 84, tight: true)
-                                    .opacity(isFinal ? 0.04 : 0.07)
-                                    .offset(x: 18, y: 6)
-                            }
-                        }
-                        .allowsHitTesting(false)
-                }
                 // Subtle top glass specular sheen
                 VStack(spacing: 0) {
                     LinearGradient(colors: [Color.white.opacity(0.08), .clear],
@@ -1669,7 +1659,6 @@ private struct MobileMatchupRow: View, Equatable {
                 lineWidth: isWatching ? 1.5 : 0.9
             )
         )
-        .shadow(color: Color.black.opacity(0.28), radius: 10, y: 5)
         .contentShape(shape)
     }
 
@@ -1696,9 +1685,15 @@ private struct MobileMatchupRow: View, Equatable {
         return VStack(spacing: 5) {
             ZStack {
                 Circle()
-                    .fill(tint.opacity(isFinal ? 0.14 : 0.28))
-                    .frame(width: 38, height: 38)
-                    .blur(radius: 8)
+                    .fill(
+                        RadialGradient(
+                            colors: [tint.opacity(isFinal ? 0.18 : 0.34), .clear],
+                            center: .center,
+                            startRadius: 2,
+                            endRadius: 26
+                        )
+                    )
+                    .frame(width: 50, height: 50)
                 TeamBadge(url: logo, fallback: String(name.prefix(3)).uppercased(), size: 38, tight: true)
             }
 
