@@ -264,11 +264,7 @@ struct SiloClient: MediaServerClient {
 
     func views(userID: String) async throws -> [MediaItem] {
         let page: SiloPage<SiloLibrary> = try await transport.get(["user", "libraries"])
-        #if os(iOS)
         let supported = ["movies", "series", "mixed", "audiobooks"]
-        #else
-        let supported = ["movies", "series", "mixed"]
-        #endif
         return page.items.filter { supported.contains($0.type) }.map {
             let prefix = $0.type == "audiobooks" ? "silo-audiobook-library:" : "silo-library:"
             return MediaItem(id: prefix + $0.id, name: $0.name, type: "CollectionFolder", overview: nil,

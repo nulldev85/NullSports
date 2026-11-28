@@ -50,6 +50,7 @@ struct AccountView: View {
     @AppStorage(TVPlaybackPlace.library.storageKey) private var libraryEngine = ""
     @AppStorage(TVPlaybackPlace.search.storageKey) private var searchEngine = ""
     @AppStorage(LineupAccent.storageKey) private var accentHex = LineupAccent.red.hex
+    @AppStorage(AppSearchGenre.visibilityKey) private var showsSearchGenres = true
 
     init(selectedTab: Binding<Int>, initialCategory: TVSettingsCategory = .sources) {
         _selectedTab = selectedTab
@@ -571,6 +572,14 @@ struct AccountView: View {
             TVSettingsAction(symbol: "paintpalette", title: "Accent Color",
                              detail: "Choose from presets, custom colors and My Colors.",
                              value: chosen.isPreset ? chosen.name : "#\(chosen.hex)") { choosingAccent = true }
+            TVSettingsSection("Search")
+            TVSettingsAction(symbol: "magnifyingglass", title: "Show Search Genres",
+                             detail: showsSearchGenres
+                                ? "Showing genre browse cards on the Search tab."
+                                : "Turn on to show genre browse cards on the Search tab.",
+                             value: showsSearchGenres ? "On" : "Off") {
+                showsSearchGenres.toggle()
+            }
         }
     }
 

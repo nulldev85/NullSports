@@ -784,6 +784,9 @@ struct PlayerView: View {
             }
         }
         .onAppear {
+            if TVAudiobookPlayer.shared.isPlaying {
+                TVAudiobookPlayer.shared.pause()
+            }
             if isLive, liveSessionToken == nil {
                 liveSessionToken = library.beginLivePlaybackSession()
             }

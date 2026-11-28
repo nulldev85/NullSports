@@ -204,8 +204,8 @@ struct AppSearchView: View {
             // The same search again keeps the films and shows it found.
             next.movies = results.movies
             next.shows = results.shows
-            #if os(iOS)
             next.audiobooks = results.audiobooks
+            #if os(iOS)
             next.vod += results.vod.filter { if case .title = $0.kind { true } else { false } }
             #endif
         }
@@ -222,20 +222,16 @@ struct AppSearchView: View {
         async let providers: Void = searchEnabledProviders(term, request: request)
         #endif
         if searchingServers {
-            #if os(iOS)
             async let serversTask = media.searchServers(term)
             async let audiobooksTask = media.searchSiloAudiobooks(term)
             let servers = await serversTask
             let bookGroups = await audiobooksTask
-            #else
-            let servers = await media.searchServers(term)
-            #endif
             guard !Task.isCancelled else { return }
             let titles = AppSearch.titles(from: servers.groups)
             results.movies = titles.filter { $0.category == .movies }
             results.shows = titles.filter { $0.category == .shows }
-            #if os(iOS)
             results.audiobooks = AppSearch.titles(from: bookGroups)
+            #if os(iOS)
             results.vod = vod + titles.filter { $0.category == .vod }
             #endif
             searchingServers = false
@@ -623,10 +619,9 @@ struct AppSearchView: View {
                 VStack(alignment: .leading, spacing: Metrics.headerGap) {
                     sectionHeader(kind.title, symbol: kind.symbol, count: hits.count, seeAll: kind)
                     switch kind {
-                    case .movies, .shows, .vod: posterShelf(hits)
+                    case .movies, .shows, .vod, .audiobooks: posterShelf(hits)
                     case .live: liveList(Array(hits.prefix(Metrics.liveInAll)))
                     #if os(iOS)
-                    case .audiobooks: posterShelf(hits)
                     case .collections: collectionRows(Array(hits.prefix(Metrics.liveInAll)))
                     #endif
                     }
@@ -661,12 +656,11 @@ struct AppSearchView: View {
             }
         } else {
             switch kind {
-            case .movies, .shows, .vod:
+            case .movies, .shows, .vod, .audiobooks:
                 posterGrid(hits)
             case .live:
                 liveSections(hits)
             #if os(iOS)
-            case .audiobooks: posterGrid(hits)
             case .collections: collectionRows(hits)
             #endif
             }
@@ -728,8 +722,8 @@ struct AppSearchView: View {
         case .shows: "No shows for “\(searchedTerm)”"
         case .live: "Nothing on Live TV for “\(searchedTerm)”"
         case .vod: "Nothing in VOD for “\(searchedTerm)”"
-        #if os(iOS)
         case .audiobooks: "No audiobooks for “\(searchedTerm)”"
+        #if os(iOS)
         case .collections: "No collections for “\(searchedTerm)”"
         #endif
         }
@@ -740,8 +734,8 @@ struct AppSearchView: View {
         case .movies, .shows: serverProblem.map { "Your servers didn’t answer: " + $0 }
             ?? "None of your servers has one by that name."
         case .live: "No channel, game or listing in the guide matched it."
-        #if os(iOS)
         case .audiobooks: "None of your Silo servers has an audiobook matching that name."
+        #if os(iOS)
         case .vod: serverProblem.map { "Your servers didn’t answer: " + $0 } ?? "No provider VOD or server video matched that name."
         case .collections: "No saved iPhone or server collection matched that name."
         #else

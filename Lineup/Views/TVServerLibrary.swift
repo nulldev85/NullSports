@@ -140,6 +140,18 @@ private struct TVServerLibraryContent: View {
     @State private var choosingSort = false
     @State private var choosingFilter = false
     @State private var shuffling = false
+    @State private var showingSiloSearch = false
+    @State private var audiobookGroupTab: SiloAudiobookGroupBy?
+    @State private var pushedAudiobookGroup: SiloAudiobookGroup?
+    @State private var showingAudiobookPlayer = false
+
+    private var audiobookPlayer: TVAudiobookPlayer { .shared }
+    private var isAudiobookLibrary: Bool { model.library?.isAudiobookLibrary == true }
+    private var audiobookLibraryID: String? {
+        guard let library = model.library, library.isAudiobookLibrary else { return nil }
+        return SiloClient.libraryID(library)
+    }
+    private var cardShape: MediaArtShape { isAudiobookLibrary ? .square : .poster }
 
     /// The server's own colours, from its logo.
     private var brand: MediaServerBrand { model.profile.brand }
@@ -156,10 +168,22 @@ private struct TVServerLibraryContent: View {
                         TVSiloPage(model: silo, open: { pushed = $0 }, seeAll: { seeingSilo = $0 })
                     } else {
                         pages
-                        switch model.tab {
-                        case .recommended: recommended
-                        case .library: library
-                        case .collections: collections
+                        if isAudiobookLibrary, let groupBy = audiobookGroupTab,
+                           let libID = audiobookLibraryID, let siloClient = media.siloClient(for: model.profile) {
+                            TVAudiobookGroupsGrid(
+                                client: siloClient,
+                                profileID: model.profile.id,
+                                libraryID: libID,
+                                groupBy: groupBy
+                            ) { group in
+                                pushedAudiobookGroup = group
+                            }
+                        } else {
+                            switch model.tab {
+                            case .recommended: recommended
+                            case .library: library
+                            case .collections: collections
+                            }
                         }
                     }
                 }
@@ -188,6 +212,20 @@ private struct TVServerLibraryContent: View {
         .navigationDestination(for: MediaItem.self) { item in
             MediaBrowseDestination(item: item).environment(\.mediaStreamScope, model.profile.id)
         }
+        .navigationDestination(isPresented: $showingSiloSearch) {
+            if let siloClient = media.siloClient(for: model.profile) {
+                TVSiloSearchScreen(profile: model.profile, client: siloClient)
+            }
+        }
+        .navigationDestination(item: $pushedAudiobookGroup) { group in
+            if let libID = audiobookLibraryID, let siloClient = media.siloClient(for: model.profile) {
+                TVAudiobookGroupBooksScreen(client: siloClient, profileID: model.profile.id, libraryID: libID, group: group)
+            }
+        }
+        .lineupFullScreenCover(isPresented: $showingAudiobookPlayer) {
+            TVAudiobookPlayerView()
+        }
+        .onChange(of: model.library?.id) { _, _ in audiobookGroupTab = nil }
         .environment(\.mediaStreamScope, model.profile.id)
         .tvChoices(model.profile.name, symbol: "rectangle.stack", isPresented: $choosingLibrary) {
             model.libraries.map { library in
@@ -211,13 +249,29 @@ private struct TVServerLibraryContent: View {
     }
 
     private func siloPlaces(_ silo: SiloPagesModel) -> some View {
-        HStack(spacing: 18) {
-            ForEach(SiloPagesModel.Place.allCases) { place in
-                TVServerLibraryChip(title: place.title, symbol: place.symbol, brand: brand,
-                                    chosen: silo.place == place) { silo.place = place }
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 18) {
+                ForEach(SiloPagesModel.Place.allCases) { place in
+                    TVServerLibraryChip(title: place.title, symbol: place.symbol, brand: brand,
+                                        chosen: silo.place == place) { silo.place = place }
+                }
+                TVServerLibraryChip(title: "Search", symbol: "magnifyingglass", brand: brand, chosen: false) {
+                    showingSiloSearch = true
+                }
+                if audiobookPlayer.hasActiveBook, let activeBook = audiobookPlayer.book {
+                    TVServerLibraryChip(
+                        title: activeBook.title,
+                        symbol: audiobookPlayer.isPlaying ? "waveform" : "headphones",
+                        brand: brand,
+                        chosen: true
+                    ) {
+                        showingAudiobookPlayer = true
+                    }
+                }
             }
+            .padding(.horizontal, 80).padding(.vertical, 10)
         }
-        .padding(.horizontal, 80)
+        .scrollClipDisabled()
         .lineupFocusRegion()
     }
 
@@ -260,7 +314,19 @@ private struct TVServerLibraryContent: View {
                 }
                 Rectangle().fill(LineupStyle.line).frame(width: 2, height: 40).padding(.horizontal, 8)
                 ForEach(ServerLibraryModel.Tab.allCases) { tab in
-                    TVServerLibraryChip(title: tab.title, brand: brand, chosen: model.tab == tab) { model.tab = tab }
+                    TVServerLibraryChip(title: tab.title, brand: brand, chosen: audiobookGroupTab == nil && model.tab == tab) {
+                        audiobookGroupTab = nil
+                        model.tab = tab
+                    }
+                }
+                if isAudiobookLibrary {
+                    Rectangle().fill(LineupStyle.line).frame(width: 2, height: 40).padding(.horizontal, 8)
+                    ForEach(SiloAudiobookGroupBy.allCases) { groupBy in
+                        TVServerLibraryChip(title: groupBy.title, symbol: groupBy.symbol, brand: brand,
+                                            chosen: audiobookGroupTab == groupBy) {
+                            audiobookGroupTab = groupBy
+                        }
+                    }
                 }
             }
             .padding(.horizontal, 80).padding(.vertical, 14)
@@ -426,16 +492,16 @@ private struct TVServerLibraryContent: View {
             if item.opensPage {
                 if grid {
                     TVSelectable(drawsFocusChrome: false, action: { pushed = item }) {
-                        MediaItemCard(item: item)
+                        MediaItemCard(item: item, shape: item.isAudiobook ? .square : cardShape)
                             .overlay { ServerLibraryBadgesOverlay(badges: model.badges[item.id]) }
                     }
                     .focused($gridFocus, equals: item.libraryKey)
-                    .tvHoldMenu(item.name, symbol: "film") { media.tvCardChoices(for: item) }
+                    .tvHoldMenu(item.name, symbol: item.isAudiobook ? "headphones" : "film") { media.tvCardChoices(for: item) }
                 } else {
                     TVSiloLibraryCard(item: item, badges: model.badges[item.id], open: { pushed = $0 })
                 }
             } else {
-                MediaPlayableCard(item: item)
+                MediaPlayableCard(item: item, shape: item.isAudiobook ? .square : cardShape)
                     .overlay { ServerLibraryBadgesOverlay(badges: model.badges[item.id]) }
             }
         }
