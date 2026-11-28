@@ -302,7 +302,7 @@ struct TVSportsBoard: View {
     private func card(_ game: SportsGame, position: Int, showsDay: Bool) -> some View {
         let isPrimary = multiviewPrimaryID != nil && library.stream(for: game)?.id == multiviewPrimaryID
         let isFollowed = !onlyFollowed && library.isFollowing(game)
-        return TVSelectable(scale: 1.04, fillRadius: TVGameCard.radius, drawsFocusChrome: false,
+        return TVSelectable(scale: LineupStyle.cardLift, fillRadius: TVGameCard.radius, drawsFocusChrome: false,
                             action: { onPlay(game) },
                             onFocusChange: { focused in
                                 if focused { cardFocus.position = position }
@@ -440,7 +440,19 @@ struct TVGameCard: View, Equatable {
                                             homeColor.opacity(focused ? 0.36 : 0.22)],
                                    startPoint: .leading, endPoint: .trailing), in: shape)
         .background(LineupPanelStyle.fill, in: shape)
-        .overlay(shape.strokeBorder(Color.white.opacity(focused ? 0.58 : 0.08), lineWidth: focused ? 2 : 1))
+        .overlay(
+            shape.strokeBorder(
+                LinearGradient(
+                    colors: focused
+                        ? [Color.white.opacity(0.96), Color.white.opacity(0.72), Color.white.opacity(0.44)]
+                        : [Color.white.opacity(0.10), Color.white.opacity(0.06)],
+                    startPoint: .top,
+                    endPoint: .bottom
+                ),
+                lineWidth: focused ? 3 : 1
+            )
+        )
+        .shadow(color: focused ? Color.white.opacity(0.20) : .clear, radius: focused ? 12 : 0)
         .overlay(alignment: .topTrailing) {
             if isFirstOfMultiview {
                 Text("FIRST GAME").font(.inter(14, .heavy)).tracking(1)

@@ -120,58 +120,58 @@ struct MobileTVRemoteSheet: View {
         let handoffSession = activePlayback.availableForHandoff
         let artworkURL = resolvedArtworkURL(for: state)
 
-        ZStack {
-            remoteBackdrop(artworkURL: artworkURL, state: state)
+        VStack(spacing: 12) {
+            headerBar(showHeaderSendToTV: playerOpen && handoffSession != nil, handoffSession: handoffSession)
 
-            VStack(spacing: 12) {
-                headerBar(showHeaderSendToTV: playerOpen && handoffSession != nil, handoffSession: handoffSession)
-
-                if showingSearch {
-                    inlineSearchBar
-                        .transition(.move(edge: .top).combined(with: .opacity))
-                }
-
-                if remote.isConnected && !tvSupportsNavigation {
-                    updateTVBanner
-                }
-
-                if let state, state.isPlayerOpen {
-                    nowPlayingStage(state, artworkURL: artworkURL)
-                        .transition(.asymmetric(
-                            insertion: .opacity.combined(with: .scale(scale: 0.96)),
-                            removal: .opacity
-                        ))
-                } else if let session = handoffSession {
-                    handoffSpotlightCard(session)
-                        .transition(.opacity.combined(with: .scale(scale: 0.96)))
-                }
-
-                SpatialTouchSurface(
-                    enabled: remote.isConnected && tvSupportsNavigation,
-                    accentColor: state?.isLive == true ? LineupStyle.liveStatus : LineupStyle.highlight
-                ) { navAction in
-                    let style: UIImpactFeedbackGenerator.FeedbackStyle = {
-                        switch navAction {
-                        case .select: .medium
-                        case .holdSelect: .heavy
-                        default: .soft
-                        }
-                    }()
-                    remote.send(.navigate(navAction), haptic: style)
-                }
-                .frame(minHeight: 176, maxHeight: .infinity)
-
-                hardwareControlRow
-
-                if !favoriteChannels.isEmpty {
-                    favoriteChannelsDock
-                }
-
-                tabDock
+            if showingSearch {
+                inlineSearchBar
+                    .transition(.move(edge: .top).combined(with: .opacity))
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 14)
-            .padding(.bottom, 12)
+
+            if remote.isConnected && !tvSupportsNavigation {
+                updateTVBanner
+            }
+
+            if let state, state.isPlayerOpen {
+                nowPlayingStage(state, artworkURL: artworkURL)
+                    .transition(.asymmetric(
+                        insertion: .opacity.combined(with: .scale(scale: 0.96)),
+                        removal: .opacity
+                    ))
+            } else if let session = handoffSession {
+                handoffSpotlightCard(session)
+                    .transition(.opacity.combined(with: .scale(scale: 0.96)))
+            }
+
+            SpatialTouchSurface(
+                enabled: remote.isConnected && tvSupportsNavigation,
+                accentColor: state?.isLive == true ? LineupStyle.liveStatus : LineupStyle.highlight
+            ) { navAction in
+                let style: UIImpactFeedbackGenerator.FeedbackStyle = {
+                    switch navAction {
+                    case .select: .medium
+                    case .holdSelect: .heavy
+                    default: .soft
+                    }
+                }()
+                remote.send(.navigate(navAction), haptic: style)
+            }
+            .frame(minHeight: 176, maxHeight: .infinity)
+
+            hardwareControlRow
+
+            if !favoriteChannels.isEmpty {
+                favoriteChannelsDock
+            }
+
+            tabDock
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 14)
+        .padding(.bottom, 12)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background {
+            remoteBackdrop(artworkURL: artworkURL, state: state)
         }
         .preferredColorScheme(.dark)
         .presentationDetents([.large])
@@ -197,21 +197,26 @@ struct MobileTVRemoteSheet: View {
         return ZStack {
             Color(red: 0.032, green: 0.036, blue: 0.048).ignoresSafeArea()
 
-            // Full-bleed living ambient artwork wash whenever TV is playing
+            // Full-bleed living ambient artwork wash constrained via Color.clear.overlay
+            // so wide aspect-ratio images can never expand the sheet's layout width.
             if let artworkURL {
-                AsyncImage(url: artworkURL) { phase in
-                    if case .success(let image) = phase {
-                        image
-                            .resizable()
-                            .scaledToFill()
-                            .blur(radius: 56)
-                            .saturation(1.45)
-                            .opacity(0.42)
-                            .ignoresSafeArea()
-                            .transition(.opacity.animation(.easeInOut(duration: 0.45)))
+                Color.clear
+                    .overlay {
+                        AsyncImage(url: artworkURL) { phase in
+                            if case .success(let image) = phase {
+                                image
+                                    .resizable()
+                                    .scaledToFill()
+                                    .blur(radius: 56)
+                                    .saturation(1.45)
+                                    .opacity(0.42)
+                                    .transition(.opacity.animation(.easeInOut(duration: 0.45)))
+                            }
+                        }
                     }
-                }
-                .allowsHitTesting(false)
+                    .clipped()
+                    .ignoresSafeArea()
+                    .allowsHitTesting(false)
             }
 
             // Soft atmospheric color aura
@@ -688,18 +693,21 @@ struct MobileTVRemoteSheet: View {
                 shape.fill(.ultraThinMaterial)
                 shape.fill(Color(red: 0.06, green: 0.065, blue: 0.085).opacity(0.76))
                 if let artworkURL {
-                    AsyncImage(url: artworkURL) { phase in
-                        if case .success(let image) = phase {
-                            image
-                                .resizable()
-                                .scaledToFill()
-                                .blur(radius: 28)
-                                .saturation(1.35)
-                                .opacity(0.24)
+                    Color.clear
+                        .overlay {
+                            AsyncImage(url: artworkURL) { phase in
+                                if case .success(let image) = phase {
+                                    image
+                                        .resizable()
+                                        .scaledToFill()
+                                        .blur(radius: 28)
+                                        .saturation(1.35)
+                                        .opacity(0.24)
+                                }
+                            }
                         }
-                    }
-                    .clipShape(shape)
-                    .allowsHitTesting(false)
+                        .clipShape(shape)
+                        .allowsHitTesting(false)
                 }
                 VStack(spacing: 0) {
                     LinearGradient(
@@ -743,25 +751,29 @@ struct MobileTVRemoteSheet: View {
                 )
 
             if let url {
-                AsyncImage(url: url) { phase in
-                    switch phase {
-                    case .success(let image):
-                        if isLive {
-                            image
-                                .resizable()
-                                .scaledToFit()
-                                .padding(6)
-                        } else {
-                            image
-                                .resizable()
-                                .scaledToFill()
+                Color.clear
+                    .overlay {
+                        AsyncImage(url: url) { phase in
+                            switch phase {
+                            case .success(let image):
+                                if isLive {
+                                    image
+                                        .resizable()
+                                        .scaledToFit()
+                                        .padding(6)
+                                } else {
+                                    image
+                                        .resizable()
+                                        .scaledToFill()
+                                }
+                            default:
+                                Image(systemName: isLive ? "tv.fill" : "film.fill")
+                                    .font(.system(size: 20, weight: .bold))
+                                    .foregroundStyle(accent.opacity(0.85))
+                            }
                         }
-                    default:
-                        Image(systemName: isLive ? "tv.fill" : "film.fill")
-                            .font(.system(size: 20, weight: .bold))
-                            .foregroundStyle(accent.opacity(0.85))
                     }
-                }
+                    .clipped()
             } else {
                 Image(systemName: isLive ? "tv.fill" : "film.fill")
                     .font(.system(size: 20, weight: .bold))
@@ -1191,14 +1203,22 @@ struct MobileTVRemoteSheet: View {
     }
 
     private static func shortChannelName(_ raw: String) -> String {
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.contains("|") {
-            let parts = trimmed.split(separator: "|").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        var name = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if name.contains("|") {
+            let parts = name.split(separator: "|").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             if let last = parts.last, last.count >= 3 {
-                return last
+                name = last
             }
         }
-        return trimmed
+        // Strip noisy country prefixes like "US: ", "UK: ", "CA: " on compact glass tiles
+        if let colon = name.firstIndex(of: ":") {
+            let prefix = name[..<colon].trimmingCharacters(in: .whitespaces)
+            let remainder = name[name.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+            if prefix.count <= 4, remainder.count >= 3 {
+                name = remainder
+            }
+        }
+        return name
     }
 
     private static func clock(_ seconds: Double) -> String {

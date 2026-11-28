@@ -392,7 +392,7 @@ struct GuideView: View {
                             if guideViewMode == .tvGuide {
                                 GuideEPGLeadingFade(
                                     startX: GuideLayout.inset + layout.channelWidth,
-                                    width: min(248, max(168, layout.slotWidth * 0.92))
+                                    width: 34
                                 )
                             }
                         }
@@ -1996,10 +1996,8 @@ private struct GuideEPGLeadingFade: View {
         GeometryReader { bounds in
             LinearGradient(
                 stops: [
-                    .init(color: GuidePalette.background.opacity(0.96), location: 0),
-                    .init(color: GuidePalette.background.opacity(0.82), location: 0.2),
-                    .init(color: GuidePalette.background.opacity(0.54), location: 0.48),
-                    .init(color: GuidePalette.background.opacity(0.2), location: 0.78),
+                    .init(color: GuidePalette.background.opacity(0.68), location: 0),
+                    .init(color: GuidePalette.background.opacity(0.24), location: 0.38),
                     .init(color: .clear, location: 1)
                 ],
                 startPoint: .leading,
