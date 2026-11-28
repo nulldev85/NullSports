@@ -77,7 +77,7 @@ struct TVSiloSearchScreen: View {
                 .environment(\.mediaStreamScope, profile.id)
         }
         .navigationDestination(item: $pushedPerson) { person in
-            TVSiloPersonScreen(profile: profile, client: client, person: person)
+            TVSiloSearchPersonScreen(profile: profile, client: client, person: person)
                 .environment(\.mediaStreamScope, profile.id)
         }
         .environment(\.mediaStreamScope, profile.id)
@@ -344,7 +344,7 @@ struct TVSiloSearchScreen: View {
 
 // MARK: - Silo Person Credits Screen (tvOS)
 
-private struct TVSiloPersonScreen: View {
+private struct TVSiloSearchPersonScreen: View {
     let profile: MediaServerProfile
     let client: SiloClient
     let person: SiloSearchPerson
