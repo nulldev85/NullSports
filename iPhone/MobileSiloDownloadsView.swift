@@ -562,6 +562,12 @@ struct MobileSiloDownloadsScreen: View {
         }
     }
 
+    private var siloCapabilityIssues: [String] {
+        media.profiles
+            .filter { $0.brand == .silo }
+            .compactMap { downloads.capabilityUnavailableReason(for: $0) }
+    }
+
     private var emptyState: some View {
         VStack(spacing: 14) {
             Image(systemName: "arrow.down.circle")
@@ -575,6 +581,31 @@ struct MobileSiloDownloadsScreen: View {
                 .foregroundStyle(LineupPanelStyle.quiet)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 24)
+
+            if !siloCapabilityIssues.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(siloCapabilityIssues, id: \.self) { message in
+                        HStack(alignment: .top, spacing: 10) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .font(.system(size: 14, weight: .bold))
+                                .foregroundStyle(Color.orange)
+                                .padding(.top, 2)
+                            Text(message)
+                                .font(.inter(13, .medium))
+                                .foregroundStyle(Color.white.opacity(0.88))
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(14)
+                .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .strokeBorder(Color.orange.opacity(0.32), lineWidth: 0.8)
+                )
+                .padding(.top, 10)
+            }
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 64)

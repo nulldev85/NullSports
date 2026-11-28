@@ -178,6 +178,7 @@ final class MobileSiloDownloadManager {
 
     private(set) var records: [SiloLocalDownloadRecord] = []
     private(set) var capabilitiesByProfile: [UUID: SiloDownloadCapability] = [:]
+    private(set) var capabilityErrorsByProfile: [UUID: String] = [:]
     private(set) var offlineProgressQueue: [SiloOfflineProgressEvent] = []
     private(set) var pendingDeletes: [SiloPendingDownloadDelete] = []
     var wifiOnlyDownloads: Bool {
@@ -280,6 +281,28 @@ final class MobileSiloDownloadManager {
         capabilitiesByProfile[profileID]?.canDownload == true
     }
 
+    /// Explains why downloads are unavailable for a Silo server profile, or
+    /// returns `nil` when downloads are enabled and ready.
+    func capabilityUnavailableReason(for profile: MediaServerProfile) -> String? {
+        if let cap = capabilitiesByProfile[profile.id] {
+            if cap.canDownload { return nil }
+            if !cap.enabled {
+                return "Downloads are disabled on \(profile.name). Enable Downloads in your Silo admin settings."
+            }
+            if !cap.isEffectivelyAllowed {
+                return "Your account does not have download permission on \(profile.name). Enable Downloads for this user in Silo settings."
+            }
+            if cap.quality_presets.isEmpty {
+                return "No download quality presets are available for your account on \(profile.name)."
+            }
+            return nil
+        }
+        if let err = capabilityErrorsByProfile[profile.id], !err.isEmpty {
+            return "Could not check download support on \(profile.name): \(err)"
+        }
+        return nil
+    }
+
     func record(for item: MediaItem, profileID: UUID) -> SiloLocalDownloadRecord? {
         if item.isAudiobook {
             return record(forAudiobook: item.id, profileID: profileID)
@@ -368,9 +391,15 @@ final class MobileSiloDownloadManager {
     @discardableResult
     func refreshCapability(for profile: MediaServerProfile, client: SiloClient) async -> SiloDownloadCapability? {
         clientsByProfile[profile.id] = client
-        guard let cap = try? await client.downloadCapability() else { return capabilitiesByProfile[profile.id] }
-        capabilitiesByProfile[profile.id] = cap
-        return cap
+        do {
+            let cap = try await client.downloadCapability()
+            capabilitiesByProfile[profile.id] = cap
+            capabilityErrorsByProfile.removeValue(forKey: profile.id)
+            return cap
+        } catch {
+            capabilityErrorsByProfile[profile.id] = error.localizedDescription
+            return capabilitiesByProfile[profile.id]
+        }
     }
 
     /// Runs on app foreground and when opening Silo:
