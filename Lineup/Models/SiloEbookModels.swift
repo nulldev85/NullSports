@@ -532,14 +532,26 @@ final class SiloLocalEbookProgressStore: @unchecked Sendable {
             }
         }
         let localItems: [MediaItem] = local.map { entry in
-            if var match = existingByID[entry.contentID] {
-                let pct = min(100, max(0, entry.progress * 100))
-                match.userData = MediaUserData(
-                    played: entry.completed,
-                    isFavorite: match.userData?.isFavorite,
-                    playedPercentage: entry.completed ? 100 : pct
+            let pct = min(100, max(0, entry.progress * 100))
+            if let match = existingByID[entry.contentID] {
+                return MediaItem(
+                    id: match.id,
+                    name: match.name,
+                    type: match.type,
+                    overview: match.overview,
+                    productionYear: match.productionYear,
+                    primaryImageAspectRatio: match.primaryImageAspectRatio,
+                    childCount: match.childCount,
+                    genres: match.genres,
+                    userData: MediaUserData(
+                        played: entry.completed,
+                        isFavorite: match.userData?.isFavorite,
+                        playedPercentage: entry.completed ? 100 : pct
+                    ),
+                    posterURL: match.posterURL ?? entry.posterURL,
+                    backdropURL: match.backdropURL,
+                    serverID: match.serverID ?? profileID
                 )
-                return match
             }
             return entry.mediaItem()
         }
