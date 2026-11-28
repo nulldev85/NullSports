@@ -132,8 +132,8 @@ struct PlaybackOptionsPanel: View {
                     .frame(width: 36, height: 4.5)
                 Spacer(minLength: 0)
             }
-            .padding(.top, 7)
-            .padding(.bottom, 9)
+            .padding(.top, 5)
+            .padding(.bottom, 7)
             .contentShape(Rectangle())
             .gesture(iOSDismissDragGesture)
             #endif
@@ -312,7 +312,7 @@ struct PlaybackOptionsPanel: View {
                 .padding(.trailing, headerCloseTrailingPadding)
         }
         #else
-        VStack(spacing: 10) {
+        VStack(spacing: 6) {
             HStack(spacing: 10) {
                 Image(systemName: tab.symbol)
                     .font(.system(size: 14, weight: .bold, design: .rounded))
@@ -330,7 +330,7 @@ struct PlaybackOptionsPanel: View {
                 closeButton
             }
             .padding(.horizontal, 14)
-            .padding(.top, 4)
+            .padding(.top, verticalSizeClass == .compact ? 6 : -8)
 
             // Every available tab sits side-by-side at once so nothing is hidden
             // off-screen behind an invisible horizontal scroll.
@@ -344,7 +344,7 @@ struct PlaybackOptionsPanel: View {
                     .strokeBorder(Color.white.opacity(0.09), lineWidth: 0.85)
             )
             .padding(.horizontal, 12)
-            .padding(.bottom, 10)
+            .padding(.bottom, 8)
         }
         .contentShape(Rectangle())
         .gesture(iOSDismissDragGesture)
@@ -407,13 +407,15 @@ struct PlaybackOptionsPanel: View {
     private var closeButton: some View {
         #if os(tvOS)
         let visualSize: CGFloat = 52
-        let hitSize: CGFloat = 56
+        let hitWidth: CGFloat = 56
+        let hitHeight: CGFloat = 56
         let iconSize: CGFloat = 20
         let isFocused = focus == .close
         #else
-        let visualSize: CGFloat = 32
-        let hitSize: CGFloat = 44
-        let iconSize: CGFloat = 13
+        let visualSize: CGFloat = 30
+        let hitWidth: CGFloat = 40
+        let hitHeight: CGFloat = 34
+        let iconSize: CGFloat = 12.5
         let isFocused = false
         #endif
         return Button(action: close) {
@@ -424,7 +426,7 @@ struct PlaybackOptionsPanel: View {
                 .background(isFocused ? Color.white.opacity(0.24) : Color.white.opacity(0.10), in: Circle())
                 .overlay(Circle().strokeBorder(isFocused ? Color.white.opacity(0.75) : Color.white.opacity(0.14),
                                                lineWidth: isFocused ? 2 : 1))
-                .frame(width: hitSize, height: hitSize)
+                .frame(width: hitWidth, height: hitHeight)
                 .contentShape(Circle())
             #if os(tvOS)
                 .scaleEffect(isFocused ? 1.08 : 1)
@@ -443,7 +445,7 @@ struct PlaybackOptionsPanel: View {
 
     private var panelHeight: CGFloat {
         #if os(iOS)
-        verticalSizeClass == .compact ? 176 : 244
+        verticalSizeClass == .compact ? 176 : 218
         #else
         460
         #endif
