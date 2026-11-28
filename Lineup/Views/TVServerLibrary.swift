@@ -279,7 +279,7 @@ private struct TVServerLibraryContent: View {
         ScrollView {
             LazyVGrid(columns: [GridItem(.fixed(54)), GridItem(.fixed(54))], spacing: 8) {
                 ForEach(model.letters.letters) { letter in
-                    Button {
+                    TVSelectable(scale: LineupStyle.controlLift, fillRadius: 10, action: {
                         Task {
                             guard let target = await model.jump(to: letter) else { return }
                             jumpTarget = target
@@ -287,7 +287,7 @@ private struct TVServerLibraryContent: View {
                             await Task.yield()
                             gridFocus = target
                         }
-                    } label: {
+                    }) {
                         Text(letter.letter)
                             .font(.inter(21, .bold))
                             .frame(width: 54, height: 42)
