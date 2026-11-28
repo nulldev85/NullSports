@@ -186,70 +186,139 @@ struct MobileEbookReaderView: View {
     // MARK: - Loading & Error States
 
     private var loadingState: some View {
-        VStack(spacing: 18) {
+        ZStack {
             if let cover = detail.posterURL {
-                AsyncImage(url: cover) { phase in
-                    if case .success(let image) = phase {
-                        image
-                            .resizable()
-                            .scaledToFill()
-                            .frame(width: 112, height: 168)
-                            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                            .shadow(color: .black.opacity(0.45), radius: 18, y: 10)
+                Color.clear
+                    .overlay {
+                        AsyncImage(url: cover) { phase in
+                            if case .success(let image) = phase {
+                                image.resizable().scaledToFill()
+                                    .blur(radius: 56, opaque: true)
+                                    .opacity(0.26)
+                            }
+                        }
+                    }
+                    .clipped()
+                    .ignoresSafeArea()
+            }
+
+            VStack(spacing: 20) {
+                if let cover = detail.posterURL {
+                    MobileAudiobookCoverImage(url: cover, pixels: 480, fallbackSymbol: "book.closed.fill")
+                        .frame(width: 124, height: 186)
+                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .strokeBorder(Color.white.opacity(0.16), lineWidth: 1)
+                        )
+                        .shadow(color: .black.opacity(0.50), radius: 22, y: 12)
+                }
+
+                VStack(spacing: 6) {
+                    Text(detail.title)
+                        .font(.inter(17, .bold))
+                        .foregroundStyle(settings.theme.foregroundColor)
+                        .multilineTextAlignment(.center)
+                        .lineLimit(2)
+                    HStack(spacing: 8) {
+                        ProgressView()
+                            .controlSize(.small)
+                            .tint(LineupStyle.highlight)
+                        Text("Preparing \(file.displayFormat)…")
+                            .font(.inter(13, .medium))
+                            .foregroundStyle(settings.theme.foregroundColor.opacity(0.58))
                     }
                 }
-            }
-            ProgressView()
-                .tint(LineupStyle.highlight)
-                .scaleEffect(1.1)
-            VStack(spacing: 4) {
-                Text(detail.title)
-                    .font(.inter(16, .bold))
-                    .foregroundStyle(settings.theme.foregroundColor)
-                    .multilineTextAlignment(.center)
-                    .lineLimit(2)
-                Text("Opening \(file.displayFormat)…")
-                    .font(.inter(12.5, .medium))
-                    .foregroundStyle(settings.theme.foregroundColor.opacity(0.55))
-            }
-            .padding(.horizontal, 36)
+                .padding(.horizontal, 36)
 
-            Button("Cancel") { dismiss() }
-                .font(.inter(13, .bold))
-                .foregroundStyle(settings.theme.foregroundColor.opacity(0.70))
-                .padding(.top, 8)
+                Button {
+                    dismiss()
+                } label: {
+                    Text("Cancel")
+                        .font(.inter(13.5, .semibold))
+                        .foregroundStyle(settings.theme.foregroundColor.opacity(0.75))
+                        .padding(.horizontal, 20).padding(.vertical, 9)
+                        .background(settings.theme.foregroundColor.opacity(0.09), in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .padding(.top, 4)
+            }
         }
     }
 
     private func errorState(_ message: String) -> some View {
-        VStack(spacing: 16) {
-            Image(systemName: "book.closed.fill")
-                .font(.system(size: 36, weight: .bold))
-                .foregroundStyle(LineupStyle.highlight)
-            Text("Couldn’t Open Book")
-                .font(.inter(18, .heavy))
-                .foregroundStyle(settings.theme.foregroundColor)
-            Text(message)
-                .font(.inter(13.5, .medium))
-                .foregroundStyle(settings.theme.foregroundColor.opacity(0.68))
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 28)
-            HStack(spacing: 12) {
-                Button("Retry") {
-                    Task { await loadBookAndAnnotations() }
-                }
-                .font(.inter(14, .bold))
-                .foregroundStyle(LineupStyle.onHighlight)
-                .padding(.horizontal, 22).padding(.vertical, 10)
-                .background(LineupStyle.highlight, in: Capsule())
-
-                Button("Close") { dismiss() }
-                    .font(.inter(14, .semibold))
-                    .foregroundStyle(settings.theme.foregroundColor.opacity(0.80))
-                    .padding(.horizontal, 20).padding(.vertical, 10)
-                    .background(settings.theme.foregroundColor.opacity(0.10), in: Capsule())
+        ZStack {
+            if let cover = detail.posterURL {
+                Color.clear
+                    .overlay {
+                        AsyncImage(url: cover) { phase in
+                            if case .success(let image) = phase {
+                                image.resizable().scaledToFill()
+                                    .blur(radius: 56, opaque: true)
+                                    .opacity(0.22)
+                            }
+                        }
+                    }
+                    .clipped()
+                    .ignoresSafeArea()
             }
+
+            VStack(spacing: 18) {
+                ZStack {
+                    Circle()
+                        .fill(Color.white.opacity(0.07))
+                        .frame(width: 60, height: 60)
+                        .overlay(Circle().strokeBorder(Color.white.opacity(0.12), lineWidth: 0.9))
+                    Image(systemName: "book.closed")
+                        .font(.system(size: 24, weight: .semibold, design: .rounded))
+                        .foregroundStyle(Color.white.opacity(0.88))
+                }
+
+                VStack(spacing: 6) {
+                    Text("Couldn’t Open Book")
+                        .font(.inter(19, .bold))
+                        .foregroundStyle(.white)
+                    Text(message)
+                        .font(.inter(13.5, .regular))
+                        .foregroundStyle(Color.white.opacity(0.68))
+                        .multilineTextAlignment(.center)
+                        .lineSpacing(3)
+                }
+
+                HStack(spacing: 10) {
+                    Button {
+                        Task { await loadBookAndAnnotations(forceRefresh: true) }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "arrow.clockwise")
+                                .font(.system(size: 13, weight: .bold))
+                            Text("Try Again")
+                                .font(.inter(14, .bold))
+                        }
+                        .padding(.horizontal, 20)
+                        .frame(height: 44)
+                    }
+                    .buttonStyle(MobileLibraryDetailButtonStyle(selected: true))
+
+                    Button {
+                        dismiss()
+                    } label: {
+                        Text("Close")
+                            .font(.inter(14, .semibold))
+                            .padding(.horizontal, 20)
+                            .frame(height: 44)
+                    }
+                    .buttonStyle(MobileLibraryDetailButtonStyle(selected: false))
+                }
+                .padding(.top, 4)
+            }
+            .padding(24)
+            .frame(maxWidth: 330)
+            .lineupPresentationSurface(RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .shadow(color: .black.opacity(0.55), radius: 28, y: 14)
+            .padding(.horizontal, 24)
         }
+        .environment(\.colorScheme, .dark)
     }
 
     // MARK: - EPUB Reading Canvas
@@ -398,153 +467,200 @@ struct MobileEbookReaderView: View {
         }
     }
 
-    // MARK: - Liquid Glass Floating Reader Chrome
+    // MARK: - Editorial Translucent Reader Chrome (matching Lineup's sleek minimal aesthetic)
 
     private var readerChromeOverlay: some View {
         VStack(spacing: 0) {
-            // Top Glass Dock
-            HStack(spacing: 10) {
-                chromeCircleButton("xmark", label: "Close Reader") {
-                    flushProgressNow()
-                    dismiss()
-                }
+            // Sleek full-bleed top navigation bar
+            VStack(spacing: 0) {
+                HStack(spacing: 10) {
+                    Button {
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        flushProgressNow()
+                        dismiss()
+                    } label: {
+                        Image(systemName: "chevron.left")
+                            .font(.system(size: 15, weight: .bold, design: .rounded))
+                            .foregroundStyle(.white.opacity(0.92))
+                            .frame(width: 36, height: 36)
+                            .background(Color.white.opacity(0.08), in: Circle())
+                            .overlay(Circle().strokeBorder(Color.white.opacity(0.12), lineWidth: 0.7))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Close Reader")
 
-                VStack(alignment: .leading, spacing: 1.5) {
-                    Text(detail.title)
-                        .font(.inter(13.5, .bold))
-                        .foregroundStyle(.white)
-                        .lineLimit(1)
-                    Text(currentChapterTitle)
-                        .font(.inter(11, .medium))
-                        .foregroundStyle(.white.opacity(0.60))
-                        .lineLimit(1)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(detail.title)
+                            .font(.inter(14, .bold))
+                            .foregroundStyle(.white.opacity(0.95))
+                            .lineLimit(1)
+                        Text(currentChapterTitle)
+                            .font(.inter(11.5, .medium))
+                            .foregroundStyle(.white.opacity(0.55))
+                            .lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
 
-                chromeCircleButton("magnifyingglass", label: "Search in Book") {
-                    showingSearch = true
+                    HStack(spacing: 4) {
+                        chromeIconButton("magnifyingglass", label: "Search in Book") {
+                            showingSearch = true
+                        }
+                        chromeIconButton(
+                            isCurrentLocationBookmarked ? "bookmark.fill" : "bookmark",
+                            label: isCurrentLocationBookmarked ? "Remove Bookmark" : "Bookmark Page",
+                            accented: isCurrentLocationBookmarked
+                        ) {
+                            toggleCurrentBookmark()
+                        }
+                        chromeIconButton("textformat.size", label: "Appearance & Typography") {
+                            showingTypography = true
+                        }
+                        chromeIconButton("list.bullet", label: "Contents, Bookmarks & Highlights") {
+                            showingContents = true
+                        }
+                    }
                 }
-
-                chromeCircleButton(
-                    isCurrentLocationBookmarked ? "bookmark.fill" : "bookmark",
-                    label: isCurrentLocationBookmarked ? "Remove Bookmark" : "Bookmark Page",
-                    accented: isCurrentLocationBookmarked
-                ) {
-                    toggleCurrentBookmark()
-                }
-
-                chromeCircleButton("textformat.size", label: "Appearance & Typography") {
-                    showingTypography = true
-                }
-
-                chromeCircleButton("list.bullet", label: "Contents, Bookmarks & Highlights") {
-                    showingContents = true
-                }
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+                .padding(.bottom, 12)
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
             .background {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 22, style: .continuous).fill(.ultraThinMaterial)
-                    RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Color.black.opacity(0.56))
-                }
+                Rectangle()
+                    .fill(.ultraThinMaterial)
+                    .overlay(Color(red: 0.05, green: 0.055, blue: 0.075).opacity(0.68))
+                    .overlay(alignment: .bottom) {
+                        Rectangle().fill(Color.white.opacity(0.09)).frame(height: 0.5)
+                    }
+                    .ignoresSafeArea(edges: .top)
             }
-            .overlay(
-                RoundedRectangle(cornerRadius: 22, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.85)
-            )
-            .shadow(color: .black.opacity(0.45), radius: 18, y: 8)
-            .padding(.horizontal, 12)
-            .padding(.top, 6)
 
             Spacer()
 
-            // Bottom Progress Scrubber Dock
-            VStack(spacing: 10) {
-                HStack(spacing: 10) {
+            // Sleek full-bleed bottom reading scrubber bar (custom slim track, no clunky UISlider)
+            VStack(spacing: 12) {
+                HStack(spacing: 12) {
                     if epubBook != nil {
                         Button {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
                             goToPreviousChapter(startAtEnd: false)
                         } label: {
-                            Image(systemName: "backward.end.fill")
+                            Image(systemName: "chevron.left")
                                 .font(.system(size: 13, weight: .bold))
-                                .foregroundStyle(.white.opacity(spineIndex > 0 ? 0.88 : 0.30))
-                                .frame(width: 32, height: 32)
-                                .background(Color.white.opacity(0.08), in: Circle())
+                                .foregroundStyle(.white.opacity(spineIndex > 0 ? 0.86 : 0.25))
+                                .frame(width: 30, height: 30)
+                                .background(Color.white.opacity(0.07), in: Circle())
                         }
+                        .buttonStyle(.plain)
                         .disabled(spineIndex <= 0)
+                        .accessibilityLabel("Previous Chapter")
                     }
 
-                    VStack(spacing: 4) {
-                        Slider(
-                            value: $scrubValue,
-                            in: 0...1,
-                            onEditingChanged: { editing in
-                                isScrubbing = editing
-                                if !editing {
-                                    jumpToOverallProgress(scrubValue)
-                                }
-                            }
-                        )
-                        .tint(LineupStyle.highlight)
-
-                        HStack {
-                            Text(isScrubbing ? previewTitle(forProgress: scrubValue) : currentChapterTitle)
-                                .font(.inter(11, .semibold))
-                                .foregroundStyle(.white.opacity(0.74))
-                                .lineLimit(1)
-                            Spacer(minLength: 8)
-                            Text("\(Int(((isScrubbing ? scrubValue : overallProgress) * 100).rounded()))%")
-                                .font(.interDigits(11.5, .heavy))
-                                .foregroundStyle(LineupStyle.highlight)
-                        }
-                    }
+                    readerScrubberTrack
 
                     if let book = epubBook {
                         Button {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
                             goToNextChapter(startAtEnd: false)
                         } label: {
-                            Image(systemName: "forward.end.fill")
+                            Image(systemName: "chevron.right")
                                 .font(.system(size: 13, weight: .bold))
-                                .foregroundStyle(.white.opacity(spineIndex + 1 < book.spine.count ? 0.88 : 0.30))
-                                .frame(width: 32, height: 32)
-                                .background(Color.white.opacity(0.08), in: Circle())
+                                .foregroundStyle(.white.opacity(spineIndex + 1 < book.spine.count ? 0.86 : 0.25))
+                                .frame(width: 30, height: 30)
+                                .background(Color.white.opacity(0.07), in: Circle())
                         }
+                        .buttonStyle(.plain)
                         .disabled(spineIndex + 1 >= book.spine.count)
+                        .accessibilityLabel("Next Chapter")
                     }
                 }
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
-            .background {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 24, style: .continuous).fill(.ultraThinMaterial)
-                    RoundedRectangle(cornerRadius: 24, style: .continuous).fill(Color.black.opacity(0.62))
+
+                HStack(spacing: 8) {
+                    Text(isScrubbing ? previewTitle(forProgress: scrubValue) : currentChapterTitle)
+                        .font(.inter(12, .semibold))
+                        .foregroundStyle(.white.opacity(0.80))
+                        .lineLimit(1)
+                    Spacer(minLength: 8)
+                    if let book = epubBook, !isScrubbing {
+                        let mins = book.estimatedMinutesLeftInChapter(spineIndex: spineIndex, chapterFraction: chapterFraction)
+                        Text("\(mins)m left")
+                            .font(.interDigits(11.5, .medium))
+                            .foregroundStyle(.white.opacity(0.46))
+                        Text("·")
+                            .foregroundStyle(.white.opacity(0.28))
+                    }
+                    Text("\(Int(((isScrubbing ? scrubValue : overallProgress) * 100).rounded()))%")
+                        .font(.interDigits(12, .bold))
+                        .foregroundStyle(.white.opacity(0.92))
                 }
             }
-            .overlay(
-                RoundedRectangle(cornerRadius: 24, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.85)
-            )
-            .shadow(color: .black.opacity(0.48), radius: 20, y: 10)
-            .padding(.horizontal, 12)
-            .padding(.bottom, 10)
+            .padding(.horizontal, 18)
+            .padding(.top, 14)
+            .padding(.bottom, 12)
+            .background {
+                Rectangle()
+                    .fill(.ultraThinMaterial)
+                    .overlay(Color(red: 0.05, green: 0.055, blue: 0.075).opacity(0.72))
+                    .overlay(alignment: .top) {
+                        Rectangle().fill(Color.white.opacity(0.09)).frame(height: 0.5)
+                    }
+                    .ignoresSafeArea(edges: .bottom)
+            }
         }
         .environment(\.colorScheme, .dark)
     }
 
-    private func chromeCircleButton(_ symbol: String, label: String, accented: Bool = false,
-                                    action: @escaping () -> Void) -> some View {
+    /// Custom ultra-slim Apple Books / Lineup scrubber track (replaces chunky default UISlider).
+    private var readerScrubberTrack: some View {
+        GeometryReader { geo in
+            let width = max(1, geo.size.width)
+            let progress = min(1, max(0, isScrubbing ? scrubValue : overallProgress))
+            let knobSize: CGFloat = isScrubbing ? 16 : 12
+            let fillWidth = max(0, width * progress)
+
+            ZStack(alignment: .leading) {
+                Capsule()
+                    .fill(Color.white.opacity(0.16))
+                    .frame(height: 4)
+                Capsule()
+                    .fill(LineupStyle.highlight)
+                    .frame(width: fillWidth, height: 4)
+                Circle()
+                    .fill(Color.white)
+                    .frame(width: knobSize, height: knobSize)
+                    .shadow(color: .black.opacity(0.45), radius: 4, y: 1)
+                    .offset(x: min(max(0, fillWidth - knobSize / 2), width - knobSize))
+            }
+            .frame(height: 28)
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { value in
+                        isScrubbing = true
+                        scrubValue = min(1, max(0, Double(value.location.x / width)))
+                    }
+                    .onEnded { value in
+                        let finalVal = min(1, max(0, Double(value.location.x / width)))
+                        scrubValue = finalVal
+                        isScrubbing = false
+                        jumpToOverallProgress(finalVal)
+                    }
+            )
+            .animation(.easeOut(duration: 0.12), value: isScrubbing)
+        }
+        .frame(height: 28)
+    }
+
+    private func chromeIconButton(_ symbol: String, label: String, accented: Bool = false,
+                                  action: @escaping () -> Void) -> some View {
         Button {
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
             action()
         } label: {
             Image(systemName: symbol)
-                .font(.system(size: 13.5, weight: .bold, design: .rounded))
-                .foregroundStyle(accented ? LineupStyle.highlight : .white.opacity(0.90))
-                .frame(width: 34, height: 34)
-                .background(accented ? LineupStyle.highlight.opacity(0.20) : Color.white.opacity(0.09), in: Circle())
-                .overlay(Circle().strokeBorder(accented ? LineupStyle.highlight.opacity(0.45) : Color.white.opacity(0.12), lineWidth: 0.75))
+                .font(.system(size: 15, weight: .semibold, design: .rounded))
+                .foregroundStyle(accented ? LineupStyle.highlight : .white.opacity(0.86))
+                .frame(width: 36, height: 36)
+                .background(accented ? LineupStyle.highlight.opacity(0.16) : Color.clear, in: Circle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
@@ -1195,13 +1311,17 @@ struct MobileEbookReaderView: View {
 
     // MARK: - Actions & Navigation
 
-    private func loadBookAndAnnotations() async {
+    private func loadBookAndAnnotations(forceRefresh: Bool = false) async {
         loading = true
         loadError = nil
         UIApplication.shared.isIdleTimerDisabled = settings.keepScreenAwake
 
         do {
-            async let fileTask = client.fetchOrCacheEbookFile(contentID: detail.contentID, file: file)
+            async let fileTask = client.fetchOrCacheEbookFile(
+                contentID: detail.contentID,
+                file: file,
+                forceRefresh: forceRefresh
+            )
             async let annotationsTask: [SiloEbookAnnotation] = (try? await client.ebookAnnotations(contentID: detail.contentID)) ?? []
 
             let (localURL, format) = try await fileTask
@@ -1217,7 +1337,8 @@ struct MobileEbookReaderView: View {
 
             if format == "pdf" {
                 guard let doc = PDFDocument(url: localURL), doc.pageCount > 0 else {
-                    throw MobileEPUBError.invalidArchive
+                    SiloEbookCache.invalidate(contentID: detail.contentID, fileID: file.fileID)
+                    throw MobileEPUBError.invalidArchiveDetail("This PDF file couldn’t be opened or contains no pages.")
                 }
                 pdfDocument = doc
                 pdfPageCount = doc.pageCount
@@ -1230,7 +1351,7 @@ struct MobileEbookReaderView: View {
             } else {
                 let extractDir = SiloEbookCache.extractedEPUBDirectory(contentID: detail.contentID, fileID: file.fileID)
                 let parsed = try await Task.detached(priority: .userInitiated) {
-                    try MobileEPUBParser.parse(epubURL: localURL, extractTo: extractDir)
+                    try MobileEPUBParser.parse(epubURL: localURL, extractTo: extractDir, formatHint: format)
                 }.value
                 epubBook = parsed
 
@@ -1600,6 +1721,26 @@ private struct EPUBWebViewRepresentable: UIViewRepresentable {
         let config = WKWebViewConfiguration()
         let contentController = WKUserContentController()
         contentController.add(context.coordinator, name: "lineupReader")
+        // Inject mobile device-width viewport at document start so EPUB XHTML files
+        // without a viewport meta tag never render shrunk to a 980px desktop canvas.
+        let viewportScript = WKUserScript(
+            source: """
+            (function() {
+                var head = document.head || document.documentElement;
+                if (!head) return;
+                var meta = document.querySelector('meta[name="viewport"]');
+                if (!meta) {
+                    meta = document.createElement('meta');
+                    meta.name = 'viewport';
+                    head.appendChild(meta);
+                }
+                meta.content = 'width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no';
+            })();
+            """,
+            injectionTime: .atDocumentEnd,
+            forMainFrameOnly: true
+        )
+        contentController.addUserScript(viewportScript)
         config.userContentController = contentController
 
         let webView = WKWebView(frame: .zero, configuration: config)
@@ -1738,6 +1879,16 @@ private struct EPUBWebViewRepresentable: UIViewRepresentable {
             }
 
             var state = { paginated: true, pageIndex: 0, totalPages: 1 };
+            var lastCfg = null;
+            var resizeTimer = null;
+
+            window.addEventListener('resize', function() {
+                if (!lastCfg) return;
+                clearTimeout(resizeTimer);
+                resizeTimer = setTimeout(function() {
+                    if (lastCfg) window.__lineupApplyTheme(lastCfg);
+                }, 40);
+            });
 
             function post(msg) {
                 try { window.webkit.messageHandlers.lineupReader.postMessage(msg); } catch (e) {}
@@ -1760,6 +1911,16 @@ private struct EPUBWebViewRepresentable: UIViewRepresentable {
             }
 
             window.__lineupApplyTheme = function(cfg) {
+                lastCfg = cfg;
+                // Ensure mobile viewport is always set before measuring innerWidth/innerHeight
+                var meta = document.querySelector('meta[name="viewport"]');
+                if (!meta) {
+                    meta = document.createElement('meta');
+                    meta.name = 'viewport';
+                    (document.head || document.documentElement).appendChild(meta);
+                }
+                meta.content = 'width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no';
+
                 state.paginated = !!cfg.paginated;
                 var w = Math.max(280, window.innerWidth);
                 var h = Math.max(320, window.innerHeight);
@@ -1774,7 +1935,7 @@ private struct EPUBWebViewRepresentable: UIViewRepresentable {
                       }
                       body {
                         box-sizing: border-box !important;
-                        padding: 14px ${padH}px 18px ${padH}px !important;
+                        padding: 16px ${padH}px 22px ${padH}px !important;
                         column-width: ${w - padH * 2}px !important;
                         column-gap: ${padH * 2}px !important;
                         column-fill: auto !important;
@@ -1791,7 +1952,7 @@ private struct EPUBWebViewRepresentable: UIViewRepresentable {
                       }
                       body {
                         box-sizing: border-box !important;
-                        padding: 18px ${padH}px 64px ${padH}px !important;
+                        padding: 20px ${padH}px 88px ${padH}px !important;
                         column-width: auto !important;
                       }
                     `;
@@ -1805,19 +1966,44 @@ private struct EPUBWebViewRepresentable: UIViewRepresentable {
                     font-size: ${cfg.fontSize}px !important;
                     line-height: ${cfg.lineHeight} !important;
                     -webkit-text-size-adjust: none !important;
+                    -webkit-font-smoothing: antialiased !important;
+                    text-rendering: optimizeLegibility !important;
                     -webkit-hyphens: auto;
                     hyphens: auto;
                   }
-                  p, div, span, li, blockquote {
+                  body, p, div, li, blockquote, dd, dt {
                     color: inherit !important;
                     background-color: transparent !important;
                     font-family: ${cfg.font} !important;
+                    font-size: ${cfg.fontSize}px !important;
                     line-height: ${cfg.lineHeight} !important;
+                  }
+                  span, em, i, strong, b, a {
+                    color: inherit !important;
+                    background-color: transparent !important;
+                    font-family: inherit !important;
+                    font-size: inherit !important;
+                    line-height: inherit !important;
                   }
                   p {
                     text-align: ${cfg.align} !important;
-                    margin-top: 0.45em;
-                    margin-bottom: 0.65em;
+                    margin-top: 0.45em !important;
+                    margin-bottom: 0.72em !important;
+                  }
+                  h1 {
+                    font-size: 1.55em !important;
+                    font-weight: 700 !important;
+                    margin: 0.6em 0 0.55em 0 !important;
+                  }
+                  h2 {
+                    font-size: 1.32em !important;
+                    font-weight: 700 !important;
+                    margin: 0.6em 0 0.45em 0 !important;
+                  }
+                  h3, h4 {
+                    font-size: 1.14em !important;
+                    font-weight: 600 !important;
+                    margin: 0.5em 0 0.4em 0 !important;
                   }
                   h1, h2, h3, h4 {
                     color: ${cfg.fg} !important;
@@ -1829,10 +2015,10 @@ private struct EPUBWebViewRepresentable: UIViewRepresentable {
                   a { color: ${cfg.link} !important; text-decoration: none; }
                   img, svg {
                     max-width: 100% !important;
-                    max-height: ${Math.max(200, h - 48)}px !important;
+                    max-height: ${Math.max(200, h - 56)}px !important;
                     height: auto !important;
                     display: block;
-                    margin: 12px auto;
+                    margin: 14px auto;
                     break-inside: avoid;
                   }
                   mark.__lineup_hl {

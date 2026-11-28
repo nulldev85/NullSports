@@ -123,49 +123,119 @@ struct MobileEPUBBook: Sendable {
 
 enum MobileEPUBError: LocalizedError {
     case invalidArchive
+    case invalidArchiveDetail(String)
+    case unsupportedFormat(String)
     case missingContainer
     case missingOPF
     case emptySpine
 
     var errorDescription: String? {
         switch self {
-        case .invalidArchive: "This book archive could not be unpacked."
-        case .missingContainer: "This EPUB is missing its container manifest."
-        case .missingOPF: "This EPUB is missing its package metadata."
-        case .emptySpine: "No readable chapters were found in this EPUB."
+        case .invalidArchive:
+            return "This book archive could not be unpacked."
+        case .invalidArchiveDetail(let detail):
+            return detail
+        case .unsupportedFormat(let format):
+            let upper = format.uppercased()
+            if ["MOBI", "AZW", "AZW3"].contains(upper) {
+                return "This book is a raw \(upper) file and your Silo server didn’t convert it to EPUB. Enable Kindle conversion on Silo or upload an EPUB/PDF copy."
+            }
+            if upper == "CBR" {
+                return "RAR comic archives (CBR) aren’t supported natively yet. Convert to CBZ, EPUB, or PDF to read in Lineup."
+            }
+            return "\(upper) files aren’t supported natively yet. Supported formats: EPUB, PDF, CBZ, and FB2."
+        case .missingContainer:
+            return "This EPUB is missing its container manifest."
+        case .missingOPF:
+            return "This EPUB is missing its package metadata."
+        case .emptySpine:
+            return "No readable chapters were found in this book."
         }
     }
 }
 
 enum MobileEPUBParser {
-    /// Unpacks an EPUB archive into `destination` (skipping extraction if already unpacked)
-    /// and parses its OPF manifest, spine, and NCX / EPUB3 Nav table of contents.
-    static func parse(epubURL: URL, extractTo destination: URL) throws -> MobileEPUBBook {
+    /// Unpacks and parses an EPUB, CBZ, or FB2 book into a unified `MobileEPUBBook`.
+    static func parse(epubURL: URL, extractTo destination: URL, formatHint: String = "epub") throws -> MobileEPUBBook {
+        let lowerFmt = formatHint.lowercased()
+        if ["mobi", "azw", "azw3", "cbr"].contains(lowerFmt) {
+            throw MobileEPUBError.unsupportedFormat(lowerFmt)
+        }
+        if lowerFmt == "fb2" {
+            return try parsePlainFB2(fileURL: epubURL, destination: destination)
+        }
+
         let fm = FileManager.default
-        let marker = destination.appendingPathComponent(".lineup_unpacked")
+        let marker = destination.appendingPathComponent(".lineup_unpacked_v2")
         if !fm.fileExists(atPath: marker.path) {
             try? fm.removeItem(at: destination)
             try fm.createDirectory(at: destination, withIntermediateDirectories: true)
             let data = try Data(contentsOf: epubURL)
-            try ZIPExtractor.extract(data: data, to: destination)
+            // Detect raw non-ZIP formats that slipped through with an epub extension
+            if data.count >= 68 {
+                let sig = data.subdata(in: 60..<68)
+                if sig == Data("BOOKMOBI".utf8) || sig == Data("TEXtREAd".utf8) {
+                    throw MobileEPUBError.unsupportedFormat("mobi")
+                }
+            }
+            if data.count >= 4,
+               data[data.startIndex] == 0x52, data[data.startIndex + 1] == 0x61,
+               data[data.startIndex + 2] == 0x72, data[data.startIndex + 3] == 0x21 {
+                throw MobileEPUBError.unsupportedFormat("cbr")
+            }
+            if let head = String(data: data.prefix(512), encoding: .utf8)?.lowercased(),
+               head.contains("<fictionbook") {
+                return try parsePlainFB2(fileURL: epubURL, destination: destination)
+            }
+            let extractedCount = try ZIPExtractor.extract(data: data, to: destination)
+            guard extractedCount > 0 else {
+                throw MobileEPUBError.invalidArchiveDetail("This book archive contained no readable files.")
+            }
             try Data("ok".utf8).write(to: marker, options: .atomic)
         }
 
-        // 1. Parse META-INF/container.xml to locate the OPF file.
+        // Check if this archive is an FB2-in-ZIP or CBZ comic archive
+        if lowerFmt == "fb2zip", let fb2URL = findFirstFile(withExtension: "fb2", under: destination) {
+            return try parsePlainFB2(fileURL: fb2URL, destination: destination)
+        }
+        if lowerFmt == "cbz" {
+            return try parseCBZDirectory(destination: destination, fallbackTitle: epubURL.deletingPathExtension().lastPathComponent)
+        }
+
+        // 1. Parse META-INF/container.xml to locate the OPF file (case-insensitive search fallback).
         let containerURL = destination.appendingPathComponent("META-INF/container.xml")
-        let opfRelativePath: String
+        let opfRelativePath: String?
         if let containerData = try? Data(contentsOf: containerURL),
            let parsed = ContainerXMLDelegate.parse(containerData) {
             opfRelativePath = parsed
         } else if let fallback = findFirstFile(withExtension: "opf", under: destination) {
-            opfRelativePath = fallback.path.replacingOccurrences(of: destination.path + "/", with: "")
+            let base = destination.resolvingSymlinksInPath().standardizedFileURL.path
+            let full = fallback.resolvingSymlinksInPath().standardizedFileURL.path
+            opfRelativePath = full.hasPrefix(base + "/") ? String(full.dropFirst(base.count + 1)) : fallback.lastPathComponent
         } else {
+            opfRelativePath = nil
+        }
+
+        guard let opfRelativePath else {
+            // Maybe it's a zipped FB2 or CBZ mislabeled as EPUB!
+            if let fb2URL = findFirstFile(withExtension: "fb2", under: destination) {
+                return try parsePlainFB2(fileURL: fb2URL, destination: destination)
+            }
+            if let cbz = try? parseCBZDirectory(destination: destination, fallbackTitle: epubURL.deletingPathExtension().lastPathComponent) {
+                return cbz
+            }
+            if let htmlFallback = buildHTMLFallbackBook(destination: destination, title: epubURL.deletingPathExtension().lastPathComponent) {
+                return htmlFallback
+            }
             throw MobileEPUBError.missingContainer
         }
 
         let opfURL = destination.appendingPathComponent(opfRelativePath).standardizedFileURL
         guard let opfData = try? Data(contentsOf: opfURL),
               let opf = OPFXMLDelegate.parse(opfData) else {
+            if let htmlFallback = buildHTMLFallbackBook(destination: destination, title: epubURL.deletingPathExtension().lastPathComponent) {
+                return htmlFallback
+            }
             throw MobileEPUBError.missingOPF
         }
         let opfDir = opfURL.deletingLastPathComponent()
@@ -364,10 +434,131 @@ enum MobileEPUBParser {
         guard let enumerator = FileManager.default.enumerator(at: directory, includingPropertiesForKeys: nil) else {
             return nil
         }
-        for case let url as URL in enumerator where url.pathExtension.lowercased() == ext {
+        for case let url as URL in enumerator where url.pathExtension.lowercased() == ext.lowercased() {
             return url
         }
         return nil
+    }
+
+    private static func buildHTMLFallbackBook(destination: URL, title: String) -> MobileEPUBBook? {
+        let fm = FileManager.default
+        guard let enumerator = fm.enumerator(at: destination, includingPropertiesForKeys: nil) else { return nil }
+        var pages: [URL] = []
+        for case let url as URL in enumerator {
+            let ext = url.pathExtension.lowercased()
+            if ["xhtml", "html", "htm"].contains(ext), !url.lastPathComponent.hasPrefix(".") {
+                pages.append(url)
+            }
+        }
+        pages.sort { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
+        guard !pages.isEmpty else { return nil }
+        let spine = pages.enumerated().map { idx, url in
+            MobileEPUBBook.SpineItem(
+                index: idx,
+                idRef: "fallback-\(idx)",
+                href: url.lastPathComponent,
+                fileURL: url,
+                title: extractHeading(fileURL: url) ?? "Section \(idx + 1)",
+                wordCount: estimateWordCount(fileURL: url)
+            )
+        }
+        let toc = spine.map {
+            MobileEPUBBook.TOCEntry(id: "fb:\($0.index)", title: $0.title, href: $0.href, fragment: nil, spineIndex: $0.index, depth: 0)
+        }
+        return MobileEPUBBook(
+            title: title,
+            author: nil,
+            rootDirectory: destination,
+            opfDirectory: destination,
+            spine: spine,
+            toc: toc,
+            totalWords: spine.reduce(0) { $0 + $1.wordCount }
+        )
+    }
+
+    private static func parseCBZDirectory(destination: URL, fallbackTitle: String) throws -> MobileEPUBBook {
+        let fm = FileManager.default
+        guard let enumerator = fm.enumerator(at: destination, includingPropertiesForKeys: nil) else {
+            throw MobileEPUBError.emptySpine
+        }
+        let imageExts: Set<String> = ["jpg", "jpeg", "png", "webp", "gif"]
+        var images: [URL] = []
+        for case let url as URL in enumerator {
+            if imageExts.contains(url.pathExtension.lowercased()),
+               !url.lastPathComponent.hasPrefix("."),
+               !url.path.contains("__MACOSX") {
+                images.append(url)
+            }
+        }
+        images.sort { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
+        guard !images.isEmpty else { throw MobileEPUBError.emptySpine }
+
+        let pagesDir = destination.appendingPathComponent("__cbz_pages", isDirectory: true)
+        try fm.createDirectory(at: pagesDir, withIntermediateDirectories: true)
+        let basePath = destination.resolvingSymlinksInPath().standardizedFileURL.path
+        var spine: [MobileEPUBBook.SpineItem] = []
+
+        for (idx, imgURL) in images.enumerated() {
+            let full = imgURL.resolvingSymlinksInPath().standardizedFileURL.path
+            let rel = full.hasPrefix(basePath + "/") ? String(full.dropFirst(basePath.count + 1)) : imgURL.lastPathComponent
+            let escaped = "../" + (rel.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? rel)
+            let html = """
+            <!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1.0,maximum-scale=1.0"></head>
+            <body style="margin:0;padding:0;display:flex;align-items:center;justify-content:center;min-height:100vh;">
+            <img src="\(escaped)" style="max-width:100%;max-height:94vh;object-fit:contain;display:block;margin:0 auto;" />
+            </body></html>
+            """
+            let pageFile = pagesDir.appendingPathComponent(String(format: "page_%04d.html", idx + 1))
+            try Data(html.utf8).write(to: pageFile, options: .atomic)
+            spine.append(MobileEPUBBook.SpineItem(
+                index: idx, idRef: "cbz-\(idx)", href: pageFile.lastPathComponent,
+                fileURL: pageFile, title: "Page \(idx + 1)", wordCount: 80
+            ))
+        }
+        let toc = spine.map {
+            MobileEPUBBook.TOCEntry(id: "cbz:\($0.index)", title: $0.title, href: $0.href, fragment: nil, spineIndex: $0.index, depth: 0)
+        }
+        return MobileEPUBBook(
+            title: fallbackTitle, author: nil, rootDirectory: destination, opfDirectory: pagesDir,
+            spine: spine, toc: toc, totalWords: spine.count * 80
+        )
+    }
+
+    private static func parsePlainFB2(fileURL: URL, destination: URL) throws -> MobileEPUBBook {
+        let fm = FileManager.default
+        try fm.createDirectory(at: destination, withIntermediateDirectories: true)
+        let raw = try Data(contentsOf: fileURL)
+        let xml = String(data: raw, encoding: .utf8) ?? String(data: raw, encoding: .isoLatin1) ?? ""
+        guard !xml.isEmpty else { throw MobileEPUBError.emptySpine }
+
+        let titleMatch = xml.range(of: #"<book-title[^>]*>(.*?)</book-title>"#, options: [.regularExpression, .caseInsensitive])
+            .map { stripHTML(String(xml[$0])) }
+        let bookTitle = (titleMatch?.isEmpty == false) ? titleMatch! : fileURL.deletingPathExtension().lastPathComponent
+
+        let bodyContent: String
+        if let bodyRange = xml.range(of: #"<body[^>]*>([\s\S]*?)</body>"#, options: [.regularExpression, .caseInsensitive]) {
+            bodyContent = String(xml[bodyRange])
+                .replacingOccurrences(of: "<title>", with: "<h2>", options: .caseInsensitive)
+                .replacingOccurrences(of: "</title>", with: "</h2>", options: .caseInsensitive)
+                .replacingOccurrences(of: "<subtitle>", with: "<h3>", options: .caseInsensitive)
+                .replacingOccurrences(of: "</subtitle>", with: "</h3>", options: .caseInsensitive)
+                .replacingOccurrences(of: "<empty-line/>", with: "<br/>", options: .caseInsensitive)
+                .replacingOccurrences(of: "<emphasis>", with: "<em>", options: .caseInsensitive)
+                .replacingOccurrences(of: "</emphasis>", with: "</em>", options: .caseInsensitive)
+        } else {
+            bodyContent = "<p>\(stripHTML(xml))</p>"
+        }
+
+        let html = """
+        <!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1.0,maximum-scale=1.0"><title>\(bookTitle)</title></head>
+        <body>\(bodyContent)</body></html>
+        """
+        let outURL = destination.appendingPathComponent("book.html")
+        try Data(html.utf8).write(to: outURL, options: .atomic)
+        let words = max(100, stripHTML(bodyContent).split(separator: " ").count)
+        let item = MobileEPUBBook.SpineItem(index: 0, idRef: "fb2-0", href: "book.html", fileURL: outURL, title: bookTitle, wordCount: words)
+        let toc = [MobileEPUBBook.TOCEntry(id: "fb2:0", title: bookTitle, href: "book.html", fragment: nil, spineIndex: 0, depth: 0)]
+        return MobileEPUBBook(title: bookTitle, author: nil, rootDirectory: destination, opfDirectory: destination, spine: [item], toc: toc, totalWords: words)
     }
 }
 
@@ -590,14 +781,36 @@ private func rebaseHref(_ href: String, from baseDir: URL, to targetDir: URL) ->
     return pathPart + fragment
 }
 
-// MARK: - Native Pure-Swift ZIP Extractor (using system zlib)
+// MARK: - Native Pure-Swift ZIP Extractor (Compression framework, ZIP64 + fallback scan)
 
 enum ZIPExtractor {
-    static func extract(data: Data, to destination: URL) throws {
+    @discardableResult
+    static func extract(data: Data, to destination: URL) throws -> Int {
         let bytes = [UInt8](data)
-        guard bytes.count >= 22 else { throw MobileEPUBError.invalidArchive }
+        guard bytes.count >= 22 else {
+            throw MobileEPUBError.invalidArchiveDetail("Book file is too small or incomplete (\(bytes.count) bytes).")
+        }
 
-        // Locate End of Central Directory (EOCD) signature 0x06054b50 from the tail.
+        let fm = FileManager.default
+        try fm.createDirectory(at: destination, withIntermediateDirectories: true)
+        let resolvedDest = destination.resolvingSymlinksInPath().standardizedFileURL
+        let destPrefix = resolvedDest.path.hasSuffix("/") ? resolvedDest.path : (resolvedDest.path + "/")
+
+        // Try Central Directory first (authoritative for data descriptors & ZIP64).
+        if let extracted = try? extractViaCentralDirectory(bytes: bytes, resolvedDest: resolvedDest, destPrefix: destPrefix),
+           extracted > 0 {
+            return extracted
+        }
+
+        // Fallback: scan Local File Headers sequentially from byte 0 (handles truncated/non-standard EOCD).
+        let fallbackExtracted = extractViaLocalHeaders(bytes: bytes, resolvedDest: resolvedDest, destPrefix: destPrefix)
+        guard fallbackExtracted > 0 else {
+            throw MobileEPUBError.invalidArchiveDetail("Could not unpack this book archive (unrecognized ZIP structure).")
+        }
+        return fallbackExtracted
+    }
+
+    private static func extractViaCentralDirectory(bytes: [UInt8], resolvedDest: URL, destPrefix: String) throws -> Int {
         let minSearch = max(0, bytes.count - 65_557)
         var eocdOffset: Int?
         var pos = bytes.count - 22
@@ -610,62 +823,213 @@ enum ZIPExtractor {
         }
         guard let eocd = eocdOffset else { throw MobileEPUBError.invalidArchive }
 
-        let entryCount = Int(readUInt16(bytes, at: eocd + 10))
-        let cdOffset = Int(readUInt32(bytes, at: eocd + 16))
-        guard cdOffset >= 0, cdOffset < bytes.count else { throw MobileEPUBError.invalidArchive }
+        var entryCount = UInt64(readUInt16(bytes, at: eocd + 10))
+        var cdOffset = UInt64(readUInt32(bytes, at: eocd + 16))
 
+        // Support ZIP64 EOCD Locator immediately preceding EOCD (signature 0x07064b50)
+        if eocd >= 20,
+           bytes[eocd - 20] == 0x50, bytes[eocd - 19] == 0x4B,
+           bytes[eocd - 18] == 0x06, bytes[eocd - 17] == 0x07 {
+            let z64Offset = Int(readUInt64(bytes, at: eocd - 12))
+            if z64Offset >= 0, z64Offset + 56 <= bytes.count,
+               bytes[z64Offset] == 0x50, bytes[z64Offset + 1] == 0x4B,
+               bytes[z64Offset + 2] == 0x06, bytes[z64Offset + 3] == 0x06 {
+                entryCount = readUInt64(bytes, at: z64Offset + 32)
+                cdOffset = readUInt64(bytes, at: z64Offset + 48)
+            }
+        }
+
+        guard cdOffset < UInt64(bytes.count) else { throw MobileEPUBError.invalidArchive }
         let fm = FileManager.default
-        let destStandardPath = destination.standardizedFileURL.path
-        var cursor = cdOffset
+        var cursor = Int(cdOffset)
+        var extracted = 0
+        let maxEntries = Int(min(entryCount, 50_000))
 
-        for _ in 0..<entryCount {
+        for _ in 0..<maxEntries {
             guard cursor + 46 <= bytes.count else { break }
             guard bytes[cursor] == 0x50, bytes[cursor + 1] == 0x4B,
                   bytes[cursor + 2] == 0x01, bytes[cursor + 3] == 0x02 else { break }
 
             let method = readUInt16(bytes, at: cursor + 10)
-            let compressedSize = Int(readUInt32(bytes, at: cursor + 20))
-            let uncompressedSize = Int(readUInt32(bytes, at: cursor + 24))
+            var compressedSize = UInt64(readUInt32(bytes, at: cursor + 20))
+            var uncompressedSize = UInt64(readUInt32(bytes, at: cursor + 24))
             let nameLen = Int(readUInt16(bytes, at: cursor + 28))
             let extraLen = Int(readUInt16(bytes, at: cursor + 30))
             let commentLen = Int(readUInt16(bytes, at: cursor + 32))
-            let localHeaderOffset = Int(readUInt32(bytes, at: cursor + 42))
+            var localHeaderOffset = UInt64(readUInt32(bytes, at: cursor + 42))
 
             let nameStart = cursor + 46
-            guard nameStart + nameLen <= bytes.count else { break }
-            let nameBytes = bytes[nameStart..<(nameStart + nameLen)]
-            cursor = nameStart + nameLen + extraLen + commentLen
+            let extraStart = nameStart + nameLen
+            let nextCursor = extraStart + extraLen + commentLen
+            guard extraStart <= bytes.count, nextCursor <= bytes.count else { break }
 
-            guard let entryName = String(bytes: nameBytes, encoding: .utf8),
-                  !entryName.isEmpty,
-                  !entryName.hasSuffix("/") else { continue }
+            // Parse ZIP64 extra field (header ID 0x0001) if any 32-bit field overflowed.
+            if compressedSize == 0xFFFFFFFF || uncompressedSize == 0xFFFFFFFF || localHeaderOffset == 0xFFFFFFFF {
+                parseZip64Extra(
+                    bytes: bytes,
+                    start: extraStart,
+                    end: extraStart + extraLen,
+                    uncompressedSize: &uncompressedSize,
+                    compressedSize: &compressedSize,
+                    localHeaderOffset: &localHeaderOffset
+                )
+            }
 
-            // Guard against path traversal (`../`) outside destination.
-            let targetURL = destination.appendingPathComponent(entryName).standardizedFileURL
-            guard targetURL.path.hasPrefix(destStandardPath + "/") else { continue }
+            let nameSlice = bytes[nameStart..<extraStart]
+            cursor = nextCursor
 
-            // Read local file header to locate compressed payload.
-            guard localHeaderOffset + 30 <= bytes.count,
-                  bytes[localHeaderOffset] == 0x50, bytes[localHeaderOffset + 1] == 0x4B,
-                  bytes[localHeaderOffset + 2] == 0x03, bytes[localHeaderOffset + 3] == 0x04 else { continue }
-            let localNameLen = Int(readUInt16(bytes, at: localHeaderOffset + 26))
-            let localExtraLen = Int(readUInt16(bytes, at: localHeaderOffset + 28))
-            let dataStart = localHeaderOffset + 30 + localNameLen + localExtraLen
-            let dataEnd = dataStart + compressedSize
+            guard let cleanName = sanitizeEntryName(nameSlice) else { continue }
+            let targetURL = resolvedDest.appendingPathComponent(cleanName).standardizedFileURL
+            guard targetURL.path.hasPrefix(destPrefix) else { continue }
+
+            let lh = Int(localHeaderOffset)
+            guard lh >= 0, lh + 30 <= bytes.count,
+                  bytes[lh] == 0x50, bytes[lh + 1] == 0x4B,
+                  bytes[lh + 2] == 0x03, bytes[lh + 3] == 0x04 else { continue }
+            let localNameLen = Int(readUInt16(bytes, at: lh + 26))
+            let localExtraLen = Int(readUInt16(bytes, at: lh + 28))
+            let dataStart = lh + 30 + localNameLen + localExtraLen
+            let compInt = Int(min(compressedSize, UInt64(bytes.count)))
+            let dataEnd = dataStart + compInt
             guard dataStart >= 0, dataEnd <= bytes.count else { continue }
 
-            let payload: Data
-            if method == 0 {
-                payload = Data(bytes[dataStart..<dataEnd])
-            } else if method == 8 {
-                payload = try inflateRawDeflate(bytes: bytes, offset: dataStart, length: compressedSize, expectedSize: uncompressedSize)
-            } else {
+            guard let payload = decodeEntry(
+                bytes: bytes,
+                method: method,
+                offset: dataStart,
+                compressedLength: compInt,
+                expectedSize: Int(min(uncompressedSize, 128 * 1024 * 1024))
+            ) else {
+                // Skip unreadable/obfuscated individual assets instead of aborting the whole book.
                 continue
             }
 
-            try fm.createDirectory(at: targetURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try payload.write(to: targetURL, options: .atomic)
+            try? fm.createDirectory(at: targetURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            if (try? payload.write(to: targetURL, options: .atomic)) != nil {
+                extracted += 1
+            }
         }
+        return extracted
+    }
+
+    private static func extractViaLocalHeaders(bytes: [UInt8], resolvedDest: URL, destPrefix: String) -> Int {
+        let fm = FileManager.default
+        var cursor = 0
+        var extracted = 0
+        while cursor + 30 <= bytes.count {
+            guard bytes[cursor] == 0x50, bytes[cursor + 1] == 0x4B,
+                  bytes[cursor + 2] == 0x03, bytes[cursor + 3] == 0x04 else {
+                cursor += 1
+                continue
+            }
+            let flags = readUInt16(bytes, at: cursor + 6)
+            let method = readUInt16(bytes, at: cursor + 8)
+            let compSize = Int(readUInt32(bytes, at: cursor + 18))
+            let uncompSize = Int(readUInt32(bytes, at: cursor + 22))
+            let nameLen = Int(readUInt16(bytes, at: cursor + 26))
+            let extraLen = Int(readUInt16(bytes, at: cursor + 28))
+            let nameStart = cursor + 30
+            let dataStart = nameStart + nameLen + extraLen
+            guard dataStart <= bytes.count else { break }
+
+            // If bit 3 (data descriptor) is set and compSize == 0, locate next PK signature.
+            let actualCompSize: Int
+            if (flags & 0x0008) != 0 && compSize == 0 {
+                var scan = dataStart
+                while scan + 4 <= bytes.count {
+                    if bytes[scan] == 0x50, bytes[scan + 1] == 0x4B,
+                       ((bytes[scan + 2] == 0x07 && bytes[scan + 3] == 0x08) ||
+                        (bytes[scan + 2] == 0x03 && bytes[scan + 3] == 0x04) ||
+                        (bytes[scan + 2] == 0x01 && bytes[scan + 3] == 0x02)) {
+                        break
+                    }
+                    scan += 1
+                }
+                actualCompSize = max(0, scan - dataStart)
+            } else {
+                actualCompSize = compSize
+            }
+            let dataEnd = dataStart + actualCompSize
+            guard dataEnd <= bytes.count else { break }
+
+            if let cleanName = sanitizeEntryName(bytes[nameStart..<(nameStart + nameLen)]) {
+                let targetURL = resolvedDest.appendingPathComponent(cleanName).standardizedFileURL
+                if targetURL.path.hasPrefix(destPrefix),
+                   let payload = decodeEntry(bytes: bytes, method: method, offset: dataStart, compressedLength: actualCompSize, expectedSize: uncompSize) {
+                    try? fm.createDirectory(at: targetURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    if (try? payload.write(to: targetURL, options: .atomic)) != nil {
+                        extracted += 1
+                    }
+                }
+            }
+            cursor = dataEnd
+        }
+        return extracted
+    }
+
+    private static func sanitizeEntryName(_ slice: ArraySlice<UInt8>) -> String? {
+        guard var name = String(bytes: slice, encoding: .utf8)
+            ?? String(bytes: slice, encoding: .isoLatin1)
+            ?? String(bytes: slice, encoding: .macOSRoman) else { return nil }
+        name = name.replacingOccurrences(of: "\\", with: "/")
+        while name.hasPrefix("./") { name.removeFirst(2) }
+        while name.hasPrefix("/") { name.removeFirst() }
+        guard !name.isEmpty, !name.hasSuffix("/") else { return nil }
+        if name.contains("../") || name == ".." { return nil }
+        return name
+    }
+
+    private static func parseZip64Extra(
+        bytes: [UInt8],
+        start: Int,
+        end: Int,
+        uncompressedSize: inout UInt64,
+        compressedSize: inout UInt64,
+        localHeaderOffset: inout UInt64
+    ) {
+        var pos = start
+        while pos + 4 <= end {
+            let headerID = readUInt16(bytes, at: pos)
+            let size = Int(readUInt16(bytes, at: pos + 2))
+            pos += 4
+            guard pos + size <= end else { break }
+            if headerID == 0x0001 {
+                var fieldPos = pos
+                if uncompressedSize == 0xFFFFFFFF && fieldPos + 8 <= pos + size {
+                    uncompressedSize = readUInt64(bytes, at: fieldPos)
+                    fieldPos += 8
+                }
+                if compressedSize == 0xFFFFFFFF && fieldPos + 8 <= pos + size {
+                    compressedSize = readUInt64(bytes, at: fieldPos)
+                    fieldPos += 8
+                }
+                if localHeaderOffset == 0xFFFFFFFF && fieldPos + 8 <= pos + size {
+                    localHeaderOffset = readUInt64(bytes, at: fieldPos)
+                }
+                return
+            }
+            pos += size
+        }
+    }
+
+    private static func decodeEntry(bytes: [UInt8], method: UInt16, offset: Int, compressedLength: Int, expectedSize: Int) -> Data? {
+        if method == 0 {
+            return Data(bytes[offset..<(offset + compressedLength)])
+        }
+        if method == 8 {
+            if compressedLength == 0 || expectedSize == 0 && compressedLength <= 2 {
+                return Data()
+            }
+            if let decoded = try? inflateRawDeflate(bytes: bytes, offset: offset, length: compressedLength, expectedSize: expectedSize) {
+                return decoded
+            }
+            // Secondary fallback using Foundation's NSData decompression API
+            let raw = Data(bytes[offset..<(offset + compressedLength)])
+            if let nsDecoded = try? (raw as NSData).decompressed(using: .zlib) {
+                return nsDecoded as Data
+            }
+        }
+        return nil
     }
 
     private static func readUInt16(_ bytes: [UInt8], at offset: Int) -> UInt16 {
@@ -679,27 +1043,29 @@ enum ZIPExtractor {
             | (UInt32(bytes[offset + 3]) << 24)
     }
 
+    private static func readUInt64(_ bytes: [UInt8], at offset: Int) -> UInt64 {
+        UInt64(readUInt32(bytes, at: offset)) | (UInt64(readUInt32(bytes, at: offset + 4)) << 32)
+    }
+
     private static func inflateRawDeflate(bytes: [UInt8], offset: Int, length: Int, expectedSize: Int) throws -> Data {
         guard length > 0 else { return Data() }
-        // Apple's COMPRESSION_ZLIB implements raw RFC 1951 DEFLATE — the exact
-        // format stored in ZIP method 8 entries — and auto-links with no extra flags.
+        let dummyDst = UnsafeMutablePointer<UInt8>.allocate(capacity: 1)
+        defer { dummyDst.deallocate() }
         var stream = compression_stream(
-            dst_ptr: UnsafeMutablePointer<UInt8>.allocate(capacity: 1),
+            dst_ptr: dummyDst,
             dst_size: 0,
             src_ptr: UnsafePointer<UInt8>(bitPattern: 1)!,
             src_size: 0,
             state: nil
         )
-        let dummyDst = stream.dst_ptr
-        defer { dummyDst.deallocate() }
 
         let initStatus = compression_stream_init(&stream, COMPRESSION_STREAM_DECODE, COMPRESSION_ZLIB)
         guard initStatus != COMPRESSION_STATUS_ERROR else { throw MobileEPUBError.invalidArchive }
         defer { compression_stream_destroy(&stream) }
 
         var output = Data()
-        output.reserveCapacity(max(expectedSize, length * 2))
-        let chunkSize = 32_768
+        output.reserveCapacity(min(32 * 1024 * 1024, max(expectedSize, length * 2)))
+        let chunkSize = 65_536
         let buffer = UnsafeMutablePointer<UInt8>.allocate(capacity: chunkSize)
         defer { buffer.deallocate() }
 
@@ -709,22 +1075,28 @@ enum ZIPExtractor {
             stream.src_size = length
 
             var status = COMPRESSION_STATUS_OK
-            while status == COMPRESSION_STATUS_OK {
+            var iterations = 0
+            while status == COMPRESSION_STATUS_OK && iterations < 10_000 {
+                iterations += 1
                 stream.dst_ptr = buffer
                 stream.dst_size = chunkSize
-                status = compression_stream_process(&stream, Int32(COMPRESSION_STREAM_FINALIZE.rawValue))
+                let flags: Int32 = stream.src_size == 0 ? Int32(COMPRESSION_STREAM_FINALIZE.rawValue) : 0
+                status = compression_stream_process(&stream, flags)
                 let produced = chunkSize - stream.dst_size
                 if produced > 0 {
                     output.append(buffer, count: produced)
+                }
+                if status == COMPRESSION_STATUS_OK && produced == 0 && stream.src_size == 0 && flags != 0 {
+                    break
                 }
             }
             return status
         }
 
-        guard finalStatus == COMPRESSION_STATUS_END else {
-            throw MobileEPUBError.invalidArchive
+        if finalStatus == COMPRESSION_STATUS_END || (!output.isEmpty && expectedSize > 0 && output.count == expectedSize) {
+            return output
         }
-        return output
+        throw MobileEPUBError.invalidArchive
     }
 }
 #endif

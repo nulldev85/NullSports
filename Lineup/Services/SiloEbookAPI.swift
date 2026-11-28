@@ -255,9 +255,11 @@ extension SiloClient {
     }
 
     /// Downloads (or returns cached) eBook bytes from `/api/v2/ebooks/{content_id}/files/{file_id}/read`.
-    /// Respects server-side Kindle→EPUB conversion via response `Content-Type`.
-    func fetchOrCacheEbookFile(contentID: String, file: SiloEbookFile) async throws -> (url: URL, format: String) {
-        if let cached = SiloEbookCache.existingCachedFile(contentID: contentID, fileID: file.fileID) {
+    /// Respects server-side Kindle→EPUB conversion via response `Content-Type` and magic-byte sniffing.
+    func fetchOrCacheEbookFile(contentID: String, file: SiloEbookFile, forceRefresh: Bool = false) async throws -> (url: URL, format: String) {
+        if forceRefresh {
+            SiloEbookCache.invalidate(contentID: contentID, fileID: file.fileID)
+        } else if let cached = SiloEbookCache.existingCachedFile(contentID: contentID, fileID: file.fileID) {
             return (cached.url, cached.ext)
         }
 
@@ -283,18 +285,7 @@ extension SiloClient {
         guard !data.isEmpty else { throw MediaIntegrationError.invalidResponse }
 
         let contentType = (httpResponse.value(forHTTPHeaderField: "Content-Type") ?? "").lowercased()
-        let detectedFormat: String
-        if contentType.contains("application/pdf") {
-            detectedFormat = "pdf"
-        } else if contentType.contains("epub") {
-            detectedFormat = "epub"
-        } else if data.starts(with: [0x25, 0x50, 0x44, 0x46]) { // %PDF
-            detectedFormat = "pdf"
-        } else if data.starts(with: [0x50, 0x4B, 0x03, 0x04]) { // PK ZIP (EPUB / CBZ)
-            detectedFormat = file.normalizedFormat == "cbz" ? "cbz" : "epub"
-        } else {
-            detectedFormat = file.normalizedFormat
-        }
+        let detectedFormat = Self.sniffEbookFormat(data: data, contentType: contentType, fallback: file.normalizedFormat)
 
         let targetURL = SiloEbookCache.cachedFileURL(contentID: contentID, fileID: file.fileID, ext: detectedFormat)
         try FileManager.default.createDirectory(
@@ -303,6 +294,46 @@ extension SiloClient {
         )
         try data.write(to: targetURL, options: .atomic)
         return (targetURL, detectedFormat)
+    }
+
+    private static func sniffEbookFormat(data: Data, contentType: String, fallback: String) -> String {
+        // Check magic bytes first so mislabeled Content-Type headers never fool the reader.
+        let head = data.prefix(1024)
+        if head.range(of: Data("%PDF-".utf8)) != nil { return "pdf" }
+        if data.count >= 4 {
+            let b0 = data[data.startIndex]
+            let b1 = data[data.startIndex + 1]
+            let b2 = data[data.startIndex + 2]
+            let b3 = data[data.startIndex + 3]
+            // PK ZIP header (PK\x03\x04 or PK\x05\x06)
+            if b0 == 0x50 && b1 == 0x4B && ((b2 == 0x03 && b3 == 0x04) || (b2 == 0x05 && b3 == 0x06)) {
+                if contentType.contains("comicbook") || fallback == "cbz" { return "cbz" }
+                if contentType.contains("fb2") || fallback == "fb2" { return "fb2zip" }
+                return "epub"
+            }
+            // RAR archive (Rar!)
+            if b0 == 0x52 && b1 == 0x61 && b2 == 0x72 && b3 == 0x21 { return "cbr" }
+        }
+        // MOBI / PalmDOC signature ("BOOKMOBI" or "TEXtREAd" at byte offset 60)
+        if data.count >= 68 {
+            let sig = data.subdata(in: 60..<68)
+            if sig == Data("BOOKMOBI".utf8) || sig == Data("TEXtREAd".utf8) { return "mobi" }
+        }
+        // Plain XML FictionBook (.fb2)
+        if let prefixStr = String(data: head, encoding: .utf8)?.lowercased(),
+           prefixStr.contains("<fictionbook") {
+            return "fb2"
+        }
+        // Fall back to HTTP Content-Type
+        if contentType.contains("application/pdf") { return "pdf" }
+        if contentType.contains("epub") { return "epub" }
+        if contentType.contains("comicbook+zip") { return "cbz" }
+        if contentType.contains("comicbook-rar") { return "cbr" }
+        if contentType.contains("fictionbook") { return "fb2" }
+        if contentType.contains("mobipocket") || contentType.contains("amazon.ebook") || contentType.contains("mobi8") {
+            return "mobi"
+        }
+        return fallback
     }
 
     /// Saves the profile's reading progress to `PUT /api/v2/ebooks/{content_id}/progress`.

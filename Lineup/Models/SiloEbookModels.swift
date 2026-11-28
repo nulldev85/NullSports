@@ -658,6 +658,15 @@ enum SiloEbookCache {
             .appendingPathComponent("extracted", isDirectory: true)
             .appendingPathComponent(safeKey(contentID: contentID, fileID: fileID), isDirectory: true)
     }
+
+    static func invalidate(contentID: String, fileID: String) {
+        let fm = FileManager.default
+        if let existing = existingCachedFile(contentID: contentID, fileID: fileID) {
+            try? fm.removeItem(at: existing.url)
+        }
+        let extracted = extractedEPUBDirectory(contentID: contentID, fileID: fileID)
+        try? fm.removeItem(at: extracted)
+    }
 }
 
 extension Notification.Name {

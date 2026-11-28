@@ -2,10 +2,11 @@
 import SwiftUI
 
 /// Dedicated "app inside an app" eBook Detail screen for Silo eBooks.
-/// Matches Lineup's obsidian glass aesthetic & `MobileAudiobookDetailView`,
-/// showing crisp 2:3 book cover art, ambient blurred backdrop, authors,
-/// series info, format badge, reading progress, saved bookmarks/highlights,
-/// companion audiobook link, and launches straight into the full-screen Reader.
+/// Matches Lineup's `MobileAudiobookDetailView` and `MediaDetailScreen` visual craft:
+/// full-bleed ambient blurred cover bleeding behind the translucent navigation bar,
+/// crisp 2:3 book cover with specular border, compact centered action cluster,
+/// delicate progress indicator, saved bookmarks/highlights, companion audiobook link,
+/// and deduplicated related book rails.
 struct MobileEbookDetailView: View {
     @Environment(MediaLibrary.self) private var media
     @Environment(\.mediaStreamScope) private var pageScope
@@ -14,6 +15,7 @@ struct MobileEbookDetailView: View {
 
     @State private var detail: SiloEbookDetail?
     @State private var annotations: [SiloEbookAnnotation] = []
+    @State private var backdropImage: UIImage?
     @State private var loading = true
     @State private var error: String?
     @State private var expandedSynopsis = false
@@ -49,23 +51,24 @@ struct MobileEbookDetailView: View {
         return nil
     }
 
+    private var coverURL: URL? {
+        detail?.posterURL ?? item.posterURL.flatMap(URL.init(string:))
+    }
+
     private var resolvedProgress: SiloEbookProgress? {
-        guard let profileID = serverContext?.profile.id else { return detail?.progress }
-        return SiloLocalEbookProgressStore.shared.resolvedProgress(
-            profileID: profileID,
-            contentID: item.id,
-            server: detail?.progress
-        )
+        if let profileID = serverContext?.profile.id {
+            return SiloLocalEbookProgressStore.shared.resolvedProgress(
+                profileID: profileID,
+                contentID: item.id,
+                server: detail?.progress
+            )
+        }
+        return detail?.progress
     }
 
     private var effectiveProgress: Double {
         if let p = resolvedProgress { return p.clampedProgress }
-        if isPlayed { return 1 }
-        return (item.userData?.playedPercentage ?? 0) / 100.0
-    }
-
-    private var coverURL: URL? {
-        detail?.posterURL ?? item.posterURL.flatMap(URL.init(string:))
+        return isPlayed ? 1 : 0
     }
 
     var body: some View {
@@ -73,7 +76,7 @@ struct MobileEbookDetailView: View {
             VStack(alignment: .leading, spacing: 0) {
                 heroHeader
 
-                VStack(alignment: .leading, spacing: 24) {
+                VStack(alignment: .leading, spacing: 26) {
                     actionCluster
 
                     if let error {
@@ -92,28 +95,36 @@ struct MobileEbookDetailView: View {
                         relatedRail(title: "In \(series.name)", books: series.entries, showSeriesIndex: true)
                     }
 
-                    if let also = detail?.alsoByAuthor, !also.isEmpty {
-                        let heading = detail?.authors.first.map { "Also by \($0.name)" } ?? "Also by Author"
-                        relatedRail(title: heading, books: also, showSeriesIndex: false)
+                    if let also = detail?.alsoByAuthor {
+                        let filtered = also.filter { $0.contentID != item.id }
+                        if !filtered.isEmpty {
+                            let authorHeading = detail?.authors.first.map { "Also by \($0.name)" } ?? "Also by Author"
+                            relatedRail(title: authorHeading, books: filtered, showSeriesIndex: false)
+                        }
                     }
 
-                    if let similar = detail?.similar, !similar.isEmpty {
-                        relatedRail(title: "More Like This", books: similar, showSeriesIndex: false)
+                    if let similar = detail?.similar {
+                        let filtered = similar.filter { $0.contentID != item.id }
+                        if !filtered.isEmpty {
+                            relatedRail(title: "More Like This", books: filtered, showSeriesIndex: false)
+                        }
                     }
                 }
                 .padding(.horizontal, 18)
                 .padding(.top, 20)
-                .padding(.bottom, 140)
+                .padding(.bottom, 150)
             }
         }
         .scrollIndicators(.hidden)
-        .background(LineupPresentationStyle.ground.ignoresSafeArea())
-        .navigationBarTitleDisplayMode(.inline)
+        .background(LineupStyle.background.ignoresSafeArea())
+        .modifier(FullBleedHeader())
         .navigationDestination(item: $pushedBook) { next in
             MobileEbookDetailView(item: next)
+                .environment(\.mediaStreamScope, serverContext?.profile.id ?? pageScope)
         }
         .navigationDestination(item: $pushedAudiobook) { audio in
             MobileAudiobookDetailView(item: audio)
+                .environment(\.mediaStreamScope, serverContext?.profile.id ?? pageScope)
         }
         .fullScreenCover(item: $readerLaunch, onDismiss: {
             Task { await refreshAnnotationsAndDetail() }
@@ -126,273 +137,321 @@ struct MobileEbookDetailView: View {
                 initialLocation: launch.initialLocation
             )
         }
-        .task(id: item.id) {
+        .task(id: item.libraryKey) {
             await refreshAnnotationsAndDetail()
+        }
+        .task(id: coverURL) {
+            guard let url = coverURL else { backdropImage = nil; return }
+            backdropImage = await LineupArt.load(url, pixels: 600)
         }
     }
 
-    // MARK: - Ambient Book Cover Hero Header
+    // MARK: - Full-Bleed Hero Header (matching MobileAudiobookDetailView)
 
     private var heroHeader: some View {
         ZStack(alignment: .bottom) {
-            // Full-bleed blurred ambient cover wash constrained via Color.clear.overlay
-            Color.clear
-                .overlay {
-                    if let coverURL {
-                        AsyncImage(url: coverURL) { phase in
-                            if case .success(let image) = phase {
-                                image
-                                    .resizable()
-                                    .scaledToFill()
-                                    .blur(radius: 44)
-                                    .saturation(1.35)
-                                    .opacity(0.45)
-                            }
-                        }
+            GeometryReader { geo in
+                ZStack {
+                    if let backdropImage {
+                        Image(uiImage: backdropImage)
+                            .resizable()
+                            .scaledToFill()
+                            .frame(width: geo.size.width, height: geo.size.height)
+                            .blur(radius: 46, opaque: true)
+                            .saturation(1.20)
+                            .opacity(0.50)
+                            .clipped()
+                    } else {
+                        LinearGradient(
+                            colors: [Color(red: 0.14, green: 0.15, blue: 0.20), LineupStyle.background],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
                     }
-                }
-                .clipped()
-                .overlay {
                     LinearGradient(
                         stops: [
-                            .init(color: Color.black.opacity(0.28), location: 0),
-                            .init(color: LineupPresentationStyle.ground.opacity(0.76), location: 0.68),
-                            .init(color: LineupPresentationStyle.ground, location: 1)
+                            .init(color: LineupStyle.background.opacity(0.32), location: 0.0),
+                            .init(color: LineupStyle.background.opacity(0.68), location: 0.56),
+                            .init(color: LineupStyle.background, location: 1.0)
                         ],
                         startPoint: .top,
                         endPoint: .bottom
                     )
                 }
+            }
+            .ignoresSafeArea(edges: .top)
 
-            VStack(spacing: 16) {
-                // Crisp 2:3 book cover with elevation & specular border
-                ZStack {
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .fill(LineupPanelStyle.fill)
-                    if let coverURL {
-                        Color.clear
-                            .overlay {
-                                AsyncImage(url: coverURL) { phase in
-                                    switch phase {
-                                    case .success(let image):
-                                        image.resizable().scaledToFill()
-                                    default:
-                                        Image(systemName: "book.closed.fill")
-                                            .font(.system(size: 40, weight: .bold))
-                                            .foregroundStyle(.white.opacity(0.35))
-                                    }
-                                }
-                            }
-                            .clipped()
-                    } else {
-                        Image(systemName: "book.closed.fill")
-                            .font(.system(size: 40, weight: .bold))
-                            .foregroundStyle(.white.opacity(0.35))
-                    }
-                }
-                .frame(width: 156, height: 234)
-                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.22), lineWidth: 1)
-                )
-                .shadow(color: .black.opacity(0.55), radius: 24, y: 12)
+            VStack(spacing: 18) {
+                MobileAudiobookCoverImage(url: coverURL, pixels: 960, fallbackSymbol: "book.closed.fill")
+                    .frame(width: 192, height: 288)
+                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.16), lineWidth: 1)
+                    )
+                    .shadow(color: .black.opacity(0.58), radius: 28, y: 14)
 
                 VStack(spacing: 6) {
-                    if let series = detail?.series {
-                        Text(series.name.uppercased())
-                            .font(.inter(10.5, .heavy)).tracking(1.1)
+                    if let series = detail?.series, !series.name.isEmpty {
+                        let bookNum = series.entries.first(where: { $0.contentID == item.id })?.seriesIndex
+                        Text(bookNum.map { "\(series.name) · Book \($0)" } ?? series.name)
+                            .font(.inter(12.5, .bold))
+                            .tracking(0.4)
                             .foregroundStyle(LineupStyle.highlight)
-                            .lineLimit(1)
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 4)
+                            .background(LineupStyle.highlight.opacity(0.14), in: Capsule())
                     }
 
                     Text(detail?.title ?? item.name)
-                        .font(.inter(24, .heavy))
+                        .font(.inter(24, .black))
                         .foregroundStyle(.white)
                         .multilineTextAlignment(.center)
                         .lineLimit(3)
+                        .padding(.horizontal, 12)
 
-                    if let authorLine = detail?.authorLine, !authorLine.isEmpty {
-                        Text(authorLine)
-                            .font(.inter(14.5, .semibold))
-                            .foregroundStyle(.white.opacity(0.76))
+                    if let detail, !detail.authorLine.isEmpty {
+                        Text(Self.cleanAuthorName(detail.authorLine))
+                            .font(.inter(15.5, .semibold))
+                            .foregroundStyle(Color.white.opacity(0.84))
                             .multilineTextAlignment(.center)
-                            .lineLimit(2)
                     }
 
-                    // Facts strip: Year · Format · Size · Publisher
-                    let facts = buildFacts()
-                    if !facts.isEmpty {
-                        Text(facts.joined(separator: "  ·  "))
-                            .font(.inter(12, .medium))
-                            .foregroundStyle(.white.opacity(0.52))
+                    if let publisher = detail?.publisher, !publisher.isEmpty {
+                        Text(publisher)
+                            .font(.inter(13, .medium))
+                            .foregroundStyle(Color.white.opacity(0.54))
                             .multilineTextAlignment(.center)
-                            .padding(.top, 2)
+                            .lineLimit(1)
                     }
+
+                    metadataPills
+                        .padding(.top, 4)
                 }
-                .padding(.horizontal, 24)
             }
-            .padding(.top, 24)
-            .padding(.bottom, 16)
+            .padding(.top, 98)
+            .padding(.bottom, 8)
+            .padding(.horizontal, 18)
         }
     }
 
-    private func buildFacts() -> [String] {
-        var out: [String] = []
-        if let year = detail?.year ?? item.productionYear { out.append(String(year)) }
-        if let primary = detail?.primaryFile {
-            out.append(primary.displayFormat)
-            if let size = primary.formattedSize { out.append(size) }
+    @ViewBuilder
+    private var metadataPills: some View {
+        let pills = buildMetadataPills()
+        if !pills.isEmpty {
+            HStack(spacing: 8) {
+                ForEach(pills, id: \.self) { text in
+                    Text(text)
+                        .font(.inter(12, .semibold))
+                        .foregroundStyle(Color.white.opacity(0.76))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(Color.white.opacity(0.08), in: Capsule())
+                }
+            }
         }
-        if let pub = detail?.publisher, !pub.isEmpty { out.append(pub) }
-        return out
     }
 
-    // MARK: - Primary Read CTA & Utility Pills
+    private func buildMetadataPills() -> [String] {
+        var result: [String] = []
+        if let file = detail?.primaryFile {
+            result.append(file.displayFormat)
+            if let size = file.formattedSize { result.append(size) }
+        }
+        if let year = detail?.year ?? item.productionYear {
+            result.append(String(year))
+        }
+        return Array(result.prefix(3))
+    }
+
+    // MARK: - Compact Centered Action Cluster (matching MediaDetailScreen & MobileAudiobookDetailView)
 
     private var actionCluster: some View {
         VStack(spacing: 12) {
-            let hasProgress = effectiveProgress > 0.005 && effectiveProgress < 0.995
-            let canOpen = detail?.primaryFile != nil && serverContext != nil
-
-            Button {
-                openReader(fromBeginning: false)
-            } label: {
-                VStack(spacing: 8) {
-                    HStack(spacing: 8) {
-                        if loading {
-                            ProgressView().tint(LineupStyle.onHighlight)
-                        } else {
-                            Image(systemName: hasProgress ? "book.pages.fill" : "book.fill")
-                                .font(.system(size: 16, weight: .bold))
+            if loading && detail == nil {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small).tint(LineupPresentationStyle.text)
+                    Text("Loading book…")
+                        .font(.inter(14, .semibold))
+                        .foregroundStyle(LineupPresentationStyle.secondary)
+                }
+                .padding(.horizontal, 18)
+                .frame(height: 46)
+                .background(LineupPresentationStyle.row, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .strokeBorder(LineupPresentationStyle.border, lineWidth: 0.75)
+                )
+            } else {
+                HStack(spacing: 8) {
+                    Button {
+                        openReader(fromBeginning: false)
+                    } label: {
+                        HStack(spacing: 7) {
+                            Image(systemName: "book.pages.fill")
+                                .font(.system(size: 14.5, weight: .bold))
+                            Text(primaryButtonTitle)
+                                .font(.inter(15, .heavy))
+                                .lineLimit(1)
                         }
-                        Text(hasProgress
-                             ? "Continue Reading · \(Int((effectiveProgress * 100).rounded()))%"
-                             : (isPlayed ? "Read Again" : "Read Book"))
-                            .font(.inter(16, .heavy))
+                        .padding(.horizontal, 20)
+                        .frame(height: 46)
                     }
-                    .foregroundStyle(LineupStyle.onHighlight)
+                    .buttonStyle(MobileLibraryDetailButtonStyle(selected: true))
+                    .disabled(detail?.primaryFile == nil)
 
-                    if hasProgress {
+                    if effectiveProgress > 0.01 {
+                        compactIconButton("arrow.counterclockwise", label: "Start Over") {
+                            openReader(fromBeginning: true)
+                        }
+                    }
+
+                    compactIconButton(
+                        isFavorite ? "heart.fill" : "heart",
+                        label: isFavorite ? "Remove from Favorites" : "Add to Favorites",
+                        selected: isFavorite
+                    ) {
+                        toggleFavorite()
+                    }
+
+                    compactIconButton(
+                        isPlayed ? "checkmark.circle.fill" : "checkmark.circle",
+                        label: isPlayed ? "Mark Unread" : "Mark Finished",
+                        selected: isPlayed
+                    ) {
+                        togglePlayed()
+                    }
+
+                    compactIconButton(
+                        inWatchlist ? "bookmark.fill" : "bookmark",
+                        label: inWatchlist ? "Remove from Watchlist" : "Add to Watchlist",
+                        selected: inWatchlist
+                    ) {
+                        toggleWatchlist()
+                    }
+
+                    if let audioID = detail?.companionAudiobookID {
+                        compactIconButton("headphones", label: "Switch to Audiobook") {
+                            pushedAudiobook = MediaItem(
+                                id: audioID,
+                                name: detail?.title ?? item.name,
+                                type: "Audiobook",
+                                overview: detail?.overview,
+                                productionYear: detail?.year,
+                                primaryImageAspectRatio: 1.0,
+                                childCount: nil,
+                                posterURL: detail?.posterURL?.absoluteString,
+                                serverID: serverContext?.profile.id ?? item.serverID
+                            )
+                        }
+                    }
+                }
+                .disabled(savingState)
+
+                if effectiveProgress > 0 && effectiveProgress < 1 {
+                    VStack(spacing: 6) {
+                        HStack(spacing: 6) {
+                            Text("\(Int((effectiveProgress * 100).rounded()))% read")
+                                .font(.interDigits(12, .semibold))
+                                .foregroundStyle(LineupPresentationStyle.text)
+                            if !annotations.isEmpty {
+                                Text("·")
+                                    .foregroundStyle(LineupPresentationStyle.secondary)
+                                Text("\(annotations.count) \(annotations.count == 1 ? "note" : "notes")")
+                                    .font(.inter(12, .medium))
+                                    .foregroundStyle(LineupPresentationStyle.secondary)
+                            }
+                        }
                         GeometryReader { geo in
                             ZStack(alignment: .leading) {
-                                Capsule().fill(Color.black.opacity(0.24))
+                                Capsule().fill(Color.white.opacity(0.10))
                                 Capsule()
-                                    .fill(LineupStyle.onHighlight.opacity(0.92))
+                                    .fill(LineupStyle.highlight)
                                     .frame(width: max(6, geo.size.width * effectiveProgress))
                             }
                         }
-                        .frame(height: 4)
-                        .padding(.horizontal, 12)
+                        .frame(height: 3.5)
+                        .frame(maxWidth: 240)
                     }
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, hasProgress ? 13 : 15)
-                .background(LineupStyle.highlight, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                .shadow(color: LineupStyle.highlight.opacity(0.32), radius: 14, y: 6)
-            }
-            .buttonStyle(.plain)
-            .disabled(!canOpen)
-            .opacity(canOpen ? 1 : 0.50)
-
-            // Secondary glass action row
-            HStack(spacing: 8) {
-                if effectiveProgress > 0.01 {
-                    pillAction(symbol: "arrow.counterclockwise", title: "Start Over") {
-                        openReader(fromBeginning: true)
-                    }
-                }
-
-                pillAction(symbol: isFavorite ? "heart.fill" : "heart",
-                           title: isFavorite ? "Favorited" : "Favorite",
-                           active: isFavorite) {
-                    toggleFavorite()
-                }
-
-                pillAction(symbol: inWatchlist ? "bookmark.fill" : "bookmark",
-                           title: inWatchlist ? "Saved" : "Watchlist",
-                           active: inWatchlist) {
-                    toggleWatchlist()
-                }
-
-                if let audioID = detail?.companionAudiobookID {
-                    pillAction(symbol: "headphones", title: "Audio", active: false) {
-                        pushedAudiobook = MediaItem(
-                            id: audioID,
-                            name: detail?.title ?? item.name,
-                            type: "Audiobook",
-                            overview: detail?.overview,
-                            productionYear: detail?.year,
-                            primaryImageAspectRatio: 1.0,
-                            childCount: nil,
-                            posterURL: coverURL?.absoluteString,
-                            serverID: serverContext?.profile.id
-                        )
-                    }
+                    .padding(.top, 2)
                 }
             }
         }
+        .frame(maxWidth: .infinity, alignment: .center)
     }
 
-    private func pillAction(symbol: String, title: String, active: Bool = false, action: @escaping () -> Void) -> some View {
-        Button {
-            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-            action()
-        } label: {
-            VStack(spacing: 5) {
-                Image(systemName: symbol)
-                    .font(.system(size: 15, weight: .bold))
-                    .foregroundStyle(active ? LineupStyle.highlight : .white.opacity(0.88))
-                Text(title)
-                    .font(.inter(10.5, .bold))
-                    .foregroundStyle(active ? .white : .white.opacity(0.68))
-                    .lineLimit(1)
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 10)
-            .background(active ? LineupStyle.highlight.opacity(0.18) : LineupPanelStyle.fill,
-                        in: RoundedRectangle(cornerRadius: 15, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 15, style: .continuous)
-                    .strokeBorder(active ? LineupStyle.highlight.opacity(0.45) : Color.white.opacity(0.09), lineWidth: 0.85)
-            )
+    private var primaryButtonTitle: String {
+        if effectiveProgress >= 0.99 || isPlayed { return "Read Again" }
+        if effectiveProgress > 0.01 { return "Continue" }
+        return "Read"
+    }
+
+    private func compactIconButton(_ symbol: String, label: String, selected: Bool = false, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 16, weight: .semibold, design: .rounded))
+                .frame(width: 46, height: 46)
         }
-        .buttonStyle(.plain)
-        .disabled(savingState)
+        .buttonStyle(MobileLibraryDetailButtonStyle(selected: selected))
+        .accessibilityLabel(label)
     }
 
-    // MARK: - Synopsis, Annotations & Related Rails
+    // MARK: - Error Card, Synopsis, Annotations & Related Rails
+
+    private func errorCard(_ message: String) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: 15, weight: .bold))
+                .foregroundStyle(LineupStyle.highlight)
+            Text(message)
+                .font(.inter(13.5, .medium))
+                .foregroundStyle(LineupPresentationStyle.text)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button("Retry") {
+                Task { await refreshAnnotationsAndDetail() }
+            }
+            .font(.inter(12.5, .bold))
+            .foregroundStyle(LineupStyle.highlight)
+        }
+        .padding(14)
+        .lineupPresentationSurface(RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
 
     private func synopsisSection(_ text: String) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            sectionTitle("ABOUT THIS BOOK")
-            Text(text)
-                .font(.inter(14.5, .regular))
-                .foregroundStyle(.white.opacity(0.82))
-                .lineSpacing(4)
-                .lineLimit(expandedSynopsis ? nil : 4)
-                .onTapGesture {
-                    withAnimation(.easeInOut(duration: 0.2)) { expandedSynopsis.toggle() }
+        VStack(alignment: .leading, spacing: 10) {
+            sectionHeader("ABOUT THIS BOOK")
+            VStack(alignment: .leading, spacing: 8) {
+                Text(text)
+                    .font(.inter(14.5, .regular))
+                    .foregroundStyle(Color.white.opacity(0.84))
+                    .lineSpacing(4.5)
+                    .lineLimit(expandedSynopsis ? nil : 5)
+                    .onTapGesture {
+                        withAnimation(.easeInOut(duration: 0.2)) { expandedSynopsis.toggle() }
+                    }
+                if text.count > 200 {
+                    Button(expandedSynopsis ? "Show Less" : "Read More") {
+                        withAnimation(.easeInOut(duration: 0.2)) { expandedSynopsis.toggle() }
+                    }
+                    .font(.inter(12.5, .bold))
+                    .foregroundStyle(LineupStyle.highlight)
                 }
-            if text.count > 180 {
-                Button(expandedSynopsis ? "Show Less" : "Read More") {
-                    withAnimation(.easeInOut(duration: 0.2)) { expandedSynopsis.toggle() }
-                }
-                .font(.inter(12.5, .bold))
-                .foregroundStyle(LineupStyle.highlight)
             }
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .lineupPresentationSurface(RoundedRectangle(cornerRadius: 18, style: .continuous))
         }
     }
 
     private var annotationsPreviewSection: some View {
         VStack(alignment: .leading, spacing: 10) {
-            sectionTitle("BOOKMARKS & HIGHLIGHTS (\(annotations.count))")
+            sectionHeader("BOOKMARKS & HIGHLIGHTS (\(annotations.count))")
             VStack(spacing: 8) {
                 ForEach(annotations.prefix(4)) { ann in
                     Button {
                         openReader(atLocation: ann.location)
                     } label: {
-                        HStack(alignment: .top, spacing: 10) {
+                        HStack(alignment: .top, spacing: 12) {
                             if ann.kind == .bookmark {
                                 Image(systemName: "bookmark.fill")
                                     .font(.system(size: 13, weight: .bold))
@@ -403,45 +462,45 @@ struct MobileEbookDetailView: View {
                                     .fill(ann.highlightColor.swiftUIColor)
                                     .frame(width: 4)
                             }
-                            VStack(alignment: .leading, spacing: 3) {
+                            VStack(alignment: .leading, spacing: 4) {
                                 if let ch = ann.chapterTitle, !ch.isEmpty {
                                     Text(ch.uppercased())
-                                        .font(.inter(9.5, .heavy)).tracking(0.6)
-                                        .foregroundStyle(.white.opacity(0.50))
+                                        .font(.inter(10, .heavy)).tracking(0.6)
+                                        .foregroundStyle(LineupPresentationStyle.secondary)
                                 }
                                 Text(ann.selectedText.isEmpty ? "Saved Bookmark" : "“\(ann.selectedText)”")
                                     .font(.inter(13.5, .medium))
-                                    .foregroundStyle(.white.opacity(0.90))
+                                    .foregroundStyle(LineupPresentationStyle.text)
                                     .lineLimit(2)
+                                    .multilineTextAlignment(.leading)
                                 if !ann.note.isEmpty {
                                     Text(ann.note)
                                         .font(.inter(12, .semibold))
                                         .foregroundStyle(ann.highlightColor.swiftUIColor)
                                         .lineLimit(2)
+                                        .multilineTextAlignment(.leading)
                                 }
                             }
                             Spacer()
                             Image(systemName: "chevron.right")
                                 .font(.system(size: 11, weight: .bold))
-                                .foregroundStyle(.white.opacity(0.32))
+                                .foregroundStyle(LineupPresentationStyle.secondary.opacity(0.6))
                                 .padding(.top, 4)
                         }
-                        .padding(12)
-                        .background(LineupPanelStyle.fill, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous)
-                            .strokeBorder(Color.white.opacity(0.08), lineWidth: 0.8))
+                        .padding(14)
+                        .lineupPresentationSurface(RoundedRectangle(cornerRadius: 16, style: .continuous))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(MobileCardButtonStyle())
                 }
             }
         }
     }
 
     private func relatedRail(title: String, books: [SiloAudiobookRelatedBook], showSeriesIndex: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 11) {
-            sectionTitle(title.uppercased())
+        VStack(alignment: .leading, spacing: 12) {
+            sectionHeader(title.uppercased())
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(alignment: .top, spacing: 12) {
+                HStack(alignment: .top, spacing: 14) {
                     ForEach(books) { entry in
                         let isCurrent = entry.contentID == item.id
                         Button {
@@ -454,80 +513,65 @@ struct MobileEbookDetailView: View {
                                 productionYear: entry.year,
                                 primaryImageAspectRatio: 2 / 3,
                                 childCount: nil,
-                                indexNumber: entry.seriesIndex,
                                 posterURL: entry.posterURL?.absoluteString,
-                                serverID: serverContext?.profile.id
+                                serverID: serverContext?.profile.id ?? item.serverID
                             )
                         } label: {
-                            VStack(alignment: .leading, spacing: 6) {
-                                ZStack(alignment: .topLeading) {
-                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                        .fill(LineupPanelStyle.fill)
-                                    if let url = entry.posterURL {
-                                        Color.clear
-                                            .overlay {
-                                                AsyncImage(url: url) { phase in
-                                                    if case .success(let image) = phase {
-                                                        image.resizable().scaledToFill()
-                                                    } else {
-                                                        Image(systemName: "book.closed.fill")
-                                                            .foregroundStyle(.white.opacity(0.28))
-                                                    }
-                                                }
-                                            }
-                                            .clipped()
-                                    } else {
-                                        Image(systemName: "book.closed.fill")
-                                            .foregroundStyle(.white.opacity(0.28))
+                            VStack(alignment: .leading, spacing: 7) {
+                                MobileAudiobookCoverImage(url: entry.posterURL, pixels: 360, fallbackSymbol: "book.closed.fill")
+                                    .frame(width: 112, height: 168)
+                                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                            .strokeBorder(isCurrent ? LineupStyle.highlight : Color.white.opacity(0.11),
+                                                          lineWidth: isCurrent ? 1.8 : 0.8)
+                                    )
+                                    .overlay(alignment: .topLeading) {
+                                        if showSeriesIndex, let idx = entry.seriesIndex {
+                                            Text("#\(idx)")
+                                                .font(.interDigits(10, .heavy))
+                                                .foregroundStyle(.white)
+                                                .padding(.horizontal, 7).padding(.vertical, 3)
+                                                .background(Color.black.opacity(0.75), in: Capsule())
+                                                .padding(7)
+                                        }
                                     }
-                                    if showSeriesIndex, let num = entry.seriesIndex {
-                                        Text("#\(num)")
-                                            .font(.interDigits(10, .heavy))
-                                            .foregroundStyle(.white)
-                                            .padding(.horizontal, 7).padding(.vertical, 3)
-                                            .background(Color.black.opacity(0.68), in: Capsule())
-                                            .padding(6)
-                                    }
-                                }
-                                .frame(width: 104, height: 156)
-                                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                        .strokeBorder(isCurrent ? LineupStyle.highlight : Color.white.opacity(0.12),
-                                                      lineWidth: isCurrent ? 2 : 0.8)
-                                )
 
                                 Text(entry.title)
-                                    .font(.inter(12, isCurrent ? .bold : .semibold))
-                                    .foregroundStyle(isCurrent ? LineupStyle.highlight : .white.opacity(0.90))
+                                    .font(.inter(12.5, .semibold))
+                                    .foregroundStyle(isCurrent ? LineupStyle.highlight : Color.white.opacity(0.92))
                                     .lineLimit(2)
-                                    .frame(width: 104, alignment: .leading)
+                                    .multilineTextAlignment(.leading)
+
+                                if let year = entry.year {
+                                    Text(String(year))
+                                        .font(.interDigits(11, .medium))
+                                        .foregroundStyle(LineupPresentationStyle.secondary)
+                                }
                             }
+                            .frame(width: 112, alignment: .leading)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(MobileCardButtonStyle())
                     }
                 }
             }
         }
     }
 
-    private func errorCard(_ message: String) -> some View {
-        HStack(spacing: 10) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .foregroundStyle(Color.orange)
-            Text(message)
-                .font(.inter(13, .medium))
-                .foregroundStyle(.white.opacity(0.84))
-        }
-        .padding(13)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+    private func sectionHeader(_ title: String) -> some View {
+        Text(title)
+            .font(.inter(11.5, .heavy))
+            .tracking(1.0)
+            .foregroundStyle(LineupPresentationStyle.secondary)
     }
 
-    private func sectionTitle(_ text: String) -> some View {
-        Text(text)
-            .font(.inter(11, .heavy)).tracking(0.9)
-            .foregroundStyle(.white.opacity(0.50))
+    /// Converts "Kahneman, Daniel" into "Daniel Kahneman" when Silo returns Calibre-style inverted names.
+    private static func cleanAuthorName(_ raw: String) -> String {
+        let parts = raw.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+        if parts.count == 2, !parts[0].contains(" "), !parts[1].isEmpty {
+            return "\(parts[1]) \(parts[0])"
+        }
+        return raw
     }
 
     // MARK: - Data Loading & Actions
@@ -579,6 +623,21 @@ struct MobileEbookDetailView: View {
                 try await ctx.client.setFavorite(userID: "", itemID: item.id, isFavorite: next)
             } catch {
                 isFavorite = !next
+            }
+        }
+    }
+
+    private func togglePlayed() {
+        guard let ctx = serverContext else { return }
+        let next = !isPlayed
+        isPlayed = next
+        savingState = true
+        Task {
+            defer { savingState = false }
+            do {
+                try await ctx.client.setPlayed(userID: "", itemID: item.id, isPlayed: next)
+            } catch {
+                isPlayed = !next
             }
         }
     }
