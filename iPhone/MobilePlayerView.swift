@@ -450,6 +450,13 @@ struct MobilePlayerView: View {
                 LineupGlassGroup(spacing: 10) {
                     HStack(spacing: 10) {
                         if isLive, controller.error == nil, !controller.loading { statusBadge }
+                        if MobileTVRemoteClient.shared.isAvailable,
+                           controller.error == nil,
+                           let streamURL = MobileActivePlayback.shared.current?.url ?? urls.first {
+                            control("tv.and.hifispeaker.fill", label: "Send to Apple TV") {
+                                sendToAppleTV(url: streamURL)
+                            }
+                        }
                         let landscape = verticalSizeClass == .compact
                         control(landscape ? "rotate.left" : "rotate.right",
                                 label: landscape ? "Switch to portrait" : "Switch to landscape") {
@@ -721,6 +728,23 @@ struct MobilePlayerView: View {
         controller.finishScrubbing(resume: false)
         controller.freezePictureForExit()
         dismiss()
+    }
+
+    private func sendToAppleTV(url: URL) {
+        let currentPos = isLive ? 0 : max(0, controller.progress?.position ?? lastReportedPosition)
+        let session = MobileActivePlayback.shared.current ?? MobileActivePlaybackSession(
+            id: UUID(),
+            title: synopsis?.heading.flatMap { $0.isEmpty ? nil : $0 } ?? name,
+            subtitle: synopsis?.detail,
+            url: url,
+            isLive: isLive,
+            position: { currentPos },
+            pause: {
+                if controller.isPlaying { controller.toggle() }
+            }
+        )
+        MobileTVRemoteClient.shared.handoffFromPlayer(session, presentAfterDismiss: true)
+        exit()
     }
 
     /// A round glass button that gives under a finger, as the system's own

@@ -312,40 +312,24 @@ struct PlaybackOptionsPanel: View {
                 .padding(.trailing, headerCloseTrailingPadding)
         }
         #else
-        VStack(spacing: 6) {
-            HStack(spacing: 10) {
-                Image(systemName: tab.symbol)
-                    .font(.system(size: 14, weight: .bold, design: .rounded))
-                    .foregroundStyle(LineupStyle.highlight)
-                    .frame(width: 30, height: 30)
-                    .background(LineupStyle.highlight.opacity(0.16), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 9, style: .continuous)
-                            .strokeBorder(LineupStyle.highlight.opacity(0.32), lineWidth: 0.75)
-                    )
-                Text(tab.rawValue)
-                    .font(.inter(18, .heavy))
-                    .foregroundStyle(.white)
-                Spacer(minLength: 8)
-                closeButton
-            }
-            .padding(.horizontal, 14)
-            .padding(.top, verticalSizeClass == .compact ? 6 : -8)
-
+        HStack(spacing: 6) {
             // Every available tab sits side-by-side at once so nothing is hidden
             // off-screen behind an invisible horizontal scroll.
-            HStack(spacing: 3) {
+            HStack(spacing: 2) {
                 ForEach(tabs) { item in iOSTabButton(item) }
             }
-            .padding(4)
-            .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .padding(3.5)
+            .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 15, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                RoundedRectangle(cornerRadius: 15, style: .continuous)
                     .strokeBorder(Color.white.opacity(0.09), lineWidth: 0.85)
             )
-            .padding(.horizontal, 12)
-            .padding(.bottom, 8)
+
+            closeButton
         }
+        .padding(.horizontal, 12)
+        .padding(.top, verticalSizeClass == .compact ? 6 : -8)
+        .padding(.bottom, 8)
         .contentShape(Rectangle())
         .gesture(iOSDismissDragGesture)
         #endif
@@ -413,7 +397,7 @@ struct PlaybackOptionsPanel: View {
         let isFocused = focus == .close
         #else
         let visualSize: CGFloat = 30
-        let hitWidth: CGFloat = 40
+        let hitWidth: CGFloat = 34
         let hitHeight: CGFloat = 34
         let iconSize: CGFloat = 12.5
         let isFocused = false

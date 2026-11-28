@@ -20,15 +20,44 @@ final class MobileActivePlayback {
     static let shared = MobileActivePlayback()
 
     private(set) var current: MobileActivePlaybackSession?
+    private(set) var recent: MobileActivePlaybackSession?
+    private(set) var recentAt: Date?
+
+    private static let recentTTL: TimeInterval = 600
 
     private init() {}
 
+    var isCurrentlyPlaying: Bool { current != nil }
+
+    /// Active playback if a player is currently open on iPhone, or the most recent
+    /// title watched within the last 10 minutes so "Send to TV" stays within reach.
+    var availableForHandoff: MobileActivePlaybackSession? {
+        if let current { return current }
+        guard let recent, let recentAt, Date().timeIntervalSince(recentAt) <= Self.recentTTL else {
+            return nil
+        }
+        return recent
+    }
+
     func register(_ session: MobileActivePlaybackSession) {
         current = session
+        recent = session
+        recentAt = Date()
     }
 
     func clear(id: UUID) {
-        if current?.id == id {
+        if let existing = current, existing.id == id {
+            let capturedPos = existing.isLive ? 0 : max(0, existing.position())
+            recent = MobileActivePlaybackSession(
+                id: existing.id,
+                title: existing.title,
+                subtitle: existing.subtitle,
+                url: existing.url,
+                isLive: existing.isLive,
+                position: { capturedPos },
+                pause: {}
+            )
+            recentAt = Date()
             current = nil
         }
     }
@@ -58,6 +87,7 @@ final class MobileTVRemoteClient {
     private(set) var discoveredTVs: [DiscoveredAppleTV] = []
     var selectedTVID: String?
     private(set) var tvState: TVRemoteState?
+    private(set) var tvStateReceivedAt = Date()
     private(set) var isConnected = false
     private(set) var isConnecting = false
     private(set) var statusNote: String?
@@ -67,7 +97,7 @@ final class MobileTVRemoteClient {
             guard isPresented != oldValue else { return }
             if isPresented {
                 connectIfNeeded()
-            } else {
+            } else if pendingHandoff == nil {
                 disconnect()
             }
         }
@@ -87,6 +117,7 @@ final class MobileTVRemoteClient {
     @ObservationIgnored private var connection: NWConnection?
     @ObservationIgnored private var connectionID = UUID()
     @ObservationIgnored private var reconnectTask: Task<Void, Never>?
+    @ObservationIgnored private var pendingHandoff: MobileActivePlaybackSession?
     @ObservationIgnored private var isForeground = false
 
     private init() {}
@@ -129,15 +160,43 @@ final class MobileTVRemoteClient {
 
     func sendHandoff(_ session: MobileActivePlaybackSession) {
         let pos = session.isLive ? 0 : max(0, session.position())
-        send(.handoff(
+        let frozen = MobileActivePlaybackSession(
+            id: session.id,
             title: session.title,
             subtitle: session.subtitle,
-            url: session.url.absoluteString,
+            url: session.url,
             isLive: session.isLive,
-            position: pos
-        ))
+            position: { pos },
+            pause: {}
+        )
         session.pause()
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        guard isConnected else {
+            pendingHandoff = frozen
+            connectIfNeeded()
+            return
+        }
+        send(.handoff(
+            title: frozen.title,
+            subtitle: frozen.subtitle,
+            url: frozen.url.absoluteString,
+            isLive: frozen.isLive,
+            position: pos
+        ), haptic: nil)
+    }
+
+    /// Sends active iPhone playback directly from the video player to Apple TV,
+    /// connecting immediately and opening the Remote sheet once the player closes.
+    func handoffFromPlayer(_ session: MobileActivePlaybackSession, presentAfterDismiss: Bool = true) {
+        sendHandoff(session)
+        if presentAfterDismiss {
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(360))
+                self?.isPresented = true
+            }
+        } else {
+            isPresented = true
+        }
     }
 
     private func startBrowsing() {
@@ -190,7 +249,7 @@ final class MobileTVRemoteClient {
     }
 
     func connectIfNeeded() {
-        guard isForeground, isPresented, let tv = selectedTV else { return }
+        guard isForeground, (isPresented || pendingHandoff != nil), let tv = selectedTV else { return }
         guard connection == nil else { return }
         reconnectTask?.cancel()
         reconnectTask = nil
@@ -212,6 +271,10 @@ final class MobileTVRemoteClient {
                     self.isConnecting = false
                     self.isConnected = true
                     self.statusNote = nil
+                    if let pending = self.pendingHandoff {
+                        self.pendingHandoff = nil
+                        self.sendHandoff(pending)
+                    }
                     self.receiveLoop(id: id, connection: conn)
                 case .failed:
                     self.handleDisconnect()
@@ -236,6 +299,7 @@ final class MobileTVRemoteClient {
                 switch result {
                 case .success(let state):
                     self.tvState = state
+                    self.tvStateReceivedAt = Date()
                     self.receiveLoop(id: id, connection: connection)
                 case .failure(let error):
                     if let wireError = error as? TVRemoteWireError, wireError == .decodeFailed {
