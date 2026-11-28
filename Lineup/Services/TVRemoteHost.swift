@@ -24,6 +24,7 @@ struct TVRemotePlayerSnapshot: Equatable {
     let isMuted: Bool
     let title: String
     let subtitle: String?
+    var artworkURL: String? = nil
     let elapsed: Double
     let duration: Double
     let engine: TVPlaybackEngine
@@ -183,6 +184,7 @@ final class TVRemoteHost {
             || old?.isMuted != snapshot.isMuted
             || old?.title != snapshot.title
             || old?.subtitle != snapshot.subtitle
+            || old?.artworkURL != snapshot.artworkURL
             || old?.engine != snapshot.engine
             || old?.statsAvailable != snapshot.statsAvailable
             || old?.statsShown != snapshot.statsShown
@@ -213,6 +215,7 @@ final class TVRemoteHost {
                 isMuted: snap.isMuted,
                 title: snap.title,
                 subtitle: snap.subtitle,
+                artworkURL: snap.artworkURL,
                 elapsed: snap.elapsed,
                 duration: snap.duration,
                 engine: snap.engine.rawValue,

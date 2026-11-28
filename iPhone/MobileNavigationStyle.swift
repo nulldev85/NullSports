@@ -4,8 +4,8 @@ import UIKit
 enum MobileNavigationStyle {
     /// Device-local: this choice changes only the iPhone's bottom tab bar.
     static let glassKey = "lineup.appearance.navigationGlass"
-    static let transitionDuration: TimeInterval = 0.36
-    static let transitionAnimation = Animation.smooth(duration: transitionDuration)
+    static let transitionDuration: TimeInterval = 0.42
+    static let transitionAnimation = Animation.spring(response: 0.40, dampingFraction: 0.86)
 
     static var supportsGlass: Bool {
         if #available(iOS 26.0, *) { return true }
@@ -98,8 +98,11 @@ struct MobileLineupNavigationBar: View {
     let activate: (MobileNavigationTab) -> Void
     @AppStorage(MobileNavigationOrder.storageKey) private var savedOrder = MobileNavigationOrder.defaultValue
     @ScaledMetric(relativeTo: .caption2) private var labelSize: CGFloat = 10
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var compactBloomSettled = false
 
     var body: some View {
+        let needsGlassBloom = liquidGlass && compact && !reduceMotion && !compactBloomSettled
         HStack(spacing: 0) {
             ForEach(compact ? [.sports] : MobileNavigationOrder.tabs(in: savedOrder)) { tab in
                 let selected = selection == tab.rawValue
@@ -137,10 +140,25 @@ struct MobileLineupNavigationBar: View {
         }
         .frame(width: compact ? MobileLineupNavigationLayout.itemHeight : nil)
         .padding(MobileLineupNavigationLayout.padding)
+        .clipShape(Capsule())
         .modifier(MobileNavigationSurface(liquidGlass: liquidGlass))
+        .scaleEffect(x: needsGlassBloom ? 1.30 : 1, y: needsGlassBloom ? 0.94 : 1, anchor: .leading)
         .background(MobileLineupNavigationBoundary(navigation: navigation).allowsHitTesting(false))
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, MobileLineupNavigationLayout.sideMargin)
+        .onAppear {
+            if liquidGlass && compact && !reduceMotion {
+                compactBloomSettled = false
+                withAnimation(MobileNavigationStyle.transitionAnimation) {
+                    compactBloomSettled = true
+                }
+            } else {
+                compactBloomSettled = true
+            }
+        }
+        .onChange(of: compact) { _, isNowCompact in
+            if !isNowCompact { compactBloomSettled = false }
+        }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Main navigation")
         .accessibilityIdentifier("lineup.navigation.custom")
@@ -492,18 +510,18 @@ private struct MobileNavigationChrome: ViewModifier {
             // Extend only the floating overlay into the bottom container area.
             // Page clearance still comes from the actual capsule boundary.
             .overlay(alignment: .bottom) {
-                ZStack {
+                ZStack(alignment: .bottom) {
                     if showCustomBar {
                         MobileLineupNavigationBar(selection: $selection, navigation: navigation,
                                                   compact: navigation.isCompact, liquidGlass: glass) { tab in
                             navigation.activate(tab) { selection = tab.rawValue }
                         }
-                        .padding(.bottom, MobileLineupNavigationLayout.bottomGap(safeAreaBottom: navigation.windowBottomInset))
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-                        .ignoresSafeArea(.container, edges: .bottom)
-                        .transition(reduceMotion ? .identity : .opacity.combined(with: .offset(y: 8)))
+                        .transition(reduceMotion ? .identity : .opacity)
                     }
                 }
+                .padding(.bottom, MobileLineupNavigationLayout.bottomGap(safeAreaBottom: navigation.windowBottomInset))
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                .ignoresSafeArea(.container, edges: .bottom)
                 // Keep the animation outside the conditional so the glass
                 // control also animates when it appears and disappears.
                 .animation(reduceMotion ? nil : MobileNavigationStyle.transitionAnimation, value: navigation.isCompact)
@@ -623,8 +641,33 @@ struct MobileTabBarAppearance: UIViewRepresentable {
         var scrollInteractionEnabled = true
         weak var navigation: MobileTabNavigation?
         private weak var bar: UITabBar?
+        private var barAlphaObservation: NSKeyValueObservation?
+        private var isApplyingVisibility = false
         private let style = MobileTabBarStyle()
         private var visibilityUpdateScheduled = false
+
+        deinit { barAlphaObservation?.invalidate() }
+
+        private func observeBarAlpha(_ bar: UITabBar) {
+            barAlphaObservation?.invalidate()
+            // On iOS 26/27 Liquid Glass, hitting the bottom of a List/ScrollView
+            // can trigger UIKit's scroll-edge pass and reset `tabBar.alpha` back
+            // to 1 while our compact Sports circle is shown, overlapping both bars.
+            // Re-enforce alpha = 0 whenever UIKit mutates it while hidden.
+            barAlphaObservation = bar.observe(\.alpha, options: [.new]) { [weak self, weak bar] _, change in
+                guard let newValue = change.newValue, newValue > 0.01 else { return }
+                Task { @MainActor [weak self, weak bar] in
+                    guard let self, let bar, !self.isApplyingVisibility,
+                          self.nativeBarShouldBeHidden, bar.alpha > 0.01 else { return }
+                    self.isApplyingVisibility = true
+                    bar.layer.removeAllAnimations()
+                    bar.alpha = 0
+                    bar.isUserInteractionEnabled = false
+                    bar.accessibilityElementsHidden = true
+                    self.isApplyingVisibility = false
+                }
+            }
+        }
 
         override func didMoveToWindow() {
             super.didMoveToWindow()
@@ -661,7 +704,12 @@ struct MobileTabBarAppearance: UIViewRepresentable {
             }
             // UIKit can replace its floating tab bar during a visibility
             // transition. Keep styling and visibility on the live instance.
-            if let current = navigation?.tabs?.tabBar { bar = current }
+            if let current = navigation?.tabs?.tabBar, current !== bar {
+                bar = current
+                observeBarAlpha(current)
+            } else if let bar, barAlphaObservation == nil {
+                observeBarAlpha(bar)
+            }
             guard let bar else { return }
             style.apply(to: bar, liquidGlass: usesNativeAppearance, clear: clearsBackground)
             requestNativeVisibilityUpdate()
@@ -684,21 +732,44 @@ struct MobileTabBarAppearance: UIViewRepresentable {
                     tabs.setTabBarHidden(hidesLayout,
                                          animated: self.animatesNativeVisibility && !UIAccessibility.isReduceMotionEnabled)
                 }
-                // Alpha changes presentation without releasing the native
-                // safe area. Hidden controls must also reject input and VoiceOver.
+                // Alpha & subtle leading contraction morph the Liquid Glass pill
+                // smoothly into the compact Sports circle without releasing the
+                // native safe-area layout reservation.
                 let bar = tabs.tabBar
                 bar.isUserInteractionEnabled = !self.nativeBarShouldBeHidden
                 bar.accessibilityElementsHidden = self.nativeBarShouldBeHidden
                 let opacity: CGFloat = self.nativeBarShouldBeHidden ? 0 : 1
-                if abs(bar.alpha - opacity) > 0.001 {
+                let shouldMorphTransform = self.keepsNativeBarLayout && !UIAccessibility.isReduceMotionEnabled
+                let shiftX = -max(36, bar.bounds.width * 0.24)
+                let targetTransform: CGAffineTransform = (self.nativeBarShouldBeHidden && shouldMorphTransform)
+                    ? CGAffineTransform(translationX: shiftX, y: 0).scaledBy(x: 0.48, y: 1.0)
+                    : .identity
+                let needsUpdate = abs(bar.alpha - opacity) > 0.001 || bar.transform != targetTransform
+                if needsUpdate {
+                    // UIView.animate runs its animations block synchronously, so
+                    // clear isApplyingVisibility right after the write rather than
+                    // waiting for the spring completion (leaving no blind window
+                    // for UIKit scroll-edge alpha resets).
+                    self.isApplyingVisibility = true
                     if self.animatesNativeVisibility && !UIAccessibility.isReduceMotionEnabled {
-                        UIView.animate(withDuration: MobileNavigationStyle.transitionDuration, delay: 0,
-                            options: [.beginFromCurrentState, .allowUserInteraction, .curveEaseInOut]) {
+                        UIView.animate(
+                            withDuration: MobileNavigationStyle.transitionDuration,
+                            delay: 0,
+                            usingSpringWithDamping: 0.88,
+                            initialSpringVelocity: 0.25,
+                            options: [.beginFromCurrentState, .allowUserInteraction]
+                        ) {
                             bar.alpha = opacity
+                            bar.transform = targetTransform
                         }
                     } else {
-                        UIView.performWithoutAnimation { bar.alpha = opacity }
+                        UIView.performWithoutAnimation {
+                            bar.layer.removeAllAnimations()
+                            bar.alpha = opacity
+                            bar.transform = targetTransform
+                        }
                     }
+                    self.isApplyingVisibility = false
                 }
                 self.navigation?.requestContentInsetsUpdate()
             }

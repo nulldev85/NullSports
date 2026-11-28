@@ -11,6 +11,7 @@ struct LineupApp: App {
     @State private var media = MediaLibrary()
     #if os(iOS)
     @State private var audiobookPlayer = MobileAudiobookPlayer.shared
+    @State private var siloDownloads = MobileSiloDownloadManager.shared
     #endif
     @StateObject private var cloud = CloudSettingsSync.shared
     @StateObject private var reminders = GameReminders.shared
@@ -68,6 +69,7 @@ struct LineupApp: App {
                 .environment(media)
                 #if os(iOS)
                 .environment(audiobookPlayer)
+                .environment(siloDownloads)
                 #endif
                 .environmentObject(reminders)
                 .environmentObject(cloud)
@@ -99,6 +101,9 @@ struct LineupApp: App {
                 .task(id: scenePhase) {
                     guard scenePhase == .active else { return }
                     await media.refreshServerProgress()
+                    #if os(iOS)
+                    await siloDownloads.reconcileAllServers(media: media)
+                    #endif
                     while !Task.isCancelled {
                         do { try await Task.sleep(for: .seconds(300)) } catch { return }
                         await media.refreshServerProgress()

@@ -138,6 +138,17 @@ struct XtreamClient {
         var result: [XtreamStream] = []
         result.reserveCapacity(streams.count)
 
+        // Track every (sourceID, categoryID) already explicitly emitted so editors
+        // that return both repeated stream objects AND full `category_ids` arrays
+        // do not create unintended double-copies.
+        var explicitCategoriesBySource: [Int: Set<String>] = [:]
+        for stream in streams {
+            if let cat = stream.categoryID, !cat.isEmpty {
+                explicitCategoriesBySource[stream.playbackStreamID, default: []].insert(cat)
+            }
+        }
+        var expandedCategoriesBySource: [Int: Set<String>] = explicitCategoriesBySource
+
         func nextDuplicateID(sourceID: Int, categoryID: String) -> Int {
             let key = "\(sourceID)|\(categoryID)"
             let occurrence = duplicateCounts[key, default: 0] + 1
@@ -162,8 +173,8 @@ struct XtreamClient {
                     tvArchive: stream.tvArchive, archiveDays: stream.archiveDays))
             }
             if let extras = stream.categoryIDs {
-                var seenCategories: Set<String> = primaryCategory.isEmpty ? [] : [primaryCategory]
-                for extraCategory in extras where !extraCategory.isEmpty && seenCategories.insert(extraCategory).inserted {
+                for extraCategory in extras where !extraCategory.isEmpty {
+                    guard expandedCategoriesBySource[sourceID, default: []].insert(extraCategory).inserted else { continue }
                     let copyID = nextDuplicateID(sourceID: sourceID, categoryID: extraCategory)
                     result.append(XtreamStream(num: stream.num, name: stream.name, streamType: stream.streamType,
                         streamID: copyID, streamIcon: stream.streamIcon, epgChannelID: stream.epgChannelID,

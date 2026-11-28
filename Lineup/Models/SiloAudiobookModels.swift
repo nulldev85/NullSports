@@ -47,14 +47,14 @@ struct SiloAudiobookGroup: Identifiable, Hashable, Sendable {
 }
 
 /// An author or narrator credited on an audiobook.
-struct SiloAudiobookPerson: Identifiable, Hashable, Sendable {
+struct SiloAudiobookPerson: Identifiable, Codable, Hashable, Sendable {
     let id: String
     let name: String
     let photoURL: URL?
 }
 
 /// Another audiobook referenced from a book's series, author, or similar rail.
-struct SiloAudiobookRelatedBook: Identifiable, Hashable, Sendable {
+struct SiloAudiobookRelatedBook: Identifiable, Codable, Hashable, Sendable {
     let contentID: String
     let title: String
     let year: Int?
@@ -80,13 +80,13 @@ struct SiloAudiobookRelatedBook: Identifiable, Hashable, Sendable {
 }
 
 /// The series an audiobook belongs to, with its books in reading order.
-struct SiloAudiobookSeries: Hashable, Sendable {
+struct SiloAudiobookSeries: Codable, Hashable, Sendable {
     let name: String
     let entries: [SiloAudiobookRelatedBook]
 }
 
 /// An alternate narration edition of the same audiobook work.
-struct SiloAudiobookNarration: Identifiable, Hashable, Sendable {
+struct SiloAudiobookNarration: Identifiable, Codable, Hashable, Sendable {
     let contentID: String
     let title: String
     let narrators: [String]
@@ -109,7 +109,7 @@ struct SiloAudiobookNarration: Identifiable, Hashable, Sendable {
 }
 
 /// One chapter mapped onto the audiobook's global (stitched) timeline.
-struct SiloAudiobookChapter: Identifiable, Hashable, Sendable {
+struct SiloAudiobookChapter: Identifiable, Codable, Hashable, Sendable {
     let index: Int
     let title: String
     let startSeconds: Double
@@ -123,7 +123,7 @@ struct SiloAudiobookChapter: Identifiable, Hashable, Sendable {
 }
 
 /// One playable audio file inside a single-file or multi-part audiobook.
-struct SiloAudiobookPart: Identifiable, Hashable, Sendable {
+struct SiloAudiobookPart: Identifiable, Codable, Hashable, Sendable {
     let index: Int
     let fileID: String
     let fileName: String?
@@ -138,7 +138,7 @@ struct SiloAudiobookPart: Identifiable, Hashable, Sendable {
 
     var id: String { "\(index):\(fileID)" }
 
-    struct RawChapter: Hashable, Sendable {
+    struct RawChapter: Codable, Hashable, Sendable {
         let index: Int
         let title: String
         let startSeconds: Double
@@ -148,7 +148,7 @@ struct SiloAudiobookPart: Identifiable, Hashable, Sendable {
 }
 
 /// Everything needed to display an audiobook's detail view and play it natively.
-struct SiloAudiobookDetail: Hashable, Sendable {
+struct SiloAudiobookDetail: Codable, Hashable, Sendable {
     let contentID: String
     let title: String
     let overview: String?

@@ -471,6 +471,7 @@ struct MediaItemCard: View {
                 }
             #if os(tvOS)
             Text(item.name).font(titleFont).lineLimit(2, reservesSpace: true)
+                .foregroundStyle(artworkIsFocused ? Color.white : Color.white.opacity(0.70))
                 .frame(maxWidth: .infinity, alignment: .center)
                 .multilineTextAlignment(.center)
             #else

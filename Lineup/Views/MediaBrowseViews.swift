@@ -172,7 +172,7 @@ struct MediaBrowseDestination: View {
             #if os(iOS)
             MobileAudiobookDetailView(item: item)
             #else
-            MediaDetailScreen(item: item)
+            TVAudiobookDetailView(item: item)
             #endif
         } else if item.hasDetailPage || item.isPlayable {
             MediaDetailScreen(item: item)

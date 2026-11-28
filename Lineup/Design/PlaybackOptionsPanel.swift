@@ -1,4 +1,7 @@
 import SwiftUI
+#if os(iOS)
+import UIKit
+#endif
 
 enum PlaybackOptionsTab: String, CaseIterable, Identifiable {
     case info = "Info", stats = "Stats", video = "Video", audio = "Audio"
@@ -46,6 +49,8 @@ struct PlaybackOptionsPanel: View {
     @State private var tab: PlaybackOptionsTab = .info
     #if os(iOS)
     @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Namespace private var iOSTabSelection
+    @State private var dragDismissOffset: CGFloat = 0
     #endif
     #if os(tvOS)
     private enum FocusTarget: Hashable {
@@ -59,7 +64,7 @@ struct PlaybackOptionsPanel: View {
         #if os(tvOS)
         30
         #else
-        24
+        28
         #endif
     }
 
@@ -67,7 +72,7 @@ struct PlaybackOptionsPanel: View {
         #if os(tvOS)
         20
         #else
-        16
+        18
         #endif
     }
 
@@ -91,15 +96,19 @@ struct PlaybackOptionsPanel: View {
         #if os(tvOS)
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         #else
-        let shape = UnevenRoundedRectangle(topLeadingRadius: 0, bottomLeadingRadius: cornerRadius,
-                                           bottomTrailingRadius: cornerRadius, topTrailingRadius: 0,
-                                           style: .continuous)
+        let shape = UnevenRoundedRectangle(
+            topLeadingRadius: 0,
+            bottomLeadingRadius: cornerRadius,
+            bottomTrailingRadius: cornerRadius,
+            topTrailingRadius: 0,
+            style: .continuous
+        )
         #endif
         VStack(alignment: .leading, spacing: 0) {
             header
                 .lineupFocusRegion()
             Rectangle()
-                .fill(Color.white.opacity(0.10))
+                .fill(Color.white.opacity(0.08))
                 .frame(height: 1)
             ScrollView {
                 if tab == .stats || tab == .info || tab == .chapters {
@@ -112,7 +121,27 @@ struct PlaybackOptionsPanel: View {
             .id(tab)
             .frame(maxHeight: panelHeight)
             .lineupFocusRegion()
+            #if os(iOS)
+            Rectangle()
+                .fill(Color.white.opacity(0.07))
+                .frame(height: 1)
+            HStack {
+                Spacer(minLength: 0)
+                Capsule()
+                    .fill(Color.white.opacity(0.26))
+                    .frame(width: 36, height: 4.5)
+                Spacer(minLength: 0)
+            }
+            .padding(.top, 5)
+            .padding(.bottom, 7)
+            .contentShape(Rectangle())
+            .gesture(iOSDismissDragGesture)
+            #endif
         }
+        #if os(iOS)
+        .frame(maxWidth: 640)
+        .frame(maxWidth: .infinity)
+        #endif
         .foregroundStyle(LineupStyle.mediaText)
         #if os(tvOS)
         .background {
@@ -142,15 +171,17 @@ struct PlaybackOptionsPanel: View {
         .background {
             ZStack {
                 shape.fill(.ultraThinMaterial)
-                shape.fill(Color(red: 0.055, green: 0.060, blue: 0.078).opacity(0.92))
+                shape.fill(LineupPresentationStyle.ground.opacity(0.90))
                 VStack(spacing: 0) {
-                    LinearGradient(colors: [Color.white.opacity(0.08), .clear],
-                                   startPoint: .top, endPoint: .bottom)
-                        .frame(height: 56)
+                    LinearGradient(
+                        colors: [LineupStyle.highlight.opacity(0.16), Color.white.opacity(0.04), .clear],
+                        startPoint: .top, endPoint: .bottom
+                    )
+                    .frame(height: 120)
                     Spacer(minLength: 0)
                 }
                 shape.strokeBorder(
-                    LinearGradient(colors: [Color.white.opacity(0.10), Color.white.opacity(0.20)],
+                    LinearGradient(colors: [Color.white.opacity(0.06), Color.white.opacity(0.18)],
                                    startPoint: .top, endPoint: .bottom),
                     lineWidth: 1
                 )
@@ -159,6 +190,7 @@ struct PlaybackOptionsPanel: View {
             .lineupShadow(.overlay)
             .ignoresSafeArea(edges: [.top, .horizontal])
         }
+        .offset(y: min(0, dragDismissOffset))
         #endif
         .environment(\.colorScheme, .dark)
         .animation(.spring(response: 0.24, dampingFraction: 0.84), value: tab)
@@ -263,7 +295,9 @@ struct PlaybackOptionsPanel: View {
     }
     #endif
 
+    @ViewBuilder
     private var header: some View {
+        #if os(tvOS)
         HStack(spacing: 12) {
             ScrollView(.horizontal) {
                 HStack(spacing: headerTabSpacing) {
@@ -277,7 +311,50 @@ struct PlaybackOptionsPanel: View {
             closeButton
                 .padding(.trailing, headerCloseTrailingPadding)
         }
+        #else
+        HStack(spacing: 6) {
+            // Every available tab sits side-by-side at once so nothing is hidden
+            // off-screen behind an invisible horizontal scroll.
+            HStack(spacing: 2) {
+                ForEach(tabs) { item in iOSTabButton(item) }
+            }
+            .padding(3.5)
+            .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 15, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.09), lineWidth: 0.85)
+            )
+
+            closeButton
+        }
+        .padding(.horizontal, 12)
+        .padding(.top, verticalSizeClass == .compact ? 6 : -8)
+        .padding(.bottom, 8)
+        .contentShape(Rectangle())
+        .gesture(iOSDismissDragGesture)
+        #endif
     }
+
+    #if os(iOS)
+    private var iOSDismissDragGesture: some Gesture {
+        DragGesture(minimumDistance: 12)
+            .onChanged { value in
+                if value.translation.height < 0 {
+                    dragDismissOffset = value.translation.height
+                }
+            }
+            .onEnded { value in
+                if value.translation.height < -70 || value.predictedEndTranslation.height < -140 {
+                    dragDismissOffset = 0
+                    close()
+                } else {
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+                        dragDismissOffset = 0
+                    }
+                }
+            }
+    }
+    #endif
 
     private var headerTabSpacing: CGFloat {
         #if os(tvOS)
@@ -314,13 +391,15 @@ struct PlaybackOptionsPanel: View {
     private var closeButton: some View {
         #if os(tvOS)
         let visualSize: CGFloat = 52
-        let hitSize: CGFloat = 56
+        let hitWidth: CGFloat = 56
+        let hitHeight: CGFloat = 56
         let iconSize: CGFloat = 20
         let isFocused = focus == .close
         #else
-        let visualSize: CGFloat = 32
-        let hitSize: CGFloat = 44
-        let iconSize: CGFloat = 13
+        let visualSize: CGFloat = 30
+        let hitWidth: CGFloat = 34
+        let hitHeight: CGFloat = 34
+        let iconSize: CGFloat = 12.5
         let isFocused = false
         #endif
         return Button(action: close) {
@@ -331,7 +410,7 @@ struct PlaybackOptionsPanel: View {
                 .background(isFocused ? Color.white.opacity(0.24) : Color.white.opacity(0.10), in: Circle())
                 .overlay(Circle().strokeBorder(isFocused ? Color.white.opacity(0.75) : Color.white.opacity(0.14),
                                                lineWidth: isFocused ? 2 : 1))
-                .frame(width: hitSize, height: hitSize)
+                .frame(width: hitWidth, height: hitHeight)
                 .contentShape(Circle())
             #if os(tvOS)
                 .scaleEffect(isFocused ? 1.08 : 1)
@@ -350,11 +429,51 @@ struct PlaybackOptionsPanel: View {
 
     private var panelHeight: CGFloat {
         #if os(iOS)
-        verticalSizeClass == .compact ? 175 : 232
+        verticalSizeClass == .compact ? 176 : 218
         #else
         460
         #endif
     }
+
+    #if os(iOS)
+    private func iOSTabButton(_ item: PlaybackOptionsTab) -> some View {
+        let selected = tab == item
+        return Button {
+            UISelectionFeedbackGenerator().selectionChanged()
+            withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+                tab = item
+            }
+        } label: {
+            VStack(spacing: 4) {
+                Image(systemName: item.symbol)
+                    .font(.system(size: 14.5, weight: .semibold, design: .rounded))
+                    .foregroundStyle(selected ? LineupStyle.highlight : Color.white.opacity(0.58))
+                Text(item.rawValue)
+                    .font(.inter(10, selected ? .bold : .semibold))
+                    .foregroundStyle(selected ? .white : Color.white.opacity(0.62))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.72)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 8)
+            .padding(.horizontal, 2)
+            .background {
+                if selected {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(LineupStyle.highlight.opacity(0.18))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .strokeBorder(LineupStyle.highlight.opacity(0.45), lineWidth: 1)
+                        )
+                        .matchedGeometryEffect(id: "iOSTabPill", in: iOSTabSelection)
+                }
+            }
+            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        }
+        .buttonStyle(PlaybackOptionsPressStyle(pressedScale: 0.94))
+        .accessibilityAddTraits(selected ? [.isSelected] : [])
+    }
+    #endif
 
     private func tabButton(_ item: PlaybackOptionsTab) -> some View {
         let selected = tab == item
@@ -646,8 +765,6 @@ struct PlaybackOptionsPanel: View {
         let hPad: CGFloat = 14
         let vPad: CGFloat = 9
         let minHeight: CGFloat = 42
-        let iconSize: CGFloat = 14
-        let iconFrame: CGFloat = 22
         let checkSize: CGFloat = 16
         let chevronSize: CGFloat = 12
         #endif
@@ -667,10 +784,21 @@ struct PlaybackOptionsPanel: View {
             let isToggle = row.style == .toggle || (row.action != nil && (row.detail == "On" || row.detail == "Off"))
             HStack(spacing: 14) {
                 if let symbol = row.symbol {
+                    #if os(tvOS)
                     Image(systemName: symbol)
                         .font(.system(size: iconSize, weight: .semibold, design: .rounded))
                         .foregroundStyle(row.selected || focused ? LineupStyle.highlight : Color.white.opacity(0.62))
                         .frame(width: iconFrame, alignment: .center)
+                    #else
+                    Image(systemName: symbol)
+                        .font(.system(size: 13, weight: .semibold, design: .rounded))
+                        .foregroundStyle(row.selected ? LineupStyle.highlight : Color.white.opacity(0.78))
+                        .frame(width: 28, height: 28)
+                        .background(
+                            row.selected ? LineupStyle.highlight.opacity(0.18) : Color.white.opacity(0.08),
+                            in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        )
+                    #endif
                 }
                 Text(row.title)
                     #if os(tvOS)

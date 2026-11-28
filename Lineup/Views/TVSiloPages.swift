@@ -11,12 +11,12 @@ struct TVSiloLibraryCard: View {
     var body: some View {
         if item.opensPage {
             TVSelectable(drawsFocusChrome: false, action: { open(item) }) {
-                MediaItemCard(item: item)
+                MediaItemCard(item: item, shape: item.isAudiobook ? .square : .poster)
                     .overlay { ServerLibraryBadgesOverlay(badges: badges) }
             }
-            .tvHoldMenu(item.name, symbol: "film") { leadingChoices() + media.tvCardChoices(for: item) }
+            .tvHoldMenu(item.name, symbol: item.isAudiobook ? "headphones" : "film") { leadingChoices() + media.tvCardChoices(for: item) }
         } else {
-            MediaPlayableCard(item: item, leadingTVChoices: leadingChoices)
+            MediaPlayableCard(item: item, shape: item.isAudiobook ? .square : .poster, leadingTVChoices: leadingChoices)
                 .overlay { ServerLibraryBadgesOverlay(badges: badges) }
         }
     }

@@ -148,6 +148,7 @@ struct TVRemoteState: Codable, Equatable, Sendable {
     var isMuted: Bool
     var title: String?
     var subtitle: String?
+    var artworkURL: String?
     var elapsed: Double
     var duration: Double
     var engine: String?
@@ -168,6 +169,7 @@ struct TVRemoteState: Codable, Equatable, Sendable {
         isMuted: Bool = false,
         title: String? = nil,
         subtitle: String? = nil,
+        artworkURL: String? = nil,
         elapsed: Double = 0,
         duration: Double = 0,
         engine: String? = nil,
@@ -187,6 +189,7 @@ struct TVRemoteState: Codable, Equatable, Sendable {
         self.isMuted = isMuted
         self.title = title
         self.subtitle = subtitle
+        self.artworkURL = artworkURL
         self.elapsed = elapsed
         self.duration = duration
         self.engine = engine

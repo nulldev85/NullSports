@@ -90,6 +90,14 @@ final class NavigationScrollTests: XCTestCase {
                 return usableBottom <= frame.minY + 1
             }
             XCTAssertEqual(scroll.contentOffset.y, 380, accuracy: 1, "Compacting must not jump the list")
+            if glass && MobileNavigationStyle.supportsGlass {
+                // Simulate iOS 26/27 Liquid Glass scroll-edge pass resetting tabBar.alpha
+                // back to 1 at the bottom of a page while compact navigation is active.
+                tabs.tabBar.alpha = 1
+                try await settle("Compact Liquid Glass must immediately suppress unexpected UIKit alpha resets") {
+                    tabs.tabBar.alpha < 0.01 && !tabs.tabBar.isUserInteractionEnabled
+                }
+            }
             XCTAssertTrue(tabs.selectedViewController === page)
             XCTAssertEqual(model.selection, MobileNavigationTab.library.rawValue)
             XCTAssertEqual(tabs.tabBar.items?.count, 5)

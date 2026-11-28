@@ -620,21 +620,152 @@ struct MobileLiveView: View {
         .frame(height: Self.mastheadHeight, alignment: .bottom)
     }
 
-    /// The sport on a pill, and My Teams beside it once there is anyone to
-    /// follow.
+    /// Horizontal one-tap Sport & League filter rail, keeping the exact 48pt
+    /// strip height so the inline preview player never shifts.
     private var leagueBar: some View {
-        HStack(spacing: 10) {
-            MobileLeagueMenuButton(league: league, isOpen: leagueMenuOpen) {
-                setLeagueMenu(!leagueMenuOpen)
+        let entries = leagueEntries()
+        let activeLeagues = entries
+            .compactMap { entry -> MobileLeagueMenu.Entry? in
+                guard entry.league != nil else { return nil }
+                return entry
             }
-            if league == .soccer { SoccerCompetitionFilter(selected: $soccerCompetition) }
-            Spacer(minLength: 0)
-            if !library.followedTeams.isEmpty { followedChip }
+            .sorted { lhs, rhs in
+                if (lhs.live > 0) != (rhs.live > 0) { return lhs.live > 0 }
+                if (lhs.games > 0) != (rhs.games > 0) { return lhs.games > 0 }
+                return false
+            }
+
+        return ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                sportRailPill(
+                    title: "All",
+                    symbol: "sportscourt.fill",
+                    league: nil,
+                    liveCount: entries.first?.live ?? 0,
+                    selected: league == nil
+                ) {
+                    league = nil
+                    soccerCompetition = nil
+                }
+
+                if !library.followedTeams.isEmpty {
+                    Button {
+                        onlyFollowed.toggle()
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: onlyFollowed ? "star.fill" : "star")
+                                .font(.system(size: 11.5, weight: .bold, design: .rounded))
+                                .foregroundStyle(onlyFollowed ? Color.black : Color(red: 1.0, green: 0.80, blue: 0.25))
+                            Text("My Teams")
+                                .font(.inter(12.5, .bold))
+                                .foregroundStyle(onlyFollowed ? Color.black : Color.white.opacity(0.88))
+                        }
+                        .padding(.horizontal, 12)
+                        .frame(height: 34)
+                        .background(
+                            onlyFollowed
+                                ? AnyShapeStyle(Color(red: 1.0, green: 0.82, blue: 0.28))
+                                : AnyShapeStyle(Color.white.opacity(0.075)),
+                            in: Capsule()
+                        )
+                        .overlay(
+                            Capsule().strokeBorder(
+                                onlyFollowed ? Color.clear : Color.white.opacity(0.11),
+                                lineWidth: 0.8
+                            )
+                        )
+                    }
+                    .buttonStyle(MobileCardButtonStyle())
+                    .accessibilityLabel("My teams")
+                    .accessibilityAddTraits(onlyFollowed ? .isSelected : [])
+                }
+
+                ForEach(activeLeagues, id: \.league) { entry in
+                    if let itemLeague = entry.league {
+                        sportRailPill(
+                            title: itemLeague.shortName,
+                            symbol: nil,
+                            league: itemLeague,
+                            liveCount: entry.live,
+                            selected: league == itemLeague
+                        ) {
+                            if league == itemLeague {
+                                league = nil
+                                soccerCompetition = nil
+                            } else {
+                                league = itemLeague
+                                if itemLeague != .soccer { soccerCompetition = nil }
+                            }
+                        }
+                    }
+                }
+
+                if league == .soccer {
+                    SoccerCompetitionFilter(selected: $soccerCompetition)
+                }
+
+                Button {
+                    choosingSports = true
+                } label: {
+                    Image(systemName: "slider.horizontal.3")
+                        .font(.system(size: 12.5, weight: .bold, design: .rounded))
+                        .foregroundStyle(Color.white.opacity(0.76))
+                        .frame(width: 34, height: 34)
+                        .background(Color.white.opacity(0.075), in: Circle())
+                        .overlay(Circle().strokeBorder(Color.white.opacity(0.11), lineWidth: 0.8))
+                }
+                .buttonStyle(MobileCardButtonStyle())
+                .accessibilityLabel("Choose Sports")
+            }
+            .padding(.horizontal, Self.inset)
         }
-        .padding(.horizontal, Self.inset)
         .frame(height: Self.leagueStripHeight)
         .sensoryFeedback(.selection, trigger: league)
         .sensoryFeedback(.selection, trigger: onlyFollowed)
+    }
+
+    private func sportRailPill(
+        title: String,
+        symbol: String?,
+        league itemLeague: SportsLeague?,
+        liveCount: Int,
+        selected: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                if let itemLeague {
+                    MobileLeagueLogo(league: itemLeague, size: 17)
+                } else if let symbol {
+                    Image(systemName: symbol)
+                        .font(.system(size: 11.5, weight: .bold, design: .rounded))
+                        .foregroundStyle(selected ? Color.black : LineupStyle.highlight)
+                }
+                Text(title)
+                    .font(.inter(12.5, selected ? .heavy : .semibold))
+                    .foregroundStyle(selected ? Color.black : Color.white.opacity(0.88))
+                    .lineLimit(1)
+                if liveCount > 0 {
+                    Circle()
+                        .fill(selected ? Color.black.opacity(0.70) : LineupStyle.liveDot)
+                        .frame(width: 6, height: 6)
+                }
+            }
+            .padding(.horizontal, 12)
+            .frame(height: 34)
+            .background(
+                selected ? Color.white : Color.white.opacity(0.075),
+                in: Capsule()
+            )
+            .overlay(
+                Capsule().strokeBorder(
+                    selected ? Color.clear : Color.white.opacity(0.11),
+                    lineWidth: 0.8
+                )
+            )
+        }
+        .buttonStyle(MobileCardButtonStyle())
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private func setLeagueMenu(_ open: Bool) {
@@ -693,21 +824,25 @@ struct MobileLiveView: View {
             }
         } header: {
             HStack(spacing: 8) {
-                Image(systemName: systemImage)
-                    .font(.system(size: 13, weight: .heavy, design: .rounded))
-                    .foregroundStyle(title == "On Air" ? LineupStyle.liveStatus
-                                                        : LineupPanelStyle.quiet.opacity(0.72))
+                Capsule()
+                    .fill(title == "On Air" ? LineupStyle.liveStatus : LineupStyle.highlight.opacity(0.78))
+                    .frame(width: 3.5, height: 14)
                 Text(title.uppercased())
-                    .font(.inter(13, .heavy)).tracking(0.65)
-                    .foregroundStyle(LineupStyle.text.opacity(0.74))
+                    .font(.inter(13, .heavy)).tracking(0.8)
+                    .foregroundStyle(Color.white.opacity(0.88))
                 Spacer(minLength: 6)
                 Text(detail.uppercased())
-                    .font(.inter(11, .heavy)).tracking(0.35)
+                    .font(.inter(10.5, .heavy)).tracking(0.5)
                     .foregroundStyle(title == "On Air" ? LineupStyle.liveStatus
-                                                        : LineupPanelStyle.quiet.opacity(0.72))
+                                                        : Color.white.opacity(0.56))
+                    .padding(.horizontal, 8.5).padding(.vertical, 3.5)
+                    .background(
+                        (title == "On Air" ? LineupStyle.liveStatus : Color.white).opacity(0.10),
+                        in: Capsule()
+                    )
             }
             .padding(.horizontal, Self.inset)
-            .padding(.bottom, 9)
+            .padding(.bottom, 10)
         }
     }
 
@@ -722,9 +857,17 @@ struct MobileLiveView: View {
     /// connection all remain the same objects throughout the transition.
     private func slateList(_ slate: Slate) -> some View {
         let featured = previewStream == nil
-            ? MobileFeaturedGamePicker.pick(from: slate.live, isFollowing: { library.isFollowing($0) })
+            ? MobileFeaturedGamePicker.pick(
+                from: slate.live,
+                upcoming: slate.days.first?.games ?? [],
+                isFollowing: { library.isFollowing($0) }
+            )
             : nil
         let remainingLive = featured.map { hero in slate.live.filter { $0.id != hero.id } } ?? slate.live
+        let remainingDays: [(day: Date, games: [SportsGame])] = slate.days.compactMap { day, dayGames in
+            let filtered = featured.map { hero in dayGames.filter { $0.id != hero.id } } ?? dayGames
+            return filtered.isEmpty ? nil : (day, filtered)
+        }
         return ScrollView {
             // A refresh of the channels is said in the pop-up at the top of the
             // screen, not in a line of its own above the games.
@@ -737,8 +880,8 @@ struct MobileLiveView: View {
                 if let featured {
                     featuredHero(featured)
                         .padding(.horizontal, Self.inset)
-                        .padding(.top, 2)
-                        .padding(.bottom, remainingLive.isEmpty ? LineupPanelStyle.gap : 14)
+                        .padding(.top, 4)
+                        .padding(.bottom, 16)
                 }
                 if !slate.mine.isEmpty {
                     let onNow = slate.mine.filter(\.isLive).count
@@ -750,7 +893,7 @@ struct MobileLiveView: View {
                     slateSection("On Air", systemImage: "dot.radiowaves.left.and.right",
                                detail: "\(slate.live.count) live", games: remainingLive)
                 }
-                ForEach(slate.days, id: \.day) { day, dayGames in
+                ForEach(remainingDays, id: \.day) { day, dayGames in
                     let today = Calendar.current.isDateInToday(day)
                     slateSection(today ? "Up Next" : day.formatted(.dateTime.weekday(.wide)),
                                systemImage: today ? "clock" : "calendar",
@@ -796,9 +939,13 @@ struct MobileLiveView: View {
             .lineupHoldMenu(game.matchupLine, symbol: "sportscourt", tint: LineupStyle.leagueColor(game.league), press: .well,
                             items: { gameMenuItems(game) },
                             onPresent: { menu in loadCatchUpOption(for: game, menu: menu) }) {
-                open(game)
+                if game.isUpcoming {
+                    upcomingGame = game
+                } else {
+                    open(game)
+                }
             }
-            .accessibilityHint("Watch featured game or choose a channel")
+            .accessibilityHint(game.isUpcoming ? "Open pregame details" : "Watch featured game or choose a channel")
     }
 
     private func finalsSection(_ games: [SportsGame], isStandalone: Bool) -> some View {
@@ -1295,142 +1442,245 @@ private struct MobileMatchupRow: View, Equatable {
     var body: some View {
         let awayColor = MobileTeamColor.readable(game.awayColor) ?? LineupStyle.leagueColor(game.league)
         let homeColor = MobileTeamColor.readable(game.homeColor) ?? awayColor
-        let shape = RoundedRectangle(cornerRadius: 15, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
 
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 8) {
-                if isEvent {
-                    VStack(alignment: .leading, spacing: 4) {
-                        // An event has no teams to show, so its league's
-                        // mark stands where their crests would: the tour on
-                        // a tennis tournament, UFC on a fight night.
-                        HStack(spacing: 9) {
-                            MobileLeagueLogo(league: game.isNFLRedZone ? .nfl : game.league, size: 28)
-                            Text(game.eventName ?? "")
-                                .font(.inter(.body, .semibold))
-                                .foregroundStyle(Color.white.opacity(isFinal ? 0.72 : 0.94))
-                                .lineLimit(2).multilineTextAlignment(.leading)
-                        }
+        VStack(spacing: 11) {
+            // Top Broadcast Meta Strip
+            HStack(spacing: 6) {
+                SportsMark(league: game.league, competition: game.competition, size: 16)
+                Text((game.competition?.name ?? game.league.shortName).uppercased())
+                    .font(.inter(10, .heavy)).tracking(0.75)
+                    .foregroundStyle(Color.white.opacity(0.68))
+                    .lineLimit(1)
+
+                if let crunchBadge {
+                    Text(crunchBadge.label)
+                        .font(.inter(8.5, .black)).tracking(0.55)
+                        .foregroundStyle(crunchBadge.tint)
+                        .padding(.horizontal, 6).padding(.vertical, 2)
+                        .background(crunchBadge.tint.opacity(0.20), in: Capsule())
+                        .overlay(Capsule().strokeBorder(crunchBadge.tint.opacity(0.48), lineWidth: 0.7))
+                }
+
+                if isWatching {
+                    HStack(spacing: 3.5) {
+                        Image(systemName: "speaker.wave.2.fill").font(.system(size: 8, weight: .bold))
+                        Text("WATCHING").font(.inter(8.5, .heavy)).tracking(0.45)
+                    }
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 7).padding(.vertical, 2.5)
+                    .background(LineupStyle.highlight.opacity(0.90), in: Capsule())
+                    .accessibilityHidden(true)
+                }
+
+                Spacer(minLength: 4)
+
+                if let network = game.leadNetwork {
+                    Text(network.uppercased())
+                        .font(.inter(9, .heavy)).tracking(0.45).lineLimit(1)
+                        .foregroundStyle(Color.white.opacity(0.80))
+                        .padding(.horizontal, 7).padding(.vertical, 2.5)
+                        .background(Color.black.opacity(0.32), in: Capsule())
+                        .overlay(Capsule().strokeBorder(Color.white.opacity(0.11), lineWidth: 0.6))
+                }
+
+                if game.isLive {
+                    HStack(spacing: 4) {
+                        MobileLiveDot()
+                        Text(game.status.isEmpty ? "LIVE" : game.status)
+                            .font(.inter(10, .heavy))
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(LineupStyle.liveStatus)
+                    .padding(.horizontal, 7.5).padding(.vertical, 2.5)
+                    .background(Color.black.opacity(0.38), in: Capsule())
+                    .overlay(Capsule().strokeBorder(LineupStyle.liveStatus.opacity(0.34), lineWidth: 0.7))
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("Live. \(game.status)")
+                } else if isFinal {
+                    Text(game.status.isEmpty ? "FINAL" : game.status.uppercased())
+                        .font(.inter(9.5, .heavy)).tracking(0.5)
+                        .foregroundStyle(Color.white.opacity(0.58))
+                        .padding(.horizontal, 7).padding(.vertical, 2.5)
+                        .background(Color.white.opacity(0.08), in: Capsule())
+                } else {
+                    Text(showsDay ? game.startLabel : game.start.formatted(.dateTime.hour().minute()))
+                        .font(.interDigits(10.5, .bold))
+                        .foregroundStyle(Color.white.opacity(0.88))
+                        .padding(.horizontal, 7.5).padding(.vertical, 2.5)
+                        .background(Color.black.opacity(0.30), in: Capsule())
+                }
+            }
+
+            // Head-to-Head Broadcast Arena (or Main Event Showcase)
+            if isEvent {
+                HStack(spacing: 12) {
+                    ZStack {
+                        Circle()
+                            .fill(
+                                RadialGradient(
+                                    colors: [awayColor.opacity(0.32), .clear],
+                                    center: .center,
+                                    startRadius: 2,
+                                    endRadius: 26
+                                )
+                            )
+                            .frame(width: 52, height: 52)
+                        MobileLeagueLogo(league: game.isNFLRedZone ? .nfl : game.league, size: 36)
+                    }
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(game.eventName ?? "")
+                            .font(.inter(15.5, .bold))
+                            .foregroundStyle(Color.white.opacity(isFinal ? 0.72 : 0.96))
+                            .lineLimit(2).multilineTextAlignment(.leading)
                         if let session = game.race?.title {
-                            Text(session).font(.inter(.caption, .bold))
-                                .foregroundStyle(LineupStyle.highlight.opacity(0.86))
+                            Text(session).font(.inter(11.5, .bold))
+                                .foregroundStyle(LineupStyle.highlight.opacity(0.92))
                         }
                         if let whereItIs { place(whereItIs) }
                     }
-                } else {
-                    if let competition = game.competition {
-                        Text(competition.name.uppercased()).font(.inter(10, .bold))
-                            .foregroundStyle(LineupStyle.secondary.opacity(0.72)).lineLimit(1)
+                    Spacer(minLength: 4)
+                    if !isFinal && !isWatching {
+                        Image(systemName: "play.fill")
+                            .font(.system(size: 10, weight: .bold, design: .rounded))
+                            .foregroundStyle(.white.opacity(game.isLive ? 0.92 : 0.62))
+                            .frame(width: 28, height: 28)
+                            .background(Color.white.opacity(game.isLive ? 0.16 : 0.08), in: Circle())
+                            .accessibilityHidden(true)
                     }
-                    team(game.awayTeam, logo: game.awayLogo, rank: game.awayRank,
-                         record: game.awayRecord, score: game.awayScore, isAway: true,
-                         leads: awayLeads, followed: awayFollowed)
-                    team(game.homeTeam, logo: game.homeLogo, rank: game.homeRank,
-                         record: game.homeRecord, score: game.homeScore, isAway: false,
-                         leads: homeLeads, followed: homeFollowed)
-                    if let whereItIs { place(whereItIs) }
-                    if let detail = game.soccer?.detail { place(detail) }
                 }
-            }.frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                HStack(alignment: .center, spacing: 6) {
+                    duelSide(
+                        name: game.awayTeam,
+                        logo: game.awayLogo,
+                        rank: game.awayRank,
+                        record: game.awayRecord,
+                        tint: awayColor,
+                        leads: awayLeads,
+                        followed: awayFollowed
+                    )
 
-            Rectangle()
-                .fill(Color.white.opacity(0.09))
-                .frame(width: 1)
-                .padding(.vertical, 2)
-
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 5) {
-                    SportsMark(league: game.league, competition: game.competition, size: 22)
-                    if let crunchBadge {
-                        Text(crunchBadge.label)
-                            .font(.inter(8.5, .heavy)).tracking(0.5)
-                            .foregroundStyle(crunchBadge.tint)
-                            .padding(.horizontal, 5).padding(.vertical, 2)
-                            .background(crunchBadge.tint.opacity(0.18), in: Capsule())
-                            .overlay(Capsule().strokeBorder(crunchBadge.tint.opacity(0.42), lineWidth: 0.7))
+                    VStack(spacing: 3) {
+                        if showsScores, let sets = game.tennis {
+                            TennisSetColumns(score: sets, isAway: true, size: 15)
+                            TennisSetColumns(score: sets, isAway: false, size: 15)
+                        } else if showsScores {
+                            HStack(spacing: 6) {
+                                Text(game.awayScore.isEmpty ? "0" : game.awayScore)
+                                    .font(.interDigits(26, awayLeads ? .black : .bold))
+                                    .foregroundStyle(awayLeads ? Color.white : Color.white.opacity(0.42))
+                                Text("–")
+                                    .font(.inter(14, .bold))
+                                    .foregroundStyle(Color.white.opacity(0.28))
+                                Text(game.homeScore.isEmpty ? "0" : game.homeScore)
+                                    .font(.interDigits(26, homeLeads ? .black : .bold))
+                                    .foregroundStyle(homeLeads ? Color.white : Color.white.opacity(0.42))
+                            }
+                            .minimumScaleFactor(0.75)
                             .lineLimit(1)
+                        } else {
+                            Text(game.sidesWord == "vs" ? "VS" : "@")
+                                .font(.inter(11.5, .black)).tracking(0.9)
+                                .foregroundStyle(Color.white.opacity(0.74))
+                                .frame(width: 30, height: 30)
+                                .background(Color.black.opacity(0.28), in: Circle())
+                                .overlay(Circle().strokeBorder(Color.white.opacity(0.14), lineWidth: 0.75))
+                        }
+
+                        if let detail = game.soccer?.detail ?? whereItIs {
+                            Text(detail)
+                                .font(.inter(9.5, .medium))
+                                .foregroundStyle(Color.white.opacity(0.52))
+                                .lineLimit(1)
+                                .frame(maxWidth: 96)
+                        }
                     }
+                    .fixedSize(horizontal: true, vertical: false)
+
+                    duelSide(
+                        name: game.homeTeam,
+                        logo: game.homeLogo,
+                        rank: game.homeRank,
+                        record: game.homeRecord,
+                        tint: homeColor,
+                        leads: homeLeads,
+                        followed: homeFollowed
+                    )
                 }
-                if game.isLive {
-                    HStack(alignment: .center, spacing: 5) {
-                        MobileLiveDot()
-                        Text(game.status.isEmpty ? "Live now" : game.status)
-                            .font(.inter(.caption, .semibold)).lineLimit(2)
-                    }
-                    .foregroundStyle(LineupStyle.liveStatus)
-                    .accessibilityElement(children: .ignore)
-                        .accessibilityLabel("Live. \(game.status)")
-                } else if isFinal {
-                    Text(game.status.isEmpty ? "FINAL" : game.status.uppercased())
-                        .font(.inter(11, .heavy)).tracking(0.4)
-                        .foregroundStyle(Color.white.opacity(0.62))
-                        .lineLimit(2)
-                } else {
-                    // A bare time only reads correctly under a heading that
-                    // names the day. My Teams has no such heading -- it is
-                    // sorted by what you can watch, not by date -- so the rows
-                    // there carry the day themselves.
-                    Text(showsDay ? game.startLabel
-                                  : game.start.formatted(.dateTime.hour().minute()))
-                        .font(.interDigits(.caption, .semibold))
-                        .foregroundStyle(Color.white.opacity(0.88))
-                }
-                if let network = game.leadNetwork {
-                    Text(network.uppercased())
-                        .font(.inter(9, .bold)).tracking(0.4).lineLimit(1)
-                        .foregroundStyle(Color.white.opacity(0.82))
-                        .padding(.horizontal, 6).padding(.vertical, 2.5)
-                        .background(Color.white.opacity(0.09), in: Capsule())
-                }
-                if isWatching {
-                    HStack(spacing: 4) {
-                        Image(systemName: "speaker.wave.2.fill").font(.system(size: 8, weight: .bold))
-                        Text("WATCHING").font(.inter(8, .heavy)).tracking(0.4)
-                    }
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 6).padding(.vertical, 3)
-                    .background(LineupStyle.highlight.opacity(0.88), in: Capsule())
-                    .padding(.top, 1)
-                    .accessibilityHidden(true)
-                } else if !isFinal {
-                    Image(systemName: "play.fill")
-                        .font(.system(size: 8.5, weight: .bold, design: .rounded))
-                        .foregroundStyle(game.isLive ? Color.white.opacity(0.92) : Color.white.opacity(0.58))
-                        .frame(width: 22, height: 22)
-                        .background(game.isLive ? Color.white.opacity(0.14) : Color.white.opacity(0.07), in: Circle())
-                        .padding(.top, 1)
-                        .accessibilityHidden(true)
-                }
-            }.frame(width: typeSize.isAccessibilitySize ? 104 : 84, alignment: .leading)
+            }
         }
-        .foregroundStyle(LineupStyle.text.opacity(0.86))
-        .fixedSize(horizontal: false, vertical: true)
-        // Keep a single rounded event tile, like each channel in Guide List,
-        // with the visual weight carried by the teams' own colors.
-        .padding(.horizontal, 14).padding(.vertical, 12)
-        .frame(minHeight: 78)
+        .foregroundStyle(LineupStyle.text.opacity(0.92))
+        .padding(.horizontal, 14).padding(.top, 11).padding(.bottom, 13)
         .background {
             ZStack {
-                shape.fill(Color(red: 0.08, green: 0.085, blue: 0.10).opacity(isFinal ? 0.78 : 0.86))
+                shape.fill(Color(red: 0.068, green: 0.072, blue: 0.090).opacity(isFinal ? 0.84 : 0.94))
+                // Signature dual team-color gradient colliding cleanly across the card
                 shape.fill(
                     LinearGradient(
-                        colors: [awayColor.opacity(isFinal ? 0.14 : 0.24), homeColor.opacity(isFinal ? 0.14 : 0.24)],
-                        startPoint: .leading, endPoint: .trailing
+                        colors: [awayColor.opacity(isFinal ? 0.16 : 0.30), homeColor.opacity(isFinal ? 0.16 : 0.30)],
+                        startPoint: .leading,
+                        endPoint: .trailing
                     )
                 )
+                // Ghosted corner watermark crests reusing the exact cached 38pt crest
+                // scaled up so there is zero extra image decode during scrolling.
+                if !isEvent {
+                    Color.clear
+                        .overlay {
+                            HStack {
+                                TeamBadge(url: game.awayLogo, fallback: "", size: 38, tight: true)
+                                    .scaleEffect(2.2)
+                                    .opacity(isFinal ? 0.045 : 0.08)
+                                    .offset(x: -14, y: 6)
+                                Spacer()
+                                TeamBadge(url: game.homeLogo, fallback: "", size: 38, tight: true)
+                                    .scaleEffect(2.2)
+                                    .opacity(isFinal ? 0.045 : 0.08)
+                                    .offset(x: 14, y: 6)
+                            }
+                        }
+                        .allowsHitTesting(false)
+                }
+                // Subtle top glass specular sheen
+                VStack(spacing: 0) {
+                    LinearGradient(colors: [Color.white.opacity(0.08), .clear],
+                                   startPoint: .top, endPoint: .bottom)
+                        .frame(height: 36)
+                    Spacer(minLength: 0)
+                }
+                // Split team-color lower-third accent ribbon
+                VStack(spacing: 0) {
+                    Spacer(minLength: 0)
+                    LinearGradient(
+                        stops: [
+                            .init(color: awayColor.opacity(isFinal ? 0.35 : 0.82), location: 0),
+                            .init(color: awayColor.opacity(isFinal ? 0.25 : 0.62), location: 0.46),
+                            .init(color: homeColor.opacity(isFinal ? 0.25 : 0.62), location: 0.54),
+                            .init(color: homeColor.opacity(isFinal ? 0.35 : 0.82), location: 1)
+                        ],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                    .frame(height: 2.5)
+                }
             }
+            .clipShape(shape)
         }
         .overlay(
             shape.strokeBorder(
-                isWatching ? LineupStyle.highlight.opacity(0.75) : Color.white.opacity(isFinal ? 0.05 : 0.08),
-                lineWidth: isWatching ? 1.5 : 1
+                isWatching
+                    ? AnyShapeStyle(LineupStyle.highlight.opacity(0.82))
+                    : AnyShapeStyle(LinearGradient(
+                        colors: [Color.white.opacity(isFinal ? 0.08 : 0.16), Color.white.opacity(0.04)],
+                        startPoint: .top, endPoint: .bottom
+                    )),
+                lineWidth: isWatching ? 1.5 : 0.9
             )
         )
         .contentShape(shape)
     }
 
-    /// One line, quiet, and only when there is something to say. The card
-    /// earns its look by not filling every gap that could hold a fact.
     private func place(_ text: String) -> some View {
         Text(text)
             .font(.inter(.caption2))
@@ -1438,47 +1688,58 @@ private struct MobileMatchupRow: View, Equatable {
             .lineLimit(1).truncationMode(.tail)
     }
 
-    private func team(_ name: String, logo: String, rank: Int?, record: String?, score: String,
-                      isAway: Bool, leads: Bool, followed: Bool) -> some View {
+    private func duelSide(
+        name: String,
+        logo: String,
+        rank: Int?,
+        record: String?,
+        tint: Color,
+        leads: Bool,
+        followed: Bool
+    ) -> some View {
         let nameStyle = showsScores
             ? (leads ? Color.white : Color.white.opacity(0.50))
-            : Color.white.opacity(0.92)
-        return HStack(spacing: 9) {
-            // The disc went first and the ring that replaced it goes now: both
-            // drew a circle around a mark that is not one. The badge lights
-            // its own shape instead.
-            TeamBadge(url: logo, fallback: String(name.prefix(3)).uppercased(), size: 28, tight: true)
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 4) {
-                    // A college team's Top 25 place, raised after its name.
-                    mobileRankedName(name, rank: rank, size: 15)
-                        .font(.inter(.subheadline, showsScores && leads ? .bold : .semibold))
-                        .foregroundStyle(nameStyle)
-                        .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
-                        .multilineTextAlignment(.leading)
-                    if followed {
-                        Image(systemName: "star.fill")
-                            .font(.system(size: 8.5, weight: .bold))
-                            .foregroundStyle(Color(red: 1.0, green: 0.80, blue: 0.25))
-                            .accessibilityHidden(true)
-                    }
-                }
-                if let record = record?.trimmingCharacters(in: .whitespacesAndNewlines), !record.isEmpty {
-                    // A tennis player's line holds their country, not a record.
-                    Text(record).font(.interDigits(.caption2))
-                        .foregroundStyle(LineupStyle.secondary.opacity(0.68))
-                        .accessibilityLabel(game.league.isTennis ? record : "Record: \(record)")
+            : Color.white.opacity(0.94)
+
+        return VStack(spacing: 5) {
+            ZStack {
+                Circle()
+                    .fill(
+                        RadialGradient(
+                            colors: [tint.opacity(isFinal ? 0.18 : 0.34), .clear],
+                            center: .center,
+                            startRadius: 2,
+                            endRadius: 26
+                        )
+                    )
+                    .frame(width: 50, height: 50)
+                TeamBadge(url: logo, fallback: String(name.prefix(3)).uppercased(), size: 38, tight: true)
+            }
+
+            HStack(spacing: 3) {
+                mobileRankedName(name, rank: rank, size: 12.5)
+                    .font(.inter(12.5, showsScores && leads ? .heavy : .semibold))
+                    .foregroundStyle(nameStyle)
+                    .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+                    .multilineTextAlignment(.center)
+                    .minimumScaleFactor(0.82)
+                if followed {
+                    Image(systemName: "star.fill")
+                        .font(.system(size: 8, weight: .bold))
+                        .foregroundStyle(Color(red: 1.0, green: 0.80, blue: 0.25))
+                        .accessibilityHidden(true)
                 }
             }
-            Spacer(minLength: 3)
-            if showsScores, let sets = game.tennis {
-                TennisSetColumns(score: sets, isAway: isAway, size: 17)
-            } else if showsScores {
-                Text(score)
-                    .font(.interDigits(.title3, leads ? .heavy : .semibold))
-                    .foregroundStyle(leads ? Color.white : Color.white.opacity(0.48))
+
+            if let record = record?.trimmingCharacters(in: .whitespacesAndNewlines), !record.isEmpty {
+                Text(record)
+                    .font(.interDigits(10, .medium))
+                    .foregroundStyle(Color.white.opacity(0.48))
+                    .lineLimit(1)
+                    .accessibilityLabel(game.league.isTennis ? record : "Record: \(record)")
             }
         }
+        .frame(maxWidth: .infinity)
     }
 }
 

@@ -488,17 +488,20 @@ struct MediaSourcePicker: View {
             let line = parts.compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "  ·  ")
             return line.isEmpty ? nil : line
         }
+        let art = media.backdropURL(for: item)?.absoluteString ?? media.imageURL(for: item)?.absoluteString
         if let series = item.seriesName, !series.isEmpty {
             return TVPlayerSynopsis(
                 title: series,
                 subtitle: facts([item.episodeCode, item.name]),
                 detail: facts([item.formattedAirDate.map { "Aired \($0)" }, item.formattedRuntime,
-                               item.officialRating]))
+                               item.officialRating]),
+                artworkURL: art)
         }
         return TVPlayerSynopsis(
             title: item.name,
             subtitle: facts([item.productionYear.map(String.init), item.formattedRuntime, item.officialRating]),
-            detail: item.overview)
+            detail: item.overview,
+            artworkURL: art)
     }
 
     /// The season playing, for the player's Episodes row: each episode on

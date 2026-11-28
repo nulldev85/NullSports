@@ -538,9 +538,9 @@ enum LineupStyle {
     /// app with the remote, the amount things jumped changed screen by screen.
     ///
     /// Cards, rows, posters and panels.
-    static let cardLift: CGFloat = 1.03
+    static let cardLift: CGFloat = 1.06
     /// Chips, labels, header buttons, player controls.
-    static let controlLift: CGFloat = 1.06
+    static let controlLift: CGFloat = 1.08
 
     static func leagueColor(_ league: SportsLeague) -> Color {
         let leagues = palette.leagues
@@ -586,7 +586,44 @@ extension View {
     func lineupFocusLayer<S: InsettableShape>(_ focused: Bool, in shape: S, edge: Bool = true,
                                               lifts: Bool = true) -> some View {
         #if os(tvOS)
-        modifier(LineupFocusLift(focused: focused, scales: lifts))
+        self
+            .overlay {
+                if focused {
+                    ZStack {
+                        // Subtle top gallery-glass sheen so focused art catches light
+                        // cleanly without washing out the poster underneath.
+                        shape.fill(
+                            LinearGradient(
+                                stops: [
+                                    .init(color: Color.white.opacity(0.14), location: 0),
+                                    .init(color: Color.white.opacity(0.03), location: 0.34),
+                                    .init(color: .clear, location: 0.62)
+                                ],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                        )
+                        if edge {
+                            shape.strokeBorder(
+                                LinearGradient(
+                                    colors: [
+                                        Color.white.opacity(0.96),
+                                        Color.white.opacity(0.74),
+                                        Color.white.opacity(0.46)
+                                    ],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                ),
+                                lineWidth: 3
+                            )
+                        }
+                    }
+                    .allowsHitTesting(false)
+                }
+            }
+            .shadow(color: focused && edge ? Color.white.opacity(0.22) : .clear,
+                    radius: focused && edge ? 12 : 0)
+            .modifier(LineupFocusLift(focused: focused, scales: lifts))
         #else
         overlay {
             if focused {
@@ -621,7 +658,7 @@ struct LineupFocusLift: ViewModifier {
     let focused: Bool
     var scales = true
 
-    static let scale: CGFloat = 1.05
+    static let scale: CGFloat = 1.06
 
     func body(content: Content) -> some View {
         if liftedByParent {
@@ -631,7 +668,7 @@ struct LineupFocusLift: ViewModifier {
                 .scaleEffect(focused && scales ? Self.scale : 1)
                 .lineupShadow(.lifted, on: focused)
                 .zIndex(focused ? 10 : 0)
-                .animation(.spring(response: 0.26, dampingFraction: 0.78), value: focused)
+                .animation(.spring(response: 0.24, dampingFraction: 0.78), value: focused)
         }
     }
 }
@@ -665,7 +702,7 @@ enum LineupDepth {
     var radius: CGFloat {
         switch self {
         case .resting, .restingQuiet: 12
-        case .lifted: 18
+        case .lifted: 26
         case .overlay, .overlayFromEdge: 28
         }
     }
@@ -673,7 +710,7 @@ enum LineupDepth {
     var offset: (x: CGFloat, y: CGFloat) {
         switch self {
         case .resting, .restingQuiet: (0, 6)
-        case .lifted: (0, 12)
+        case .lifted: (0, 16)
         case .overlay: (0, 16)
         case .overlayFromEdge: (10, 0)
         }
@@ -683,7 +720,7 @@ enum LineupDepth {
         switch self {
         case .resting: 0.38
         case .restingQuiet: 0.18
-        case .lifted: 0.55
+        case .lifted: 0.68
         case .overlay, .overlayFromEdge: 0.42
         }
     }
@@ -1065,11 +1102,39 @@ struct TVSelectable<Content: View>: View {
 
     var body: some View {
         let focusShape = RoundedRectangle(cornerRadius: fillRadius, style: .continuous)
-        // What is in here rises with this, and draws no frame of its own.
-        let _ = focusShape
         content
             .environment(\.lineupTVSelectableFocused, focused)
             .environment(\.lineupLiftedByParent, true)
+            .overlay {
+                if drawsFocusChrome && focused {
+                    ZStack {
+                        focusShape.fill(
+                            LinearGradient(
+                                stops: [
+                                    .init(color: Color.white.opacity(0.14), location: 0),
+                                    .init(color: Color.white.opacity(0.04), location: 0.45),
+                                    .init(color: .clear, location: 1)
+                                ],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                        )
+                        focusShape.strokeBorder(
+                            LinearGradient(
+                                colors: [
+                                    Color.white.opacity(0.95),
+                                    Color.white.opacity(0.72),
+                                    Color.white.opacity(0.44)
+                                ],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            ),
+                            lineWidth: 3
+                        )
+                    }
+                    .allowsHitTesting(false)
+                }
+            }
             .contentShape(Rectangle())
             .focusable()
             .focused($focused)
@@ -1078,12 +1143,9 @@ struct TVSelectable<Content: View>: View {
             .tvRemoteTrackFocus(focused, select: action)
             .onChange(of: focused) { _, value in onFocusChange?(value) }
             .onAppear { if requestInitialFocus { focused = true } }
-            // The cue lives here rather than in the content, because content
-            // reading @Environment(\.isFocused) cannot be relied on to see the
-            // focus this view owns -- and something wrapped in here would then
-            // show no feedback at all. A lift and a dark shadow say where you
-            // are without painting anything pale over the control.
             .scaleEffect(focused ? scale : 1)
+            .shadow(color: drawsFocusChrome && focused ? Color.white.opacity(0.20) : .clear,
+                    radius: drawsFocusChrome && focused ? 12 : 0)
             .lineupShadow(.lifted, on: focused)
             .zIndex(focused ? 10 : 0)
             .animation(.spring(response: 0.24, dampingFraction: 0.8), value: focused)

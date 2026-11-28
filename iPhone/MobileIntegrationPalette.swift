@@ -18,7 +18,14 @@ struct MobileIntegrationPalette {
         switch brand {
         case .jellyfin: return .init(colors: [Color(red: 170/255, green: 92/255, blue: 195/255), Color(red: 0, green: 164/255, blue: 220/255)])
         case .emby: return .init(colors: [Color(red: 82/255, green: 181/255, blue: 75/255), Color(red: 0.32, green: 0.71, blue: 0.29), .white])
-        case .silo: return .init(colors: [Color(red: 0.09, green: 0.31, blue: 1), Color(red: 0.91, green: 0.12, blue: 0.26), Color(red: 1, green: 0.52, blue: 0.08)])
+        case .silo: return .init(colors: [
+            Color(red: 0.09, green: 0.31, blue: 1),
+            Color(red: 0.09, green: 0.31, blue: 1),
+            Color(red: 0.09, green: 0.31, blue: 1),
+            Color(red: 0.11, green: 0.34, blue: 1),
+            Color(red: 0.91, green: 0.12, blue: 0.26),
+            Color(red: 1, green: 0.52, blue: 0.08)
+        ])
         }
     }
 }

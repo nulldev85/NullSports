@@ -28,6 +28,7 @@ struct MobilePlayerView: View {
     /// a name can say 4K about a 1080p file, so the decoded picture wins.
     var sourceQuality: String? = nil
     var sourceChapters: [PlaybackChapter] = []
+    var offlineSubtitles: [MobilePlaybackController.OfflineSubtitleTrack] = []
     @State private var playbackOptionsOpen = false
     @AppStorage("Lineup.player.autoPlayNext.v1") private var autoPlayNext = false
     private var chapters: [PlaybackChapter] {
@@ -264,7 +265,7 @@ struct MobilePlayerView: View {
     @ViewBuilder
     private var playbackOptionsOverlay: some View {
         if playbackOptionsOpen && !MobileScreenLock.shared.isLocked {
-            Color.black.opacity(0.38)
+            Color.black.opacity(0.46)
                 .ignoresSafeArea()
                 .contentShape(Rectangle())
                 .onTapGesture { closePlaybackOptions() }
@@ -285,6 +286,7 @@ struct MobilePlayerView: View {
         controller.remoteHandoffTitle = name
         controller.remoteHandoffSubtitle = synopsis?.heading ?? synopsis?.detail
         controller.configureSiloPlayback(nativeSiloPlayback)
+        controller.configureOfflineSubtitles(offlineSubtitles)
         controller.remembersTracks(forShow: isLive ? nil : trackMemoryShow)
         controller.start(urls: urls, initialPosition: isLive ? nil : initialPosition)
     }
@@ -448,6 +450,13 @@ struct MobilePlayerView: View {
                 LineupGlassGroup(spacing: 10) {
                     HStack(spacing: 10) {
                         if isLive, controller.error == nil, !controller.loading { statusBadge }
+                        if MobileTVRemoteClient.shared.isAvailable,
+                           controller.error == nil,
+                           let streamURL = MobileActivePlayback.shared.current?.url ?? urls.first {
+                            control("tv.and.hifispeaker.fill", label: "Send to Apple TV") {
+                                sendToAppleTV(url: streamURL)
+                            }
+                        }
                         let landscape = verticalSizeClass == .compact
                         control(landscape ? "rotate.left" : "rotate.right",
                                 label: landscape ? "Switch to portrait" : "Switch to landscape") {
@@ -719,6 +728,23 @@ struct MobilePlayerView: View {
         controller.finishScrubbing(resume: false)
         controller.freezePictureForExit()
         dismiss()
+    }
+
+    private func sendToAppleTV(url: URL) {
+        let currentPos = isLive ? 0 : max(0, controller.progress?.position ?? lastReportedPosition)
+        let session = MobileActivePlayback.shared.current ?? MobileActivePlaybackSession(
+            id: UUID(),
+            title: synopsis?.heading.flatMap { $0.isEmpty ? nil : $0 } ?? name,
+            subtitle: synopsis?.detail,
+            url: url,
+            isLive: isLive,
+            position: { currentPos },
+            pause: {
+                if controller.isPlaying { controller.toggle() }
+            }
+        )
+        MobileTVRemoteClient.shared.handoffFromPlayer(session, presentAfterDismiss: true)
+        exit()
     }
 
     /// A round glass button that gives under a finger, as the system's own

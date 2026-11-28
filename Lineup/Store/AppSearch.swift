@@ -2,9 +2,8 @@ import Foundation
 
 /// The sections of the Search tab.
 enum AppSearchCategory: String, CaseIterable, Identifiable, Sendable {
-    case movies, shows, live, vod
+    case movies, shows, live, vod, audiobooks
     #if os(iOS)
-    case audiobooks
     case collections
     #endif
 
@@ -14,7 +13,7 @@ enum AppSearchCategory: String, CaseIterable, Identifiable, Sendable {
         #if os(iOS)
         self == .movies || self == .shows || self == .vod || self == .audiobooks
         #else
-        self == .movies || self == .shows
+        self == .movies || self == .shows || self == .audiobooks
         #endif
     }
 
@@ -24,8 +23,8 @@ enum AppSearchCategory: String, CaseIterable, Identifiable, Sendable {
         case .shows: "Shows"
         case .live: "Live TV"
         case .vod: "VOD"
-        #if os(iOS)
         case .audiobooks: "Audiobooks"
+        #if os(iOS)
         case .collections: "Collections"
         #endif
         }
@@ -37,8 +36,8 @@ enum AppSearchCategory: String, CaseIterable, Identifiable, Sendable {
         case .shows: "tv"
         case .live: "dot.radiowaves.left.and.right"
         case .vod: "play.rectangle.on.rectangle"
-        #if os(iOS)
         case .audiobooks: "headphones"
+        #if os(iOS)
         case .collections: "rectangle.stack"
         #endif
         }
@@ -75,8 +74,8 @@ struct AppSearchHit: Identifiable, Sendable {
     var category: AppSearchCategory {
         switch kind {
         case .title(let item, _):
-            #if os(iOS)
             if item.isAudiobook { return .audiobooks }
+            #if os(iOS)
             if item.type == "Video" { return .vod }
             #endif
             return AppSearch.isShow(item) ? .shows : .movies
@@ -95,8 +94,8 @@ struct AppSearchResults: Sendable {
     var shows: [AppSearchHit] = []
     var live: [AppSearchHit] = []
     var vod: [AppSearchHit] = []
-    #if os(iOS)
     var audiobooks: [AppSearchHit] = []
+    #if os(iOS)
     var collections: [AppSearchHit] = []
     #endif
 
@@ -106,8 +105,8 @@ struct AppSearchResults: Sendable {
         case .shows: shows
         case .live: live
         case .vod: vod
-        #if os(iOS)
         case .audiobooks: audiobooks
+        #if os(iOS)
         case .collections: collections
         #endif
         }

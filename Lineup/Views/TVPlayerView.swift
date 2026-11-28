@@ -9,6 +9,7 @@ struct TVPlayerSynopsis {
     let title: String
     let subtitle: String?
     let detail: String?
+    var artworkURL: String? = nil
 }
 
 /// The episode after the one playing, offered in the player's last half
@@ -533,12 +534,16 @@ struct PlayerView: View {
     private var remotePlayerSnapshot: TVRemotePlayerSnapshot {
         let displayTitle = controller.activeChannelName ?? chosenTitle ?? synopsis?.title ?? title
         let displaySubtitle = channelProgram?.title ?? synopsis?.subtitle
+        let artwork = [synopsis?.artworkURL, currentChannel?.streamIcon, game?.homeLogo]
+            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .first(where: { !$0.isEmpty })
         return TVRemotePlayerSnapshot(
             isPlaying: controller.isPlaying,
             isLive: isLive,
             isMuted: controller.isMuted,
             title: displayTitle,
             subtitle: displaySubtitle,
+            artworkURL: artwork,
             elapsed: controller.elapsed,
             duration: controller.duration,
             engine: controller.engineKind,
@@ -784,6 +789,9 @@ struct PlayerView: View {
             }
         }
         .onAppear {
+            if TVAudiobookPlayer.shared.isPlaying {
+                TVAudiobookPlayer.shared.pause()
+            }
             if isLive, liveSessionToken == nil {
                 liveSessionToken = library.beginLivePlaybackSession()
             }

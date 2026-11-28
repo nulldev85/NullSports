@@ -243,7 +243,7 @@ struct MobileMenuRow: View {
             if item.isSelected {
                 Image(systemName: "checkmark")
                     .font(.system(size: 13, weight: .heavy, design: .rounded))
-                    .foregroundStyle(presentationTint ?? LineupStyle.highlight)
+                    .foregroundStyle(item.rowTintColors?.first ?? presentationTint ?? LineupStyle.highlight)
             }
             if item.children != nil {
                 Image(systemName: "chevron.right")

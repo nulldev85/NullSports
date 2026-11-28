@@ -126,4 +126,38 @@ final class PlaylistCompatibilityTests: XCTestCase {
             XCTAssertTrue(client.playbackURLs(for: copy).first?.absoluteString.hasSuffix("/500.m3u8") == true)
         }
     }
+
+    func testXtreamDuplicatePreferenceHandlesIntCategoryIDStringCategoryIDsAndAvoidsDoubleExpansion() throws {
+        let raw = #"""
+        [
+          {"num":"1","name":"ESPN","stream_type":"live","stream_id":"700","category_id":10,"category_ids":"10, 42"},
+          {"num":2,"name":"ESPN","stream_type":"live","stream_id":700,"category_id":42,"category_ids":[10, 42]}
+        ]
+        """#
+        let decoded = try JSONDecoder().decode([XtreamStream].self, from: Data(raw.utf8))
+        XCTAssertEqual(decoded.count, 2)
+        XCTAssertEqual(decoded[0].streamID, 700)
+        XCTAssertEqual(decoded[0].categoryID, "10")
+        XCTAssertEqual(decoded[0].categoryIDs, ["10", "42"])
+        let kept = XtreamClient.applyingDuplicatePreference(decoded, keepDuplicates: true)
+        XCTAssertEqual(kept.count, 2, "Explicit entries in both categories must not be double-expanded by category_ids")
+        XCTAssertEqual(Set(kept.map(\.id)).count, 2)
+        XCTAssertEqual(kept.map(\.categoryID), ["10", "42"])
+    }
+
+    func testM3UExtGrpFallbackWorksWithDuplicateChannels() throws {
+        let playlist = #"""
+        #EXTM3U
+        #EXTINF:-1 tvg-id="espn",ESPN
+        #EXTGRP:Custom Sports
+        https://example.test/live/900.ts
+        #EXTINF:-1 tvg-id="espn",ESPN Backup
+        #EXTGRP:My Favorites
+        https://example.test/live/900.ts
+        """#
+        let kept = try M3UPlaylist.parse(Data(playlist.utf8), keepDuplicates: true)
+        XCTAssertEqual(kept.streams.count, 2)
+        XCTAssertEqual(kept.categories.map(\.categoryName), ["Custom Sports", "My Favorites"])
+        XCTAssertEqual(Set(kept.streams.map(\.id)).count, 2)
+    }
 }

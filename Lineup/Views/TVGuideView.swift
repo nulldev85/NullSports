@@ -392,7 +392,7 @@ struct GuideView: View {
                             if guideViewMode == .tvGuide {
                                 GuideEPGLeadingFade(
                                     startX: GuideLayout.inset + layout.channelWidth,
-                                    width: min(248, max(168, layout.slotWidth * 0.92))
+                                    width: 34
                                 )
                             }
                         }
@@ -1996,10 +1996,8 @@ private struct GuideEPGLeadingFade: View {
         GeometryReader { bounds in
             LinearGradient(
                 stops: [
-                    .init(color: GuidePalette.background.opacity(0.96), location: 0),
-                    .init(color: GuidePalette.background.opacity(0.82), location: 0.2),
-                    .init(color: GuidePalette.background.opacity(0.54), location: 0.48),
-                    .init(color: GuidePalette.background.opacity(0.2), location: 0.78),
+                    .init(color: GuidePalette.background.opacity(0.68), location: 0),
+                    .init(color: GuidePalette.background.opacity(0.24), location: 0.38),
                     .init(color: .clear, location: 1)
                 ],
                 startPoint: .leading,
@@ -2267,6 +2265,7 @@ private struct GuideChannelRow: View, Equatable {
                         let focusID = GuideGridFocus(streamID: stream.id, programStart: program.start)
                         GuideProgramCell(program: program, empty: "", quality: quality, now: now, anchor: anchor, showsTime: width >= 110, onPlay: onPlay, onFocus: { onFocusProgram(program) }, gridFocus: gridFocus, focus: focus, focusID: focusID, onMove: { onMoveFocus($0, focusID) })
                             .frame(width: width, alignment: .leading)
+                            .clipped()
                             .offset(x: guideProgramX(program, anchor: anchor, layout: layout))
                     }
                 }
@@ -2403,7 +2402,7 @@ private struct GuideChannelListRow: View, Equatable {
         .background(GuidePalette.rail, in: shape)
         .clipShape(shape)
         .overlay(shape.strokeBorder(Color.white.opacity(0.045), lineWidth: 1))
-        .lineupFocusLayer(isFocused, in: shape)
+        .lineupFocusLayer(isFocused, in: shape, lifts: false)
         .contentShape(shape)
         .focusable().focused(gridFocus, equals: focusID).focusEffectDisabled()
         .tvSelectAction(onPlay)
@@ -2763,23 +2762,45 @@ private struct GuideProgramCell: View {
         GuideProgramFace(program: program, empty: empty, quality: quality, now: now, anchor: anchor,
                          showsTime: showsTime)
             .equatable()
-        // The programme the remote is on rises off the row, as everything
-        // focused in the app does; nothing is drawn round it.
+        // Keep the focused block strictly in its own slot bounds (no scale bounce)
+        // so all four rounded borders stay completely unclipped and never jank back
+        // into the channel rail when selected or unfocused.
         .background {
             if isFocused {
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(GuidePalette.raised)
+                ZStack {
+                    shape.fill(GuidePalette.raised)
+                    shape.fill(
+                        LinearGradient(
+                            stops: [
+                                .init(color: Color.white.opacity(0.14), location: 0),
+                                .init(color: Color.white.opacity(0.04), location: 0.45),
+                                .init(color: .clear, location: 1)
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+                }
             }
         }
         .overlay {
             if isFocused {
-                shape.strokeBorder(Color.white.opacity(0.65), lineWidth: 2)
+                shape.strokeBorder(
+                    LinearGradient(
+                        colors: [
+                            Color.white.opacity(0.95),
+                            Color.white.opacity(0.72),
+                            Color.white.opacity(0.46)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ),
+                    lineWidth: 2.5
+                )
             }
         }
-        .scaleEffect(isFocused ? 1.06 : 1)
-        .lineupShadow(.lifted, on: isFocused)
         .zIndex(isFocused ? 2 : 0)
-        .animation(.spring(response: 0.24, dampingFraction: 0.8), value: isFocused)
+        .animation(.easeOut(duration: 0.14), value: isFocused)
         .contentShape(Rectangle()).focusable().focused(gridFocus, equals: focusID).focusEffectDisabled().tvSelectAction(onPlay)
         .tvRemoteTrackFocus(isFocused, select: onPlay, move: onMove)
         .onMoveCommand { _ = onMove($0) }
@@ -2819,9 +2840,9 @@ private struct GuideProgramFace: View, Equatable {
                         .font(.inter(23, .semibold))
                         .foregroundStyle(GuidePalette.rowText)
                         .lineLimit(1)
-                    if program.isNew == true { GuideTinyBadge(title: "NEW") }
+                    if showsTime && program.isNew == true { GuideTinyBadge(title: "NEW") }
                 }
-                if showsTime || isOnNow {
+                if showsTime {
                     HStack(spacing: 8) {
                         if isOnNow {
                             GuideLiveDot(size: 8)
@@ -2829,21 +2850,19 @@ private struct GuideProgramFace: View, Equatable {
                                 .font(.inter(16, .semibold)).tracking(1.2)
                                 .foregroundStyle(LineupStyle.liveStatus)
                         }
-                        if showsTime {
-                            Text(guideTimeRange(program))
-                                .font(.interDigits(17, .medium))
-                                .foregroundStyle(GuidePalette.secondary)
-                                .lineLimit(1)
-                            if let quality { GuideTinyBadge(title: quality) }
-                        }
+                        Text(guideTimeRange(program))
+                            .font(.interDigits(17, .medium))
+                            .foregroundStyle(GuidePalette.secondary)
+                            .lineLimit(1)
+                        if let quality { GuideTinyBadge(title: quality) }
                     }
                 }
             } else {
                 Text(empty).font(.inter(20)).foregroundStyle(GuidePalette.channelText)
             }
         }
-        .padding(.horizontal, 14).padding(.top, 12).padding(.bottom, 10)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, showsTime ? 14 : 6).padding(.top, 12).padding(.bottom, 10)
+        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
         .frame(height: layout.rowHeight - 8, alignment: .topLeading)
         .background {
             ZStack(alignment: .leading) {
@@ -2855,10 +2874,9 @@ private struct GuideProgramFace: View, Equatable {
                             visibleStart: anchor,
                             pointsPerSecond: Double(layout.slotWidth) / 1800,
                             cellWidth: Double(geometry.size.width))
-                        // A low-contrast wash, not a second progress bar; its
-                        // edge still ends where the timeline says now is.
+                        // A subtle elapsed-time wash aligned with the live playhead.
                         Rectangle()
-                            .fill(GuidePalette.rowText.opacity(0.10))
+                            .fill(GuidePalette.rowText.opacity(0.07))
                             .frame(width: CGFloat(played), height: geometry.size.height)
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                     }
@@ -2866,6 +2884,7 @@ private struct GuideProgramFace: View, Equatable {
             }
             .clipShape(shape)
         }
+        .clipShape(shape)
     }
 }
 
