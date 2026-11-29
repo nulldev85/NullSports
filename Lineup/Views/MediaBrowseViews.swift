@@ -174,6 +174,12 @@ struct MediaBrowseDestination: View {
             #else
             TVAudiobookDetailView(item: item)
             #endif
+        } else if item.isEbook {
+            #if os(iOS)
+            MobileEbookDetailView(item: item)
+            #else
+            MediaDetailScreen(item: item)
+            #endif
         } else if item.hasDetailPage || item.isPlayable {
             MediaDetailScreen(item: item)
         } else {

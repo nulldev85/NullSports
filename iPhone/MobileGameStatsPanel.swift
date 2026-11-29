@@ -14,12 +14,14 @@ struct MobileGameStatsPanel: View {
     var onClose: (() -> Void)? = nil
 
     enum StatsSection: String, CaseIterable, Identifiable {
-        case plays = "Plays", box = "Box Score", leaders = "Leaders"
+        case plays = "Plays", box = "Team", players = "Players", leaders = "Leaders"
         case courts = "Courts", card = "Fight Card", positions = "Positions"
         var id: String { rawValue }
     }
     /// Nil until chosen: the first of the game's own.
     @State private var section: StatsSection?
+    @State private var scoringPlaysOnly = false
+    @State private var selectedHomePlayers = false
 
     /// What a game of this kind has to show, the one to open on first.
     /// Tennis has the scoreboard and the courts and nothing more: ESPN gives
@@ -27,10 +29,14 @@ struct MobileGameStatsPanel: View {
     /// games still sync it, from the sync sheet.
     private var sections: [StatsSection] {
         switch game.statsSource {
-        case .tennis?: [.courts]
-        case .card?: [.card, .plays]
-        case .race?: [.positions, .plays]
-        default: [.plays, .box, .leaders]
+        case .tennis?: return [.courts]
+        case .card?: return [.card, .plays]
+        case .race?: return [.positions, .plays]
+        default:
+            if let boxes = stats.reveal?.playerBoxes, !boxes.isEmpty {
+                return [.plays, .box, .players, .leaders]
+            }
+            return [.plays, .box, .leaders]
         }
     }
 
@@ -53,33 +59,43 @@ struct MobileGameStatsPanel: View {
                         summary(scrolls: false)
                     }
                     // Clear of the tab bar, so the last row can be read.
-                    .padding(.bottom, 90)
+                    .padding(.bottom, 100)
                 }
                 .scrollIndicators(.hidden)
             }
         }
         .foregroundStyle(LineupStyle.text)
-        .background(LineupPanelStyle.fill)
+        .background(LineupStyle.background)
     }
 
     private var header: some View {
         HStack(spacing: 10) {
-            LineupIconTile(symbol: "chart.bar.fill", size: 26)
-            Text("LIVE STATS").font(.inter(13, .heavy)).tracking(LineupPanelStyle.headerTracking)
-                .foregroundStyle(LineupPanelStyle.caption)
+            HStack(spacing: 7) {
+                Circle()
+                    .fill(stats.reveal?.state == "in" ? LineupStyle.liveStatus : LineupStyle.highlight)
+                    .frame(width: 7, height: 7)
+                Text("GAME CENTER")
+                    .font(.inter(12, .black))
+                    .tracking(1.1)
+                    .foregroundStyle(Color.white.opacity(0.76))
+            }
             Spacer(minLength: 8)
             if let onClose {
                 Button(action: onClose) {
-                    Image(systemName: "xmark").font(.system(size: 13, weight: .bold, design: .rounded))
-                        .foregroundStyle(LineupStyle.text)
+                    Image(systemName: "xmark")
+                        .font(.system(size: 12.5, weight: .bold, design: .rounded))
+                        .foregroundStyle(Color.white.opacity(0.86))
                         .frame(width: 30, height: 30)
-                        .background(LineupPanelStyle.well, in: Circle())
+                        .background(Color.white.opacity(0.09), in: Circle())
+                        .overlay(Circle().strokeBorder(Color.white.opacity(0.12), lineWidth: 0.75))
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Close stats")
             }
         }
-        .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 10)
+        .padding(.horizontal, 16)
+        .padding(.top, 14)
+        .padding(.bottom, 10)
     }
 
     /// The score, its chances and the chosen section. `scrolls`: the section
@@ -90,29 +106,52 @@ struct MobileGameStatsPanel: View {
         if let reveal = stats.reveal {
             let options = sections
             let shown = section.flatMap { options.contains($0) ? $0 : nil } ?? options[0]
+
             headline(reveal)
-            syncChip(reveal).padding(.horizontal, 16).padding(.top, 10)
+                .padding(.horizontal, 14)
+
+            syncChip(reveal)
+                .padding(.horizontal, 14)
+                .padding(.top, 10)
+
             if let home = reveal.homeWinProbability {
-                WinProbabilityBar(reveal: reveal, home: home).padding(.horizontal, 16).padding(.top, 14)
+                WinProbabilityBar(reveal: reveal, home: home)
+                    .padding(.horizontal, 14)
+                    .padding(.top, 10)
             }
-            // One section needs no tabs to choose it.
+
+            // Sleek segmented broadcast section pills
             if options.count > 1 {
-                HStack(spacing: 8) {
-                    ForEach(options) { option in
-                        Button { withAnimation(.easeInOut(duration: 0.16)) { section = option } } label: {
-                            Text(option.rawValue).lineupChip(shown == option)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 7) {
+                        ForEach(options) { option in
+                            let active = shown == option
+                            Button {
+                                withAnimation(.easeInOut(duration: 0.16)) { section = option }
+                            } label: {
+                                Text(option.rawValue)
+                                    .font(.inter(13, active ? .bold : .semibold))
+                                    .foregroundStyle(active ? LineupStyle.onHighlight : Color.white.opacity(0.72))
+                                    .padding(.horizontal, 14)
+                                    .frame(height: 33)
+                                    .background(active ? LineupStyle.highlight : Color.white.opacity(0.065), in: Capsule())
+                                    .overlay(
+                                        Capsule().strokeBorder(active ? Color.clear : Color.white.opacity(0.09), lineWidth: 0.75)
+                                    )
+                            }
+                            .buttonStyle(.plain)
                         }
-                        .buttonStyle(.plain)
                     }
-                    Spacer(minLength: 0)
+                    .padding(.horizontal, 14)
                 }
-                .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 8)
+                .padding(.top, 14)
+                .padding(.bottom, 12)
             } else {
                 Color.clear.frame(height: 12)
             }
-            Rectangle().fill(LineupPanelStyle.divider).frame(height: 1)
+
             if scrolls {
-                ScrollView { sectionContent(shown, reveal) }
+                ScrollView { sectionContent(shown, reveal).padding(.bottom, 24) }
                     .scrollIndicators(.hidden)
             } else {
                 sectionContent(shown, reveal)
@@ -121,8 +160,8 @@ struct MobileGameStatsPanel: View {
             message("Stats aren't available for this game.", symbol: "chart.bar")
         } else {
             VStack(spacing: 10) {
-                ProgressView().tint(LineupStyle.text)
-                Text("Loading stats…").font(.inter(14)).foregroundStyle(LineupPanelStyle.quiet)
+                ProgressView().tint(LineupStyle.highlight)
+                Text("Loading live stats…").font(.inter(14, .medium)).foregroundStyle(LineupPanelStyle.quiet)
             }
             .frame(maxWidth: .infinity, minHeight: scrolls ? nil : 220, maxHeight: scrolls ? .infinity : nil)
         }
@@ -133,6 +172,7 @@ struct MobileGameStatsPanel: View {
         switch shown {
         case .plays: plays(reveal)
         case .box: box(reveal)
+        case .players: players(reveal)
         case .leaders: leaders(reveal)
         case .courts:
             // The newest draw, at once: only the match on
@@ -201,31 +241,7 @@ struct MobileGameStatsPanel: View {
     }
 
     private func scoreboard(_ reveal: GameStatsReveal) -> some View {
-        HStack(spacing: 10) {
-            team(logo: game.awayLogo, code: SportsGame.code(reveal.away.abbreviation, game.awayTeam))
-            Text("\(reveal.awayScore)").font(.interDigits(sideways ? 28 : 32, .bold))
-                .foregroundStyle(reveal.awayScore >= reveal.homeScore ? LineupStyle.text : LineupPanelStyle.quiet)
-            VStack(spacing: 2) {
-                Text(reveal.status.isEmpty ? "—" : reveal.status)
-                    .font(.interDigits(13, .heavy))
-                    .foregroundStyle(reveal.state == "in" ? LineupStyle.liveStatus : LineupPanelStyle.quiet)
-                    .lineLimit(1).minimumScaleFactor(0.7)
-            }
-            .frame(maxWidth: .infinity)
-            Text("\(reveal.homeScore)").font(.interDigits(sideways ? 28 : 32, .bold))
-                .foregroundStyle(reveal.homeScore >= reveal.awayScore ? LineupStyle.text : LineupPanelStyle.quiet)
-            team(logo: game.homeLogo, code: SportsGame.code(reveal.home.abbreviation, game.homeTeam))
-        }
-        .padding(.horizontal, 16)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(reveal.away.name) \(reveal.awayScore), \(reveal.home.name) \(reveal.homeScore), \(reveal.status)")
-    }
-
-    private func team(logo: String, code: String) -> some View {
-        VStack(spacing: 3) {
-            TeamBadge(url: logo, fallback: code, size: sideways ? 30 : 34)
-            Text(code).font(.inter(11, .heavy)).foregroundStyle(LineupPanelStyle.quiet)
-        }
+        GameStatsScoreboardHero(reveal: reveal, game: game, compact: sideways)
     }
 
     /// How the stats are kept with the picture, and the way to set it.
@@ -233,14 +249,22 @@ struct MobileGameStatsPanel: View {
         Button(action: onSync) {
             HStack(spacing: 8) {
                 Image(systemName: stats.calibrated ? "checkmark.circle.fill" : "timer")
-                    .font(.system(size: 13, weight: .bold, design: .rounded))
+                    .font(.system(size: 12.5, weight: .bold, design: .rounded))
                     .foregroundStyle(stats.calibrated ? LineupIconTile.green : LineupStyle.highlight)
-                Text(syncText(reveal)).font(.inter(12, .semibold)).lineLimit(1).minimumScaleFactor(0.8)
+                Text(syncText(reveal))
+                    .font(.inter(12, .semibold))
+                    .foregroundStyle(Color.white.opacity(0.82))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
                 Spacer(minLength: 4)
-                Text(stats.calibrated ? "Adjust" : "Sync").font(.inter(12, .bold)).foregroundStyle(LineupStyle.highlight)
+                Text(stats.calibrated ? "Adjust" : "Sync")
+                    .font(.inter(11.5, .bold))
+                    .foregroundStyle(LineupStyle.highlight)
             }
-            .padding(.horizontal, 12).frame(height: 34)
-            .background(LineupPanelStyle.well, in: Capsule())
+            .padding(.horizontal, 13)
+            .frame(height: 34)
+            .background(Color.white.opacity(0.05), in: Capsule())
+            .overlay(Capsule().strokeBorder(Color.white.opacity(0.09), lineWidth: 0.75))
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
@@ -273,56 +297,152 @@ struct MobileGameStatsPanel: View {
 
     @ViewBuilder
     private func plays(_ reveal: GameStatsReveal) -> some View {
-        let shown = reveal.plays
-        if shown.isEmpty {
+        let allPlays = reveal.plays
+        let scoringCount = allPlays.filter(\.scoring).count
+        let shown = scoringPlaysOnly ? allPlays.filter(\.scoring) : allPlays
+
+        if allPlays.isEmpty {
             message(reveal.state == "pre" ? "Plays appear here once it starts."
                     : (reveal.board == nil ? "No plays yet." : "Plays appear here as they happen."),
                     symbol: "list.bullet")
         } else {
-            LazyVStack(alignment: .leading, spacing: 0) {
-                ForEach(shown.prefix(120)) { play in
-                    GameStatsPlayRow(play: play, reveal: reveal, game: game)
-                        // Hold a play the moment it shows on screen: the
-                        // stats sync to it.
-                        .lineupHoldMenu(play.text, symbol: "timer",
-                                        message: "Sync the stats to this play.", press: .well,
-                                        items: {
-                                            guard play.timedMoment != nil else { return [] }
-                                            return [MobileMenuItem("It Just Happened on My Screen", symbol: "checkmark.circle") {
-                                                stats.sync(to: play)
-                                            }]
-                                        }) {}
-                    Rectangle().fill(LineupPanelStyle.divider).frame(height: 1).padding(.leading, 16)
+            VStack(alignment: .leading, spacing: 8) {
+                // Quick All / Scoring Plays filter toggle
+                if scoringCount > 0 {
+                    HStack(spacing: 6) {
+                        playFilterPill("All Plays", count: allPlays.count, selected: !scoringPlaysOnly) {
+                            withAnimation(.easeInOut(duration: 0.16)) { scoringPlaysOnly = false }
+                        }
+                        playFilterPill("Scoring", count: scoringCount, selected: scoringPlaysOnly) {
+                            withAnimation(.easeInOut(duration: 0.16)) { scoringPlaysOnly = true }
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.bottom, 2)
+                }
+
+                if shown.isEmpty {
+                    message("No scoring plays yet.", symbol: "flame")
+                } else {
+                    let slice = Array(shown.prefix(120))
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        ForEach(Array(slice.enumerated()), id: \.element.id) { idx, play in
+                            let prevPeriod = idx > 0 ? slice[idx - 1].period : nil
+                            if !play.period.isEmpty && play.period != prevPeriod {
+                                HStack(spacing: 8) {
+                                    Text(play.period.uppercased())
+                                        .font(.inter(10.5, .black))
+                                        .tracking(1.0)
+                                        .foregroundStyle(Color.white.opacity(0.46))
+                                    Rectangle()
+                                        .fill(Color.white.opacity(0.08))
+                                        .frame(height: 0.75)
+                                }
+                                .padding(.horizontal, 16)
+                                .padding(.top, idx == 0 ? 2 : 12)
+                                .padding(.bottom, 6)
+                            }
+
+                            GameStatsPlayRow(play: play, reveal: reveal, game: game)
+                                // Hold a play the moment it shows on screen: the stats sync to it.
+                                .lineupHoldMenu(play.text, symbol: "timer",
+                                                message: "Sync the stats to this play.", press: .well,
+                                                items: {
+                                                    guard play.timedMoment != nil else { return [] }
+                                                    return [MobileMenuItem("It Just Happened on My Screen", symbol: "checkmark.circle") {
+                                                        stats.sync(to: play)
+                                                    }]
+                                                }) {}
+                            if !play.scoring && idx + 1 < slice.count && !slice[idx + 1].scoring {
+                                Rectangle()
+                                    .fill(Color.white.opacity(0.06))
+                                    .frame(height: 0.6)
+                                    .padding(.leading, 30)
+                            }
+                        }
+                    }
                 }
             }
         }
     }
 
+    private func playFilterPill(_ title: String, count: Int, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Text(title)
+                    .font(.inter(11.5, selected ? .bold : .semibold))
+                Text("\(count)")
+                    .font(.interDigits(10.5, .heavy))
+                    .foregroundStyle(selected ? Color.white.opacity(0.85) : Color.white.opacity(0.46))
+            }
+            .foregroundStyle(selected ? Color.white : Color.white.opacity(0.66))
+            .padding(.horizontal, 11)
+            .frame(height: 28)
+            .background(selected ? Color.white.opacity(0.14) : Color.white.opacity(0.05), in: Capsule())
+            .overlay(Capsule().strokeBorder(Color.white.opacity(selected ? 0.22 : 0.08), lineWidth: 0.75))
+        }
+        .buttonStyle(.plain)
+    }
+
     @ViewBuilder
     private func box(_ reveal: GameStatsReveal) -> some View {
         if reveal.lines.isEmpty {
-            message(reveal.catchingUp ? "The box score appears once your stream reaches it."
-                                      : "No box score yet.", symbol: "tablecells")
+            message(reveal.catchingUp ? "Team stats appear once your stream reaches them."
+                                      : "No team stats yet.", symbol: "chart.bar.xaxis")
         } else {
+            let awayColor = MobileTeamColor.readable(reveal.away.color) ?? Color.white.opacity(0.68)
+            let homeColor = MobileTeamColor.readable(reveal.home.color) ?? LineupStyle.highlight
+
             VStack(spacing: 0) {
                 HStack {
-                    Text(SportsGame.code(reveal.away.abbreviation, game.awayTeam))
-                    Spacer()
-                    Text(SportsGame.code(reveal.home.abbreviation, game.homeTeam))
-                }
-                .font(.inter(12, .heavy)).foregroundStyle(LineupPanelStyle.quiet)
-                .padding(.horizontal, 16).padding(.vertical, 10)
-                ForEach(Array(reveal.lines.enumerated()), id: \.offset) { _, line in
-                    HStack(spacing: 8) {
-                        Text(line.away).font(.interDigits(15, .semibold)).frame(width: 74, alignment: .leading)
-                        Text(line.label).font(.inter(13)).foregroundStyle(LineupPanelStyle.quiet)
-                            .multilineTextAlignment(.center).frame(maxWidth: .infinity)
-                        Text(line.home).font(.interDigits(15, .semibold)).frame(width: 74, alignment: .trailing)
+                    HStack(spacing: 6) {
+                        TeamBadge(url: game.awayLogo, fallback: SportsGame.code(reveal.away.abbreviation, game.awayTeam), size: 20)
+                        Text(SportsGame.code(reveal.away.abbreviation, game.awayTeam))
+                            .font(.inter(12, .black))
+                            .foregroundStyle(.white)
                     }
-                    .padding(.horizontal, 16).padding(.vertical, 9)
-                    Rectangle().fill(LineupPanelStyle.divider).frame(height: 1).padding(.horizontal, 16)
+                    Spacer()
+                    Text("TEAM COMPARISON")
+                        .font(.inter(10, .heavy))
+                        .tracking(0.8)
+                        .foregroundStyle(Color.white.opacity(0.42))
+                    Spacer()
+                    HStack(spacing: 6) {
+                        Text(SportsGame.code(reveal.home.abbreviation, game.homeTeam))
+                            .font(.inter(12, .black))
+                            .foregroundStyle(.white)
+                        TeamBadge(url: game.homeLogo, fallback: SportsGame.code(reveal.home.abbreviation, game.homeTeam), size: 20)
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
+
+                Rectangle().fill(Color.white.opacity(0.08)).frame(height: 0.75)
+
+                ForEach(Array(reveal.lines.enumerated()), id: \.offset) { idx, line in
+                    GameStatsComparisonRow(line: line, awayColor: awayColor, homeColor: homeColor)
+                    if idx + 1 < reveal.lines.count {
+                        Rectangle().fill(Color.white.opacity(0.06)).frame(height: 0.6).padding(.horizontal, 14)
+                    }
                 }
             }
+            .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.08), lineWidth: 0.8)
+            )
+            .padding(.horizontal, 14)
+        }
+    }
+
+    @ViewBuilder
+    private func players(_ reveal: GameStatsReveal) -> some View {
+        if reveal.playerBoxes.isEmpty {
+            message(reveal.catchingUp ? "Player box scores appear once your stream reaches them."
+                                      : "No player stats yet.", symbol: "person.3")
+        } else {
+            GameStatsPlayerBoxView(reveal: reveal, game: game, selectedHomeTeam: $selectedHomePlayers)
         }
     }
 
@@ -332,25 +452,22 @@ struct MobileGameStatsPanel: View {
             message(reveal.catchingUp ? "Leaders appear once your stream reaches them." : "No leaders yet.",
                     symbol: "person.2")
         } else {
-            VStack(spacing: 0) {
+            let awayColor = MobileTeamColor.readable(reveal.away.color) ?? Color.white.opacity(0.68)
+            let homeColor = MobileTeamColor.readable(reveal.home.color) ?? LineupStyle.highlight
+
+            VStack(spacing: 10) {
                 ForEach(Array(reveal.leaders.enumerated()), id: \.offset) { _, leader in
-                    let home = leader.teamID == reveal.home.id
-                    HStack(spacing: 12) {
-                        TeamBadge(url: home ? game.homeLogo : game.awayLogo,
-                                  fallback: home ? reveal.home.abbreviation : reveal.away.abbreviation, size: 26)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(leader.category.uppercased()).font(.inter(10, .heavy)).tracking(0.6)
-                                .foregroundStyle(LineupPanelStyle.quiet)
-                            Text(leader.athlete).font(.inter(15, .semibold)).lineLimit(1)
-                        }
-                        Spacer(minLength: 8)
-                        Text(leader.value).font(.interDigits(14, .semibold)).multilineTextAlignment(.trailing)
-                            .lineLimit(2)
-                    }
-                    .padding(.horizontal, 16).padding(.vertical, 10)
-                    Rectangle().fill(LineupPanelStyle.divider).frame(height: 1).padding(.leading, 54)
+                    let isHome = leader.teamID == reveal.home.id
+                    GameStatsLeaderCard(
+                        leader: leader,
+                        teamLogo: isHome ? game.homeLogo : game.awayLogo,
+                        teamCode: isHome ? SportsGame.code(reveal.home.abbreviation, game.homeTeam)
+                                         : SportsGame.code(reveal.away.abbreviation, game.awayTeam),
+                        teamColor: isHome ? homeColor : awayColor
+                    )
                 }
             }
+            .padding(.horizontal, 14)
         }
     }
 

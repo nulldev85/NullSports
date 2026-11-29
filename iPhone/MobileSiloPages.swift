@@ -21,15 +21,23 @@ struct MobileSiloPage: View {
         .onReceive(NotificationCenter.default.publisher(for: .lineupAudiobookProgressDidSync)) { _ in
             localProgressRevision &+= 1
         }
+        .onReceive(NotificationCenter.default.publisher(for: .lineupEbookProgressDidSync)) { _ in
+            localProgressRevision &+= 1
+        }
     }
 
     // MARK: Home
 
     private var displayedHomeRows: [ServerLibraryRow] {
         _ = localProgressRevision
-        return SiloLocalAudiobookProgressStore.shared.mergeContinueListening(
+        let withAudio = SiloLocalAudiobookProgressStore.shared.mergeContinueListening(
             into: model.home.rows,
             profileID: model.profile.id
+        )
+        return SiloLocalEbookProgressStore.shared.mergeContinueReading(
+            into: withAudio,
+            profileID: model.profile.id,
+            placeBelowContinueListening: true
         )
     }
 
@@ -186,8 +194,8 @@ struct MobileSiloCell: View {
         Group {
             if item.opensPage {
                 MediaItemCard(item: item, shape: item.isAudiobook ? .square : .poster)
-                    .lineupHoldMenu(item.name, symbol: item.isAudiobook ? "headphones" : "film",
-                                    items: { item.isAudiobook ? menu() : (menu() + media.cardMenuItems(for: item)) }) {
+                    .lineupHoldMenu(item.name, symbol: item.isAudiobook ? "headphones" : (item.isEbook ? "book.closed" : "film"),
+                                    items: { (item.isAudiobook || item.isEbook) ? menu() : (menu() + media.cardMenuItems(for: item)) }) {
                         open(item)
                     }
             } else {

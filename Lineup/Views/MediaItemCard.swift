@@ -507,6 +507,9 @@ struct MediaItemCard: View {
                         Text("AUDIOBOOK")
                         if let duration = item.formattedRuntime { Text("· \(duration)") }
                         else if let year = item.productionYear { Text("· \(String(year))") }
+                    } else if item.isEbook {
+                        Text("EBOOK")
+                        if let year = item.productionYear { Text("· \(String(year))") }
                     } else {
                         Text(item.type.uppercased())
                         if let year = item.productionYear { Text("· \(String(year))") }
@@ -522,11 +525,11 @@ struct MediaItemCard: View {
         }
         .foregroundStyle(LineupStyle.lightPurple)
         .task(id: media.metadataRequestKey(for: originalItem)) {
-            guard !originalItem.isAudiobook else { return }
+            guard !originalItem.isAudiobook && !originalItem.isEbook else { return }
             await media.resolveMetadata(for: originalItem)
         }
         .task(id: media.betterPostersEnabled ? originalItem.libraryKey : "") {
-            guard !originalItem.isAudiobook else { return }
+            guard !originalItem.isAudiobook && !originalItem.isEbook else { return }
             await media.resolveBetterPosterIdentity(for: originalItem)
         }
     }

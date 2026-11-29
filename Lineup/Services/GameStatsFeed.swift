@@ -86,6 +86,35 @@ struct GameStatsLeader: Equatable, Sendable {
     let athlete: String
     let teamID: String
     let value: String
+    var headshot: String? = nil
+    var position: String? = nil
+    var jersey: String? = nil
+}
+
+/// One player's stat line in the individual box score.
+struct GameStatsPlayerRow: Identifiable, Equatable, Sendable {
+    let id: String
+    let name: String
+    let position: String?
+    let jersey: String?
+    let headshot: String?
+    let starter: Bool
+    let stats: [String]
+}
+
+/// One stat table group for a team (e.g. Starters/Bench in NBA, Passing/Rushing/Receiving in NFL).
+struct GameStatsPlayerGroup: Identifiable, Equatable, Sendable {
+    let id: String
+    let name: String
+    let columns: [String]
+    let players: [GameStatsPlayerRow]
+}
+
+/// All individual player box-score groups for one team.
+struct GameStatsTeamPlayers: Identifiable, Equatable, Sendable {
+    let teamID: String
+    let groups: [GameStatsPlayerGroup]
+    var id: String { teamID }
 }
 
 /// The game as one fetch found it: its score, its clock and its totals.
@@ -102,6 +131,14 @@ struct GameStatsSnapshot: Equatable, Sendable {
     let homeScore: Int
     let lines: [GameStatsLine]
     let leaders: [GameStatsLeader]
+    /// Period-by-period scoring (Q1..Q4, 1st..3rd, innings).
+    var awayLinescores: [String] = []
+    var homeLinescores: [String] = []
+    /// Team records (e.g. "12-4").
+    var awayRecord: String? = nil
+    var homeRecord: String? = nil
+    /// Individual player box scores grouped by team.
+    var playerBoxes: [GameStatsTeamPlayers] = []
     /// The moment on the field these totals stand for: the latest play the
     /// same fetch carried, when they agree on the score, else the moment
     /// the fetch came. Set as the fetch is taken in.
@@ -203,8 +240,8 @@ enum GameStatsParser {
               let competitors = competition["competitors"] as? [[String: Any]],
               let status = competition["status"] as? [String: Any] else { return nil }
 
-        var away: (team: GameStatsTeam, score: Int)?
-        var home: (team: GameStatsTeam, score: Int)?
+        var away: (team: GameStatsTeam, score: Int, linescores: [String], record: String?)?
+        var home: (team: GameStatsTeam, score: Int, linescores: [String], record: String?)?
         for competitor in competitors {
             guard let team = competitor["team"] as? [String: Any], let id = string(team["id"]) else { continue }
             let logo = string(team["logo"])
@@ -214,11 +251,24 @@ enum GameStatsParser {
                                        name: string(team["displayName"]) ?? string(team["name"]) ?? "",
                                        logo: logo, color: string(team["color"]))
             let score = int(competitor["score"]) ?? 0
-            if string(competitor["homeAway"]) == "home" { home = (parsed, score) } else { away = (parsed, score) }
+            let periodScores: [String] = (competitor["linescores"] as? [[String: Any]] ?? []).compactMap { entry in
+                if let disp = string(entry["displayValue"]) { return disp }
+                if let num = entry["value"] as? NSNumber { return "\(num.intValue)" }
+                return nil
+            }
+            let record = (competitor["record"] as? [[String: Any]] ?? competitor["records"] as? [[String: Any]] ?? [])
+                .first
+                .flatMap { string($0["displayValue"]) ?? string($0["summary"]) }
+            if string(competitor["homeAway"]) == "home" {
+                home = (parsed, score, periodScores, record)
+            } else {
+                away = (parsed, score, periodScores, record)
+            }
         }
         guard let away, let home else { return nil }
 
         let type = status["type"] as? [String: Any]
+        let box = root["boxscore"] as? [String: Any]
         let snapshot = GameStatsSnapshot(
             receivedAt: receivedAt,
             state: string(type?["state"]) ?? "pre",
@@ -226,8 +276,13 @@ enum GameStatsParser {
             status: string(type?["shortDetail"]) ?? string(type?["detail"]) ?? "",
             clock: string(status["displayClock"]),
             awayScore: away.score, homeScore: home.score,
-            lines: lines(root["boxscore"] as? [String: Any], sport: sport, away: away.team.id, home: home.team.id),
+            lines: lines(box, sport: sport, away: away.team.id, home: home.team.id),
             leaders: leaders(root["leaders"] as? [[String: Any]]),
+            awayLinescores: away.linescores,
+            homeLinescores: home.linescores,
+            awayRecord: away.record,
+            homeRecord: home.record,
+            playerBoxes: playerBoxes(box, sport: sport),
             staleness: staleness)
 
         var probability: [String: Double] = [:]
@@ -303,10 +358,127 @@ enum GameStatsParser {
                       let athlete = top["athlete"] as? [String: Any],
                       let who = string(athlete["shortName"]) ?? string(athlete["displayName"]),
                       let value = string(top["displayValue"]) else { continue }
-                found.append(GameStatsLeader(category: name, athlete: who, teamID: teamID, value: value))
+                let headshot = (athlete["headshot"] as? [String: Any]).flatMap { string($0["href"]) }
+                    ?? string(athlete["headshot"])
+                let pos = (athlete["position"] as? [String: Any]).flatMap { string($0["abbreviation"]) }
+                let jersey = string(athlete["jersey"])
+                found.append(GameStatsLeader(
+                    category: name,
+                    athlete: who,
+                    teamID: teamID,
+                    value: value,
+                    headshot: headshot,
+                    position: pos,
+                    jersey: jersey
+                ))
             }
         }
         return found
+    }
+
+    /// Individual player box scores from ESPN's `boxscore.players`, selecting the
+    /// highest-signal columns per sport so tables stay crisp and scannable.
+    private static func playerBoxes(_ box: [String: Any]?, sport: String) -> [GameStatsTeamPlayers] {
+        guard let teamEntries = box?["players"] as? [[String: Any]] else { return [] }
+        var result: [GameStatsTeamPlayers] = []
+
+        for entry in teamEntries {
+            guard let teamID = string((entry["team"] as? [String: Any])?["id"]),
+                  let statGroups = entry["statistics"] as? [[String: Any]] else { continue }
+
+            var groups: [GameStatsPlayerGroup] = []
+            for (gIdx, group) in statGroups.enumerated() {
+                let rawLabels = (group["labels"] as? [String]) ?? (group["names"] as? [String]) ?? []
+                let athletes = group["athletes"] as? [[String: Any]] ?? []
+                guard !rawLabels.isEmpty, !athletes.isEmpty else { continue }
+
+                let groupName = string(group["text"]) ?? string(group["name"]) ?? ""
+                let pickedIndices = preferredColumnIndices(labels: rawLabels, sport: sport, groupName: groupName)
+                guard !pickedIndices.isEmpty else { continue }
+                let columns = pickedIndices.map { rawLabels[$0] }
+
+                var rows: [GameStatsPlayerRow] = []
+                for (aIdx, item) in athletes.enumerated() {
+                    if item["didNotPlay"] as? Bool == true { continue }
+                    guard let athlete = item["athlete"] as? [String: Any],
+                          let name = string(athlete["shortName"]) ?? string(athlete["displayName"]) else { continue }
+                    let rawStats = item["stats"] as? [String] ?? []
+                    guard !rawStats.isEmpty else { continue }
+                    let values = pickedIndices.map { $0 < rawStats.count ? rawStats[$0] : "—" }
+                    if values.allSatisfy({ $0 == "—" || $0.isEmpty }) { continue }
+                    let headshot = (athlete["headshot"] as? [String: Any]).flatMap { string($0["href"]) }
+                        ?? string(athlete["headshot"])
+                    let pos = (athlete["position"] as? [String: Any]).flatMap { string($0["abbreviation"]) }
+                    let jersey = string(athlete["jersey"])
+                    let starter = item["starter"] as? Bool ?? false
+                    let id = string(athlete["id"]) ?? "\(teamID)-\(gIdx)-\(aIdx)"
+                    rows.append(GameStatsPlayerRow(
+                        id: id,
+                        name: name,
+                        position: pos,
+                        jersey: jersey,
+                        headshot: headshot,
+                        starter: starter,
+                        stats: values
+                    ))
+                }
+                guard !rows.isEmpty else { continue }
+                let title = formattedGroupTitle(groupName, sport: sport)
+                groups.append(GameStatsPlayerGroup(
+                    id: "\(teamID)-\(gIdx)-\(title)",
+                    name: title,
+                    columns: columns,
+                    players: Array(rows.prefix(18))
+                ))
+            }
+            if !groups.isEmpty {
+                result.append(GameStatsTeamPlayers(teamID: teamID, groups: groups))
+            }
+        }
+        return result
+    }
+
+    private static func preferredColumnIndices(labels: [String], sport: String, groupName: String) -> [Int] {
+        let lower = labels.map { $0.lowercased() }
+        let preferred: [String]
+        let g = groupName.lowercased()
+        switch sport {
+        case "basketball":
+            preferred = ["pts", "reb", "ast", "fg", "min"]
+        case "football":
+            if g.contains("pass") { preferred = ["c/att", "yds", "td", "int", "qbr"] }
+            else if g.contains("rush") { preferred = ["car", "yds", "avg", "td", "long"] }
+            else if g.contains("receiv") { preferred = ["rec", "yds", "avg", "td", "tgts"] }
+            else if g.contains("defen") { preferred = ["tot", "solo", "sacks", "tfl", "pd"] }
+            else { preferred = [] }
+        case "hockey":
+            if g.contains("goalie") { preferred = ["sa", "ga", "sv", "sv%", "toi"] }
+            else { preferred = ["g", "a", "sog", "+/-", "toi"] }
+        case "baseball":
+            if g.contains("pitch") { preferred = ["ip", "h", "er", "k", "bb"] }
+            else { preferred = ["ab", "h", "r", "rbi", "hr"] }
+        default:
+            preferred = []
+        }
+
+        var chosen: [Int] = []
+        for want in preferred {
+            if let idx = lower.firstIndex(of: want), !chosen.contains(idx) {
+                chosen.append(idx)
+            }
+        }
+        if chosen.isEmpty {
+            chosen = Array(0..<min(5, labels.count))
+        }
+        return Array(chosen.prefix(5))
+    }
+
+    private static func formattedGroupTitle(_ raw: String, sport: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            return sport == "basketball" ? "Box Score" : "Players"
+        }
+        return trimmed.prefix(1).uppercased() + trimmed.dropFirst()
     }
 
     static func periodLabel(sport: String, number: Int, half: String?) -> String {
@@ -492,6 +664,12 @@ struct GameStatsReveal: Equatable, Sendable {
     var lines: [GameStatsLine]
     var leaders: [GameStatsLeader]
     var homeWinProbability: Double?
+    /// Period-by-period scoring (Q1..Q4, 1st..3rd, innings).
+    var awayLinescores: [String] = []
+    var homeLinescores: [String] = []
+    var awayRecord: String? = nil
+    var homeRecord: String? = nil
+    var playerBoxes: [GameStatsTeamPlayers] = []
     /// No totals the picture has reached yet: every one fetched so far is
     /// still ahead of it.
     var catchingUp: Bool
@@ -642,6 +820,11 @@ struct GameStatsTimeline: Sendable {
             lines: snapshot?.lines ?? [],
             leaders: snapshot?.leaders ?? [],
             homeWinProbability: probability,
+            awayLinescores: snapshot?.awayLinescores ?? [],
+            homeLinescores: snapshot?.homeLinescores ?? [],
+            awayRecord: snapshot?.awayRecord,
+            homeRecord: snapshot?.homeRecord,
+            playerBoxes: snapshot?.playerBoxes ?? [],
             catchingUp: snapshot == nil,
             catchingUpFor: waiting,
             board: snapshot?.board,

@@ -49,6 +49,10 @@ private struct MobileServerLibraryContent: View {
         model.library?.isAudiobookLibrary == true
     }
 
+    private var isEbookLibrary: Bool {
+        model.library?.isEbookLibrary == true
+    }
+
     private var audiobookLibraryID: String? {
         guard let library = model.library, library.isAudiobookLibrary else { return nil }
         return SiloClient.libraryID(library)
@@ -181,6 +185,17 @@ private struct MobileServerLibraryContent: View {
                 }
             }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .lineupEbookProgressDidSync)) { _ in
+            localProgressRevision &+= 1
+            guard isEbookLibrary || silo?.place == .home else { return }
+            Task {
+                if silo?.place == .home {
+                    await silo?.refresh()
+                } else if model.tab == .recommended {
+                    await model.retry()
+                }
+            }
+        }
         .environment(\.mediaStreamScope, model.profile.id)
     }
 
@@ -294,7 +309,7 @@ private struct MobileServerLibraryContent: View {
     private var tabs: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                let visibleTabs: [ServerLibraryModel.Tab] = isAudiobookLibrary ? [.recommended, .library] : ServerLibraryModel.Tab.allCases
+                let visibleTabs: [ServerLibraryModel.Tab] = (isAudiobookLibrary || isEbookLibrary) ? [.recommended, .library] : ServerLibraryModel.Tab.allCases
                 ForEach(visibleTabs) { tab in
                     let chosen = audiobookGroupTab == nil && model.tab == tab
                     Button {
@@ -343,11 +358,19 @@ private struct MobileServerLibraryContent: View {
 
     private var displayedRecommendedRows: [ServerLibraryRow] {
         _ = localProgressRevision
-        guard isAudiobookLibrary else { return model.home.rows }
-        return SiloLocalAudiobookProgressStore.shared.mergeContinueListening(
-            into: model.home.rows,
-            profileID: model.profile.id
-        )
+        if isAudiobookLibrary {
+            return SiloLocalAudiobookProgressStore.shared.mergeContinueListening(
+                into: model.home.rows,
+                profileID: model.profile.id
+            )
+        }
+        if isEbookLibrary {
+            return SiloLocalEbookProgressStore.shared.mergeContinueReading(
+                into: model.home.rows,
+                profileID: model.profile.id
+            )
+        }
+        return model.home.rows
     }
 
     @ViewBuilder
@@ -467,13 +490,13 @@ private struct MobileServerLibraryContent: View {
                             detail: model.browse.sort.direction(descending: model.browse.descending))
                 }
                 Menu {
-                    if !isAudiobookLibrary {
+                    if !isAudiobookLibrary && !isEbookLibrary {
                         Picker("Show", selection: Binding(get: { model.browse.kind },
                                                           set: { kind in model.setBrowse { $0.kind = kind } })) {
                             ForEach(CatalogMediaFilter.allCases, id: \.self) { kind in Text(kind.rawValue).tag(kind) }
                         }
                     }
-                    Toggle(isAudiobookLibrary ? "Unfinished Only" : "Unwatched Only",
+                    Toggle(isAudiobookLibrary ? "Unfinished Only" : (isEbookLibrary ? "Unread Only" : "Unwatched Only"),
                            isOn: Binding(get: { model.browse.unwatchedOnly },
                                          set: { on in model.setBrowse { $0.unwatchedOnly = on } }))
                     if !model.genres.isEmpty {
@@ -551,11 +574,13 @@ private struct MobileServerLibraryContent: View {
     @ViewBuilder
     private func titleCell(_ item: MediaItem) -> some View {
         let shape: MediaArtShape = item.isAudiobook ? .square : cardShape
+        let symbol = item.isAudiobook ? "headphones" : (item.isEbook ? "book.closed" : "film")
+        let skipDefaultMenu = item.isAudiobook || item.isEbook
         Group {
             if item.opensPage {
                 MediaItemCard(item: item, shape: shape)
-                    .lineupHoldMenu(item.name, symbol: item.isAudiobook ? "headphones" : "film",
-                                    items: { item.isAudiobook ? [] : media.cardMenuItems(for: item) }) {
+                    .lineupHoldMenu(item.name, symbol: symbol,
+                                    items: { skipDefaultMenu ? [] : media.cardMenuItems(for: item) }) {
                         pushed = item
                     }
             } else {
@@ -620,8 +645,8 @@ struct MobileServerLibraryRowScreen: View {
                         Group {
                             if item.opensPage {
                                 MediaItemCard(item: item, shape: item.isAudiobook ? .square : .poster)
-                                    .lineupHoldMenu(item.name, symbol: item.isAudiobook ? "headphones" : "film",
-                                                    items: { item.isAudiobook ? [] : media.cardMenuItems(for: item) }) { pushed = item }
+                                    .lineupHoldMenu(item.name, symbol: item.isAudiobook ? "headphones" : (item.isEbook ? "book.closed" : "film"),
+                                                    items: { (item.isAudiobook || item.isEbook) ? [] : media.cardMenuItems(for: item) }) { pushed = item }
                             } else {
                                 MediaPlayableCard(item: item)
                             }
