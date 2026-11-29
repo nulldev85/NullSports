@@ -25,7 +25,7 @@ struct TVGameStatsPanel: View {
     let onClose: () -> Void
 
     enum StatsSection: String, CaseIterable, Identifiable {
-        case plays = "Plays", box = "Box Score", leaders = "Leaders"
+        case plays = "Plays", box = "Team", players = "Players", leaders = "Leaders"
         case courts = "Courts", card = "Fight Card", positions = "Positions"
         var id: String { rawValue }
     }
@@ -35,15 +35,21 @@ struct TVGameStatsPanel: View {
     @State private var syncing = false
     /// The play Select was pressed on, asked about.
     @State private var syncingPlay: GameStatsPlay?
+    @State private var scoringPlaysOnly = false
+    @State private var selectedHomePlayers = false
 
     /// What a game of this kind has to show, the one to open on first, as
     /// on the phone.
     private var sections: [StatsSection] {
         switch game.statsSource {
-        case .tennis?: [.courts]
-        case .card?: [.card, .plays]
-        case .race?: [.positions, .plays]
-        default: [.plays, .box, .leaders]
+        case .tennis?: return [.courts]
+        case .card?: return [.card, .plays]
+        case .race?: return [.positions, .plays]
+        default:
+            if let boxes = stats.reveal?.playerBoxes, !boxes.isEmpty {
+                return [.plays, .box, .players, .leaders]
+            }
+            return [.plays, .box, .leaders]
         }
     }
 
@@ -130,6 +136,7 @@ struct TVGameStatsPanel: View {
                 switch shown {
                 case .plays: plays(reveal)
                 case .box: box(reveal)
+                case .players: players(reveal)
                 case .leaders: leaders(reveal)
                 case .courts:
                     // The newest draw, at once: only the match on screen
@@ -206,28 +213,7 @@ struct TVGameStatsPanel: View {
     }
 
     private func scoreboard(_ reveal: GameStatsReveal) -> some View {
-        HStack(spacing: 16) {
-            team(logo: game.awayLogo, code: SportsGame.code(reveal.away.abbreviation, game.awayTeam))
-            Text("\(reveal.awayScore)").font(.interDigits(scaled(30), .bold))
-                .foregroundStyle(reveal.awayScore >= reveal.homeScore ? LineupStyle.text : LineupPanelStyle.quiet)
-            Text(reveal.status.isEmpty ? "—" : reveal.status)
-                .font(.interDigits(scaled(13), .heavy))
-                .foregroundStyle(reveal.state == "in" ? LineupStyle.liveStatus : LineupPanelStyle.quiet)
-                .lineLimit(1).minimumScaleFactor(0.7)
-                .frame(maxWidth: .infinity)
-            Text("\(reveal.homeScore)").font(.interDigits(scaled(30), .bold))
-                .foregroundStyle(reveal.homeScore >= reveal.awayScore ? LineupStyle.text : LineupPanelStyle.quiet)
-            team(logo: game.homeLogo, code: SportsGame.code(reveal.home.abbreviation, game.homeTeam))
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(reveal.away.name) \(reveal.awayScore), \(reveal.home.name) \(reveal.homeScore), \(reveal.status)")
-    }
-
-    private func team(logo: String, code: String) -> some View {
-        VStack(spacing: 5) {
-            TeamBadge(url: logo, fallback: code, size: scaled(32))
-            Text(code).font(.inter(scaled(11), .heavy)).foregroundStyle(LineupPanelStyle.quiet)
-        }
+        GameStatsScoreboardHero(reveal: reveal, game: game, compact: true)
     }
 
     /// How the stats are kept with the picture, and the way in to set it.
@@ -265,19 +251,56 @@ struct TVGameStatsPanel: View {
 
     @ViewBuilder
     private func plays(_ reveal: GameStatsReveal) -> some View {
-        let shown = reveal.plays
-        if shown.isEmpty {
+        let allPlays = reveal.plays
+        let scoringCount = allPlays.filter(\.scoring).count
+        let shown = scoringPlaysOnly ? allPlays.filter(\.scoring) : allPlays
+
+        if allPlays.isEmpty {
             message(reveal.state == "pre" ? "Plays appear here once it starts."
                     : (reveal.board == nil ? "No plays yet." : "Plays appear here as they happen."),
                     symbol: "list.bullet")
         } else {
             LazyVStack(alignment: .leading, spacing: 0) {
-                ForEach(shown.prefix(120)) { play in
-                    // Select a play the moment it shows on screen: the stats
-                    // sync to it.
+                if scoringCount > 0 {
+                    HStack(spacing: 12) {
+                        TVSelectable(scale: LineupStyle.controlLift, drawsFocusChrome: false,
+                                     action: { withAnimation(.easeInOut(duration: 0.16)) { scoringPlaysOnly = false } }) {
+                            TVStatsChip(title: "All (\(allPlays.count))", selected: !scoringPlaysOnly)
+                        }
+                        TVSelectable(scale: LineupStyle.controlLift, drawsFocusChrome: false,
+                                     action: { withAnimation(.easeInOut(duration: 0.16)) { scoringPlaysOnly = true } }) {
+                            TVStatsChip(title: "Scoring (\(scoringCount))", selected: scoringPlaysOnly)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, scaled(14))
+                    .padding(.vertical, 14)
+                }
+
+                let slice = Array(shown.prefix(120))
+                ForEach(Array(slice.enumerated()), id: \.element.id) { idx, play in
+                    let prevPeriod = idx > 0 ? slice[idx - 1].period : nil
+                    if !play.period.isEmpty && play.period != prevPeriod {
+                        HStack(spacing: 12) {
+                            Text(play.period.uppercased())
+                                .font(.inter(scaled(10.5), .black))
+                                .tracking(1.0)
+                                .foregroundStyle(Color.white.opacity(0.46))
+                            Rectangle()
+                                .fill(Color.white.opacity(0.08))
+                                .frame(height: 1)
+                        }
+                        .padding(.horizontal, scaled(16))
+                        .padding(.top, idx == 0 ? 4 : 18)
+                        .padding(.bottom, 8)
+                    }
+
                     GameStatsPlayRow(play: play, reveal: reveal, game: game)
                         .lineupRowFocus { if play.timedMoment != nil { syncingPlay = play } }
-                    Rectangle().fill(LineupPanelStyle.divider).frame(height: 1).padding(.leading, scaled(16))
+
+                    if !play.scoring && idx + 1 < slice.count && !slice[idx + 1].scoring {
+                        Rectangle().fill(LineupPanelStyle.divider).frame(height: 1).padding(.leading, scaled(16))
+                    }
                 }
             }
         }
@@ -286,29 +309,48 @@ struct TVGameStatsPanel: View {
     @ViewBuilder
     private func box(_ reveal: GameStatsReveal) -> some View {
         if reveal.lines.isEmpty {
-            message(reveal.catchingUp ? "The box score appears once your stream reaches it."
-                                      : "No box score yet.", symbol: "tablecells")
+            message(reveal.catchingUp ? "Team stats appear once your stream reaches them."
+                                      : "No team stats yet.", symbol: "chart.bar.xaxis")
         } else {
+            let awayColor = MobileTeamColor.readable(reveal.away.color) ?? Color.white.opacity(0.68)
+            let homeColor = MobileTeamColor.readable(reveal.home.color) ?? LineupStyle.highlight
+
             LazyVStack(spacing: 0) {
                 HStack {
                     Text(SportsGame.code(reveal.away.abbreviation, game.awayTeam))
+                        .font(.inter(scaled(12), .black))
+                    Spacer()
+                    Text("TEAM STATS")
+                        .font(.inter(scaled(10), .heavy))
+                        .tracking(0.8)
+                        .foregroundStyle(LineupPanelStyle.quiet)
                     Spacer()
                     Text(SportsGame.code(reveal.home.abbreviation, game.homeTeam))
+                        .font(.inter(scaled(12), .black))
                 }
-                .font(.inter(scaled(12), .heavy)).foregroundStyle(LineupPanelStyle.quiet)
-                .padding(.horizontal, scaled(16)).padding(.vertical, scaled(10))
-                ForEach(Array(reveal.lines.enumerated()), id: \.offset) { _, line in
-                    HStack(spacing: 12) {
-                        Text(line.away).font(.interDigits(scaled(15), .semibold)).frame(width: scaled(74), alignment: .leading)
-                        Text(line.label).font(.inter(scaled(13))).foregroundStyle(LineupPanelStyle.quiet)
-                            .multilineTextAlignment(.center).frame(maxWidth: .infinity)
-                        Text(line.home).font(.interDigits(scaled(15), .semibold)).frame(width: scaled(74), alignment: .trailing)
+                .padding(.horizontal, scaled(14))
+                .padding(.vertical, scaled(10))
+
+                ForEach(Array(reveal.lines.enumerated()), id: \.offset) { idx, line in
+                    GameStatsComparisonRow(line: line, awayColor: awayColor, homeColor: homeColor)
+                        .lineupRowFocus()
+                    if idx + 1 < reveal.lines.count {
+                        Rectangle().fill(LineupPanelStyle.divider).frame(height: 1).padding(.horizontal, scaled(14))
                     }
-                    .padding(.horizontal, scaled(16)).padding(.vertical, scaled(9))
-                    .lineupRowFocus()
-                    Rectangle().fill(LineupPanelStyle.divider).frame(height: 1).padding(.horizontal, scaled(16))
                 }
             }
+            .padding(.top, 8)
+        }
+    }
+
+    @ViewBuilder
+    private func players(_ reveal: GameStatsReveal) -> some View {
+        if reveal.playerBoxes.isEmpty {
+            message(reveal.catchingUp ? "Player box scores appear once your stream reaches them."
+                                      : "No player stats yet.", symbol: "person.3")
+        } else {
+            GameStatsPlayerBoxView(reveal: reveal, game: game, selectedHomeTeam: $selectedHomePlayers)
+                .padding(.top, 10)
         }
     }
 
@@ -318,26 +360,24 @@ struct TVGameStatsPanel: View {
             message(reveal.catchingUp ? "Leaders appear once your stream reaches them." : "No leaders yet.",
                     symbol: "person.2")
         } else {
-            LazyVStack(spacing: 0) {
+            let awayColor = MobileTeamColor.readable(reveal.away.color) ?? Color.white.opacity(0.68)
+            let homeColor = MobileTeamColor.readable(reveal.home.color) ?? LineupStyle.highlight
+
+            LazyVStack(spacing: 14) {
                 ForEach(Array(reveal.leaders.enumerated()), id: \.offset) { _, leader in
-                    let home = leader.teamID == reveal.home.id
-                    HStack(spacing: 18) {
-                        TeamBadge(url: home ? game.homeLogo : game.awayLogo,
-                                  fallback: home ? reveal.home.abbreviation : reveal.away.abbreviation, size: scaled(26))
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(leader.category.uppercased()).font(.inter(scaled(10), .heavy)).tracking(0.8)
-                                .foregroundStyle(LineupPanelStyle.quiet)
-                            Text(leader.athlete).font(.inter(scaled(15), .semibold)).lineLimit(1)
-                        }
-                        Spacer(minLength: 12)
-                        Text(leader.value).font(.interDigits(scaled(14), .semibold)).multilineTextAlignment(.trailing)
-                            .lineLimit(2)
-                    }
-                    .padding(.horizontal, scaled(16)).padding(.vertical, scaled(10))
+                    let isHome = leader.teamID == reveal.home.id
+                    GameStatsLeaderCard(
+                        leader: leader,
+                        teamLogo: isHome ? game.homeLogo : game.awayLogo,
+                        teamCode: isHome ? SportsGame.code(reveal.home.abbreviation, game.homeTeam)
+                                         : SportsGame.code(reveal.away.abbreviation, game.awayTeam),
+                        teamColor: isHome ? homeColor : awayColor
+                    )
                     .lineupRowFocus()
-                    Rectangle().fill(LineupPanelStyle.divider).frame(height: 1).padding(.leading, scaled(54))
                 }
             }
+            .padding(.horizontal, scaled(14))
+            .padding(.top, 12)
         }
     }
 
