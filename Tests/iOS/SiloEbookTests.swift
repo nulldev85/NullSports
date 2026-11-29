@@ -214,6 +214,9 @@ final class SiloEbookTests: XCTestCase {
         let overall = book.overallProgress(spineIndex: 1, chapterFraction: 0.5)
         XCTAssertGreaterThan(overall, 0.5)
         XCTAssertLessThan(overall, 1.0)
+
+        let pagesLeft = book.estimatedPagesLeftInBook(spineIndex: 0, pageInChapter: 2, pagesInChapter: 5)
+        XCTAssertGreaterThanOrEqual(pagesLeft, 3)
     }
 
     // Minimal valid ZIP writer using STORED (method 0) entries for unit testing.

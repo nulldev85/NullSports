@@ -321,6 +321,32 @@ struct MobileEbookReaderView: View {
         .environment(\.colorScheme, .dark)
     }
 
+    // Whisper-clean page-count labels (no progress bar or percentages)
+    private var pagesLeftInChapterLabel: String {
+        if pdfDocument != nil {
+            let left = max(0, max(1, pdfPageCount) - (pdfPageIndex + 1))
+            if left == 0 { return "Last page" }
+            return left == 1 ? "1 page left" : "\(left) pages left"
+        }
+        let left = max(0, max(1, pagesInChapter) - min(max(1, pageInChapter), max(1, pagesInChapter)))
+        if left == 0 { return "Last page in chapter" }
+        return left == 1 ? "1 page left in chapter" : "\(left) pages left in chapter"
+    }
+
+    private var pagesLeftInBookLabel: String {
+        if pdfDocument != nil {
+            return "Page \(pdfPageIndex + 1) of \(max(1, pdfPageCount))"
+        }
+        guard let book = epubBook else { return "" }
+        let left = book.estimatedPagesLeftInBook(
+            spineIndex: spineIndex,
+            pageInChapter: pageInChapter,
+            pagesInChapter: pagesInChapter
+        )
+        if left == 0 { return "End of book" }
+        return left == 1 ? "1 page left in book" : "\(left) pages left in book"
+    }
+
     // MARK: - EPUB Reading Canvas
 
     private func epubReaderCanvas(_ book: MobileEPUBBook) -> some View {
@@ -333,9 +359,9 @@ struct MobileEbookReaderView: View {
         return VStack(spacing: 0) {
             // Whisper-clean top running header (visible when chrome is hidden)
             HStack {
-                Text(detail.title)
+                Text(currentChapterTitle)
                     .font(.inter(11, .semibold))
-                    .foregroundStyle(settings.theme.foregroundColor.opacity(chromeVisible ? 0 : 0.36))
+                    .foregroundStyle(settings.theme.foregroundColor.opacity(chromeVisible ? 0 : 0.38))
                     .lineLimit(1)
                 Spacer()
                 if isCurrentLocationBookmarked && !chromeVisible {
@@ -344,9 +370,9 @@ struct MobileEbookReaderView: View {
                         .foregroundStyle(LineupStyle.highlight.opacity(0.85))
                 }
             }
-            .padding(.horizontal, 22)
-            .padding(.top, 4)
-            .frame(height: 22)
+            .padding(.horizontal, 24)
+            .padding(.top, 6)
+            .frame(height: 24)
 
             EPUBWebViewRepresentable(
                 bridge: webBridge,
@@ -362,15 +388,16 @@ struct MobileEbookReaderView: View {
                     pagesInChapter = max(1, total)
                     pendingScrollFraction = nil
                     pendingSearchHighlight = nil
-                    if !isScrubbing {
-                        scrubValue = book.overallProgress(spineIndex: spineIndex, chapterFraction: frac)
-                    }
                     scheduleProgressSave()
                 },
                 onTapZone: { zone in
                     if activeSelectionText != nil {
                         activeSelectionText = nil
                         webBridge.clearSelection()
+                        return
+                    }
+                    if chromeVisible {
+                        chromeVisible = false
                         return
                     }
                     switch zone {
@@ -400,33 +427,21 @@ struct MobileEbookReaderView: View {
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            // Whisper-clean bottom reading footer
+            // Whisper-clean full-screen bottom footer: pages left in chapter & pages left in book
             HStack(spacing: 8) {
-                Text(currentChapterTitle)
-                    .font(.inter(11, .medium))
-                    .foregroundStyle(settings.theme.foregroundColor.opacity(0.44))
-                    .lineLimit(1)
-                Spacer(minLength: 6)
-                if settings.readingMode == .paginated && pagesInChapter > 1 {
-                    Text("\(pageInChapter) of \(pagesInChapter)")
-                        .font(.interDigits(11, .semibold))
-                        .foregroundStyle(settings.theme.foregroundColor.opacity(0.46))
-                    Text("·")
-                        .foregroundStyle(settings.theme.foregroundColor.opacity(0.26))
-                }
-                let mins = book.estimatedMinutesLeftInChapter(spineIndex: spineIndex, chapterFraction: chapterFraction)
-                Text("\(mins)m left")
+                Text(pagesLeftInChapterLabel)
                     .font(.interDigits(11, .medium))
-                    .foregroundStyle(settings.theme.foregroundColor.opacity(0.40))
-                Text("·")
-                    .foregroundStyle(settings.theme.foregroundColor.opacity(0.26))
-                Text("\(Int((overallProgress * 100).rounded()))%")
-                    .font(.interDigits(11, .bold))
-                    .foregroundStyle(settings.theme.foregroundColor.opacity(0.56))
+                    .foregroundStyle(settings.theme.foregroundColor.opacity(0.46))
+                    .lineLimit(1)
+                Spacer(minLength: 8)
+                Text(pagesLeftInBookLabel)
+                    .font(.interDigits(11, .semibold))
+                    .foregroundStyle(settings.theme.foregroundColor.opacity(0.54))
+                    .lineLimit(1)
             }
-            .padding(.horizontal, 22)
-            .padding(.bottom, 6)
-            .frame(height: 26)
+            .padding(.horizontal, 24)
+            .padding(.bottom, 8)
+            .frame(height: 28)
             .opacity(chromeVisible ? 0 : 1)
         }
     }
@@ -443,26 +458,24 @@ struct MobileEbookReaderView: View {
                 onTapCenter: { chromeVisible.toggle() }
             )
             .ignoresSafeArea(edges: .horizontal)
-            .onChange(of: pdfPageIndex) { _, page in
-                if !isScrubbing && pdfPageCount > 1 {
-                    scrubValue = Double(page) / Double(pdfPageCount - 1)
-                }
+            .onChange(of: pdfPageIndex) { _, _ in
                 scheduleProgressSave()
             }
 
-            HStack {
-                Text(detail.title)
-                    .font(.inter(11, .medium))
-                    .foregroundStyle(settings.theme.foregroundColor.opacity(0.44))
+            HStack(spacing: 8) {
+                Text(pagesLeftInBookLabel)
+                    .font(.interDigits(11, .medium))
+                    .foregroundStyle(settings.theme.foregroundColor.opacity(0.46))
                     .lineLimit(1)
-                Spacer()
-                Text("Page \(pdfPageIndex + 1) of \(max(1, pdfPageCount)) · \(Int((overallProgress * 100).rounded()))%")
+                Spacer(minLength: 8)
+                Text(pagesLeftInChapterLabel)
                     .font(.interDigits(11, .semibold))
                     .foregroundStyle(settings.theme.foregroundColor.opacity(0.54))
+                    .lineLimit(1)
             }
-            .padding(.horizontal, 20)
-            .padding(.bottom, 6)
-            .frame(height: 26)
+            .padding(.horizontal, 24)
+            .padding(.bottom, 8)
+            .frame(height: 28)
             .opacity(chromeVisible ? 0 : 1)
         }
     }
@@ -534,63 +547,57 @@ struct MobileEbookReaderView: View {
                     .ignoresSafeArea(edges: .top)
             }
 
-            Spacer()
-
-            // Sleek full-bleed bottom reading scrubber bar (custom slim track, no clunky UISlider)
-            VStack(spacing: 12) {
-                HStack(spacing: 12) {
-                    if epubBook != nil {
-                        Button {
-                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                            goToPreviousChapter(startAtEnd: false)
-                        } label: {
-                            Image(systemName: "chevron.left")
-                                .font(.system(size: 13, weight: .bold))
-                                .foregroundStyle(.white.opacity(spineIndex > 0 ? 0.86 : 0.25))
-                                .frame(width: 30, height: 30)
-                                .background(Color.white.opacity(0.07), in: Circle())
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(spineIndex <= 0)
-                        .accessibilityLabel("Previous Chapter")
-                    }
-
-                    readerScrubberTrack
-
-                    if let book = epubBook {
-                        Button {
-                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                            goToNextChapter(startAtEnd: false)
-                        } label: {
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 13, weight: .bold))
-                                .foregroundStyle(.white.opacity(spineIndex + 1 < book.spine.count ? 0.86 : 0.25))
-                                .frame(width: 30, height: 30)
-                                .background(Color.white.opacity(0.07), in: Circle())
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(spineIndex + 1 >= book.spine.count)
-                        .accessibilityLabel("Next Chapter")
-                    }
+            // Tapping anywhere in the center reading area immediately dismisses chrome into pure full screen
+            Color.clear
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    chromeVisible = false
                 }
 
-                HStack(spacing: 8) {
-                    Text(isScrubbing ? previewTitle(forProgress: scrubValue) : currentChapterTitle)
-                        .font(.inter(12, .semibold))
-                        .foregroundStyle(.white.opacity(0.80))
-                        .lineLimit(1)
-                    Spacer(minLength: 8)
-                    if let book = epubBook, !isScrubbing {
-                        let mins = book.estimatedMinutesLeftInChapter(spineIndex: spineIndex, chapterFraction: chapterFraction)
-                        Text("\(mins)m left")
-                            .font(.interDigits(11.5, .medium))
-                            .foregroundStyle(.white.opacity(0.46))
-                        Text("·")
-                            .foregroundStyle(.white.opacity(0.28))
+            // Sleek full-bleed bottom chapter & page-count bar (no progress bar)
+            HStack(spacing: 14) {
+                if epubBook != nil {
+                    Button {
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        goToPreviousChapter(startAtEnd: false)
+                    } label: {
+                        Image(systemName: "chevron.left")
+                            .font(.system(size: 13.5, weight: .bold))
+                            .foregroundStyle(.white.opacity(spineIndex > 0 ? 0.88 : 0.25))
+                            .frame(width: 34, height: 34)
+                            .background(Color.white.opacity(0.08), in: Circle())
                     }
-                    Text("\(Int(((isScrubbing ? scrubValue : overallProgress) * 100).rounded()))%")
-                        .font(.interDigits(12, .bold))
-                        .foregroundStyle(.white.opacity(0.92))
+                    .buttonStyle(.plain)
+                    .disabled(spineIndex <= 0)
+                    .accessibilityLabel("Previous Chapter")
+                }
+
+                VStack(spacing: 3) {
+                    Text(pagesLeftInChapterLabel)
+                        .font(.interDigits(13, .bold))
+                        .foregroundStyle(.white.opacity(0.94))
+                        .lineLimit(1)
+                    Text(pagesLeftInBookLabel)
+                        .font(.interDigits(11.5, .medium))
+                        .foregroundStyle(.white.opacity(0.54))
+                        .lineLimit(1)
+                }
+                .frame(maxWidth: .infinity)
+
+                if let book = epubBook {
+                    Button {
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        goToNextChapter(startAtEnd: false)
+                    } label: {
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 13.5, weight: .bold))
+                            .foregroundStyle(.white.opacity(spineIndex + 1 < book.spine.count ? 0.88 : 0.25))
+                            .frame(width: 34, height: 34)
+                            .background(Color.white.opacity(0.08), in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(spineIndex + 1 >= book.spine.count)
+                    .accessibilityLabel("Next Chapter")
                 }
             }
             .padding(.horizontal, 18)
@@ -607,47 +614,6 @@ struct MobileEbookReaderView: View {
             }
         }
         .environment(\.colorScheme, .dark)
-    }
-
-    /// Custom ultra-slim Apple Books / Lineup scrubber track (replaces chunky default UISlider).
-    private var readerScrubberTrack: some View {
-        GeometryReader { geo in
-            let width = max(1, geo.size.width)
-            let progress = min(1, max(0, isScrubbing ? scrubValue : overallProgress))
-            let knobSize: CGFloat = isScrubbing ? 16 : 12
-            let fillWidth = max(0, width * progress)
-
-            ZStack(alignment: .leading) {
-                Capsule()
-                    .fill(Color.white.opacity(0.16))
-                    .frame(height: 4)
-                Capsule()
-                    .fill(LineupStyle.highlight)
-                    .frame(width: fillWidth, height: 4)
-                Circle()
-                    .fill(Color.white)
-                    .frame(width: knobSize, height: knobSize)
-                    .shadow(color: .black.opacity(0.45), radius: 4, y: 1)
-                    .offset(x: min(max(0, fillWidth - knobSize / 2), width - knobSize))
-            }
-            .frame(height: 28)
-            .contentShape(Rectangle())
-            .gesture(
-                DragGesture(minimumDistance: 0)
-                    .onChanged { value in
-                        isScrubbing = true
-                        scrubValue = min(1, max(0, Double(value.location.x / width)))
-                    }
-                    .onEnded { value in
-                        let finalVal = min(1, max(0, Double(value.location.x / width)))
-                        scrubValue = finalVal
-                        isScrubbing = false
-                        jumpToOverallProgress(finalVal)
-                    }
-            )
-            .animation(.easeOut(duration: 0.12), value: isScrubbing)
-        }
-        .frame(height: 28)
     }
 
     private func chromeIconButton(_ symbol: String, label: String, accented: Bool = false,
@@ -1749,11 +1715,6 @@ private struct EPUBWebViewRepresentable: UIViewRepresentable {
         webView.scrollView.isScrollEnabled = (settings.readingMode == .scroll)
         webView.scrollView.contentInsetAdjustmentBehavior = .never
 
-        // Tap gesture for Apple Books-style left/center/right zones
-        let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleTap(_:)))
-        tap.delegate = context.coordinator
-        webView.addGestureRecognizer(tap)
-
         // Horizontal swipe gestures for crisp page turns in paginated mode
         let swipeLeft = UISwipeGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleSwipeLeft))
         swipeLeft.direction = .left
@@ -1764,6 +1725,14 @@ private struct EPUBWebViewRepresentable: UIViewRepresentable {
         swipeRight.direction = .right
         swipeRight.delegate = context.coordinator
         webView.addGestureRecognizer(swipeRight)
+
+        // Tap gesture for Apple Books-style left/center/right zones (requires swipes to fail)
+        let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleTap(_:)))
+        tap.cancelsTouchesInView = false
+        tap.require(toFail: swipeLeft)
+        tap.require(toFail: swipeRight)
+        tap.delegate = context.coordinator
+        webView.addGestureRecognizer(tap)
 
         bridge.webView = webView
         context.coordinator.loadedURL = chapterURL
@@ -1969,11 +1938,11 @@ private struct EPUBWebViewRepresentable: UIViewRepresentable {
                         overflow: hidden !important;
                       }
                       body {
-                        margin: 0 !important;
+                        margin: 10px 0 0 0 !important;
                         box-sizing: border-box !important;
-                        padding: 14px ${padH}px 20px ${padH}px !important;
+                        padding: 8px ${padH}px 14px ${padH}px !important;
                         width: ${w}px !important;
-                        height: ${h}px !important;
+                        height: ${Math.max(260, h - 20)}px !important;
                         column-width: ${colW}px !important;
                         -webkit-column-width: ${colW}px !important;
                         column-gap: ${padH * 2}px !important;

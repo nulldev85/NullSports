@@ -84,6 +84,31 @@ struct MobileEPUBBook: Sendable {
         return max(1, Int((remaining / 240.0).rounded(.up)))
     }
 
+    /// Estimated pages remaining in the entire book, dynamically calibrated to the
+    /// user's current font size & screen dimensions via the live chapter page count.
+    func estimatedPagesLeftInBook(spineIndex: Int, pageInChapter: Int, pagesInChapter: Int) -> Int {
+        guard spine.indices.contains(spineIndex) else { return 0 }
+        let safePages = max(1, pagesInChapter)
+        let safePage = min(max(1, pageInChapter), safePages)
+        let remainingInChapter = max(0, safePages - safePage)
+
+        // Calibrate words-per-page from the active chapter when it spans multiple pages,
+        // otherwise use a standard mobile paperback density (~250 words/page).
+        let currentWords = Double(max(1, spine[spineIndex].wordCount))
+        let wordsPerPage: Double
+        if safePages >= 2 {
+            wordsPerPage = min(450, max(110, currentWords / Double(safePages)))
+        } else {
+            wordsPerPage = 250
+        }
+
+        let remainingWordsLater = spine.dropFirst(spineIndex + 1).reduce(0) { $0 + max(1, $1.wordCount) }
+        let remainingPagesLater = remainingWordsLater > 0
+            ? Int((Double(remainingWordsLater) / wordsPerPage).rounded(.up))
+            : 0
+        return remainingInChapter + remainingPagesLater
+    }
+
     /// Full-text search across every chapter of the EPUB.
     func search(_ rawQuery: String, limit: Int = 80) -> [SearchHit] {
         let query = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)

@@ -348,30 +348,14 @@ struct MobileEbookDetailView: View {
                 }
                 .disabled(savingState)
 
-                if effectiveProgress > 0 && effectiveProgress < 1 {
-                    VStack(spacing: 6) {
-                        HStack(spacing: 6) {
-                            Text("\(Int((effectiveProgress * 100).rounded()))% read")
-                                .font(.interDigits(12, .semibold))
-                                .foregroundStyle(LineupPresentationStyle.text)
-                            if !annotations.isEmpty {
-                                Text("·")
-                                    .foregroundStyle(LineupPresentationStyle.secondary)
-                                Text("\(annotations.count) \(annotations.count == 1 ? "note" : "notes")")
-                                    .font(.inter(12, .medium))
-                                    .foregroundStyle(LineupPresentationStyle.secondary)
-                            }
-                        }
-                        GeometryReader { geo in
-                            ZStack(alignment: .leading) {
-                                Capsule().fill(Color.white.opacity(0.10))
-                                Capsule()
-                                    .fill(LineupStyle.highlight)
-                                    .frame(width: max(6, geo.size.width * effectiveProgress))
-                            }
-                        }
-                        .frame(height: 3.5)
-                        .frame(maxWidth: 240)
+                if !annotations.isEmpty {
+                    HStack(spacing: 6) {
+                        Image(systemName: "bookmark.fill")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(LineupStyle.highlight)
+                        Text("\(annotations.count) \(annotations.count == 1 ? "saved bookmark or highlight" : "saved bookmarks & highlights")")
+                            .font(.inter(12, .medium))
+                            .foregroundStyle(LineupPresentationStyle.secondary)
                     }
                     .padding(.top, 2)
                 }
