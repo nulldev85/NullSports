@@ -1,5 +1,4 @@
 import CoreImage
-import Observation
 import SwiftUI
 import UIKit
 
@@ -49,28 +48,6 @@ struct MobileBlurredArtwork: View {
         }.value
         if let result { cache.setObject(result, forKey: url as NSURL) }
         return result
-    }
-}
-
-/// The Library's page colour, kept apart from the Library's own state: a
-/// change of title repaints only the two layers drawn in it -- the page
-/// behind, and the hero's fade into it -- never the shelves.
-@MainActor @Observable
-final class MobileLibraryTint {
-    private(set) var color: Color?
-
-    func show(_ tint: Color?) {
-        guard tint != color else { return }
-        withAnimation(.easeInOut(duration: 0.9)) { color = tint }
-    }
-}
-
-/// The page colour itself, filling whatever it is put behind.
-struct MobileLibraryTintFill: View {
-    let tint: MobileLibraryTint?
-
-    var body: some View {
-        Rectangle().fill(tint?.color ?? LineupStyle.background)
     }
 }
 

@@ -212,7 +212,7 @@ struct MobileAudiobookGroupBooksScreen: View {
             }
             .padding(.bottom, 130)
         }
-        .background(LineupStyle.background.ignoresSafeArea())
+        .mobileLibraryGround()
         .navigationTitle(group.name)
         .navigationBarTitleDisplayMode(.inline)
         .navigationDestination(item: $pushed) { item in

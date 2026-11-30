@@ -119,7 +119,10 @@ struct MobileAudiobookDetailView: View {
             }
         }
         .scrollIndicators(.hidden)
-        .background(LineupStyle.background.ignoresSafeArea())
+        // In the Library tab, the colour of this book's cover, for this
+        // page and every page opened from it.
+        .mobileLibraryGround()
+        .mobileLibraryTint(from: coverURL)
         .modifier(FullBleedHeader())
         .navigationDestination(item: $pushedBook) { next in
             MobileAudiobookDetailView(item: next)
@@ -157,15 +160,18 @@ struct MobileAudiobookDetailView: View {
                             endPoint: .bottom
                         )
                     }
-                    LinearGradient(
-                        stops: [
-                            .init(color: LineupStyle.background.opacity(0.35), location: 0.0),
-                            .init(color: LineupStyle.background.opacity(0.68), location: 0.55),
-                            .init(color: LineupStyle.background, location: 1.0)
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
+                    // Into the page's colour, whatever it is at the moment.
+                    MobileLibraryGroundColor().mask {
+                        LinearGradient(
+                            stops: [
+                                .init(color: .black.opacity(0.35), location: 0.0),
+                                .init(color: .black.opacity(0.68), location: 0.55),
+                                .init(color: .black, location: 1.0)
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    }
                 }
             }
             .ignoresSafeArea(edges: .top)

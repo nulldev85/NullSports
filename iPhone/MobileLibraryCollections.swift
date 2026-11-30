@@ -166,7 +166,7 @@ struct MobilePersonalCollectionView: View {
                     description: Text("Hold a movie or show in Library, then choose Collections to add it here."))
             }
         }
-        .background(LineupStyle.background.ignoresSafeArea())
+        .mobileLibraryGround()
         .navigationTitle(collection?.name ?? "Collection").navigationBarTitleDisplayMode(.inline)
         .toolbar {
             LineupToolbarItem(placement: .primaryAction) {

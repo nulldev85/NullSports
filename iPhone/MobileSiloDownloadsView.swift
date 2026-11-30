@@ -110,7 +110,7 @@ struct MobileSiloDownloadsScreen: View {
             .padding(.bottom, 150)
         }
         .scrollIndicators(.hidden)
-        .background(LineupStyle.background.ignoresSafeArea())
+        .mobileLibraryGround()
         .navigationTitle("Downloads")
         .navigationBarTitleDisplayMode(.large)
         .mobileExpandNavigationOnAppear()
@@ -673,7 +673,7 @@ private struct MobileSiloDownloadedSeriesScreen: View {
             .padding(.top, 12)
             .padding(.bottom, 140)
         }
-        .background(LineupStyle.background.ignoresSafeArea())
+        .mobileLibraryGround()
         .navigationTitle(seriesTitle)
         .navigationBarTitleDisplayMode(.inline)
     }

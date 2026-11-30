@@ -92,7 +92,7 @@ struct MediaGridScreen: View {
             .navigationDestination(item: $pushed) { item in MediaBrowseDestination(item: item) }
         #else
         grid.navigationTitle(title)
-            .background(LineupPresentationStyle.ground.ignoresSafeArea())
+            .libraryPageGround()
             .foregroundStyle(LineupPresentationStyle.text)
             .navigationBarTitleDisplayMode(.inline)
             .toolbarBackground(LineupPresentationStyle.ground, for: .navigationBar)
@@ -156,6 +156,19 @@ struct MediaGridScreen: View {
 /// A series or a film opens to its own page; anything else is still a grid of
 /// what is inside it. All of it is registered under one item type, so the
 /// choice has to be made here rather than at the link.
+extension View {
+    /// A Library page's ground. On iPhone, in the Library tab, the colour of
+    /// what is being looked at; everywhere else the plain ground.
+    @ViewBuilder
+    func libraryPageGround() -> some View {
+        #if os(tvOS)
+        background(LineupStyle.background.ignoresSafeArea())
+        #else
+        mobileLibraryGround()
+        #endif
+    }
+}
+
 struct MediaBrowseDestination: View {
     let item: MediaItem
 
@@ -201,10 +214,10 @@ private struct TrendingRowScreen: View {
                 description: Text("None of what is trending right now is on your servers or your IPTV provider."))
                 .mediaFocusAnchor()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(LineupStyle.background.ignoresSafeArea())
+                .libraryPageGround()
         } else {
             MediaGridScreen(title: title, items: items)
-                .background(LineupStyle.background.ignoresSafeArea())
+                .libraryPageGround()
         }
     }
 }
@@ -225,7 +238,7 @@ private struct MediaFolderScreen: View {
         }
         .navigationTitle(folder.name)
         .navigationBarTitleDisplayMode(.inline)
-        .background(LineupStyle.background.ignoresSafeArea())
+        .libraryPageGround()
         #else
         MediaFolderContents(folder: folder, filter: .all)
         #endif
@@ -256,7 +269,7 @@ private struct MediaFolderContents: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(LineupStyle.background.ignoresSafeArea())
+        .libraryPageGround()
         .task(id: folder.libraryKey) {
             loading = true
             do {

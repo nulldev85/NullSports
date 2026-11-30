@@ -106,7 +106,14 @@ struct MediaDetailScreen: View {
             detailContent
             #endif
         }
+        #if os(tvOS)
         .background(detailGround.ignoresSafeArea())
+        #else
+        // In the Library tab, the colour of this title's artwork, for this
+        // page and every page opened from it.
+        .mobileLibraryGround()
+        .mobileLibraryTint(from: heroURL)
+        #endif
         .foregroundStyle(detailText)
         #if !os(tvOS)
         .overlayPreferenceValue(MediaSeasonMenuAnchor.self) { anchor in
@@ -445,12 +452,25 @@ struct MediaDetailScreen: View {
             // way, and through a middle stop, because a two-stop fade over a
             // short distance is a visible band rather than a disappearance.
             .overlay(alignment: .bottom) {
+                #if os(tvOS)
                 LinearGradient(stops: [
                     .init(color: .clear, location: 0),
                     .init(color: detailGround.opacity(0.62), location: 0.46),
                     .init(color: detailGround, location: 0.9)
                 ], startPoint: .top, endPoint: .bottom)
                     .frame(height: fadeHeight)
+                #else
+                // Into the page's colour, whatever it is at the moment.
+                MobileLibraryGroundColor()
+                    .mask {
+                        LinearGradient(stops: [
+                            .init(color: .clear, location: 0),
+                            .init(color: .black.opacity(0.62), location: 0.46),
+                            .init(color: .black, location: 0.9)
+                        ], startPoint: .top, endPoint: .bottom)
+                    }
+                    .frame(height: fadeHeight)
+                #endif
             }
             #if os(tvOS)
             // Focus needs a home at the top of the scroll view. Otherwise

@@ -35,7 +35,7 @@ struct MobileSiloPersonScreen: View {
             .padding(.top, 12).padding(.bottom, 60)
         }
         .tint(LineupStyle.text)
-        .background(LineupStyle.background.ignoresSafeArea())
+        .mobileLibraryGround()
         .navigationTitle(route.name)
         .navigationBarTitleDisplayMode(.inline)
         .navigationDestination(item: $pushed) { item in MediaBrowseDestination(item: item) }

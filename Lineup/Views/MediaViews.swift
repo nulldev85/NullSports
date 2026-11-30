@@ -66,6 +66,8 @@ struct MediaServersView: View {
     @State private var downloadsOpen = false
     @State private var choosingProfile: MediaServerProfile?
     @State private var newCollectionName = ""
+    /// The colour of what is being looked at, behind every page in the tab.
+    @State private var libraryTint = MobileLibraryTint()
     #endif
     /// Bumped to take the phone's Library back to its front page: an episode
     /// that ended with nothing after it leads there.
@@ -118,6 +120,7 @@ struct MediaServersView: View {
                 searchingLibrary = false
                 frontPage &+= 1
             }
+            .environment(\.mobileLibraryTint, libraryTint)
             #endif
     }
 
@@ -174,7 +177,7 @@ struct MediaServersView: View {
                                         onAddServer: media.hasAnySource ? nil : { addingServer = true })
                 }
             }
-            .background(LineupStyle.background.ignoresSafeArea())
+            .mobileLibraryGround()
             .overlay {
                 MobileDropdownLayer(isPresented: optionsOpen, title: "Library", symbol: "rectangle.stack",
                                     sections: optionsSections) { setOptions(false) }
@@ -832,9 +835,9 @@ struct MediaCatalogsScreen: View {
     #if !os(tvOS)
     @State private var phoneScrollActivity = MobileLibraryScrollActivity()
     @Environment(\.mobileUsesVerticalBars) private var verticalBars
-    /// The colour of the title the hero is showing, behind the whole page.
-    /// Not read here, so a change of colour doesn't redraw the shelves.
-    @State private var libraryTint = MobileLibraryTint()
+    /// The tab's page colour, which the hero sets to its title's. Its colour
+    /// is not read here, so a change of colour doesn't redraw the shelves.
+    @Environment(\.mobileLibraryTint) private var libraryTint
     #endif
     #if os(tvOS)
     @StateObject private var tvPreview = TVMediaPreviewState()
@@ -981,9 +984,9 @@ struct MediaCatalogsScreen: View {
                     .ignoresSafeArea(edges: headsWithShelf ? [] : .top)
                     // The hero's title's colour, from under the clock to
                     // under the tab bar, blending as the hero moves on.
-                    .background { MobileLibraryTintFill(tint: libraryTint).ignoresSafeArea() }
+                    .mobileLibraryGround()
                     .onChange(of: media.heroCatalog == nil) { _, gone in
-                        if gone { libraryTint.show(nil) }
+                        if gone { libraryTint?.show(nil) }
                     }
                     #endif
                 }
