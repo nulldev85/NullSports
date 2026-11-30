@@ -1587,7 +1587,8 @@ struct MediaCatalogsScreen: View {
                         // them and the one the remote is on stays put.
                         ForEach(Array(shelf.items.enumerated()), id: \.offset) { slot, item in
                             tvCard(item, slot: slot, shelf: shelf, shape: shape)
-                                .frame(width: cardWidth(shape))
+                                .frame(width: shelf.id == LibraryShelfOrder.continueWatching
+                                       ? ContinueWatchingCard.shelfWidth : cardWidth(shape))
                                 .id(slot)
                         }
                         if let catalog = shelf.catalog {
@@ -1622,7 +1623,13 @@ struct MediaCatalogsScreen: View {
 
     private func tvCard(_ item: MediaItem, slot: Int, shelf: TVLibraryShelf, shape: MediaArtShape) -> some View {
         let focused = tvFocus == .card(slot)
-        return MediaItemCard(item: item, shape: shape)
+        return Group {
+            if shelf.id == LibraryShelfOrder.continueWatching {
+                ContinueWatchingCard(item: item, width: ContinueWatchingCard.shelfWidth)
+            } else {
+                MediaItemCard(item: item, shape: shape)
+            }
+        }
             // Every card in the row is built, so focus can land on any of
             // them; only those near where the remote is fetch their art.
             .environment(\.lineupArtDeferred, !Self.artWindow(around: column(in: shelf)).contains(slot))

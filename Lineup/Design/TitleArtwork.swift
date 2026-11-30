@@ -84,13 +84,16 @@ struct LineupTitleLogo<Fallback: View>: View {
     let width: CGFloat
     let height: CGFloat
     var alignment: Alignment = .leading
+    /// Takes no room until there is a logo to show, for places with no
+    /// fallback that should not hold a gap for one -- above a seek bar.
+    var collapsesWhenMissing = false
     @ViewBuilder var fallback: () -> Fallback
     @StateObject private var artwork = LineupTitleArtwork()
 
     init(item: MediaItem, width: CGFloat, height: CGFloat, alignment: Alignment = .leading,
-         @ViewBuilder fallback: @escaping () -> Fallback) {
+         collapsesWhenMissing: Bool = false, @ViewBuilder fallback: @escaping () -> Fallback) {
         self.item = item; self.width = width; self.height = height
-        self.alignment = alignment; self.fallback = fallback
+        self.alignment = alignment; self.collapsesWhenMissing = collapsesWhenMissing; self.fallback = fallback
     }
 
     private var cacheKey: String { LineupTitleArtwork.cacheKey(for: item, catalogEnabled: media.fanartEnabled) }
@@ -110,7 +113,7 @@ struct LineupTitleLogo<Fallback: View>: View {
                     .shadow(color: .black.opacity(0.65), radius: 8, y: 3)
                     .id(ObjectIdentifier(image)).transition(.opacity)
             }
-        }.frame(width: width, height: height, alignment: alignment)
+        }.frame(width: width, height: collapsesWhenMissing && image == nil ? 0 : height, alignment: alignment)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: image.map { ObjectIdentifier($0) })
         .accessibilityElement(children: .ignore).accessibilityLabel(item.name)
         .task(id: requestID) {

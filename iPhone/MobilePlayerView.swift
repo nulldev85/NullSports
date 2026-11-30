@@ -38,6 +38,9 @@ struct MobilePlayerView: View {
     }
     /// What is playing, shown beside the controls while they are up.
     var synopsis: MobilePlayerSynopsis? = nil
+    /// A film or show from a media server, whose logo sits above the seek
+    /// bar. Needs the media library in the environment.
+    var titleLogoItem: MediaItem? = nil
     /// Supplied by Library episode/movie playback, never live/preview video.
     var segmentsLookup: (() async -> MobilePlaybackSegments?)? = nil
     var subtitleIdentityLookup: (() async -> MobileSubtitleIdentity?)? = nil
@@ -502,6 +505,10 @@ struct MobilePlayerView: View {
                 HStack { Spacer(); skipSegmentButton(for: action) }
             } else if showsPostCreditsNotice {
                 HStack { Spacer(); postCreditsNotice }
+            }
+            if let titleLogoItem {
+                LineupTitleLogo(item: titleLogoItem, width: 220, height: 64, alignment: .leading,
+                                collapsesWhenMissing: true) { EmptyView() }
             }
             titleBlock
             if showsTransport, let progress = controller.progress {

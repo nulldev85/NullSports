@@ -489,19 +489,20 @@ struct MediaSourcePicker: View {
             return line.isEmpty ? nil : line
         }
         let art = media.backdropURL(for: item)?.absoluteString ?? media.imageURL(for: item)?.absoluteString
+        let logo = media.series(of: item) ?? item
         if let series = item.seriesName, !series.isEmpty {
             return TVPlayerSynopsis(
                 title: series,
                 subtitle: facts([item.episodeCode, item.name]),
                 detail: facts([item.formattedAirDate.map { "Aired \($0)" }, item.formattedRuntime,
                                item.officialRating]),
-                artworkURL: art)
+                artworkURL: art, logoItem: logo)
         }
         return TVPlayerSynopsis(
             title: item.name,
             subtitle: facts([item.productionYear.map(String.init), item.formattedRuntime, item.officialRating]),
             detail: item.overview,
-            artworkURL: art)
+            artworkURL: art, logoItem: logo)
     }
 
     /// The season playing, for the player's Episodes row: each episode on
@@ -578,6 +579,7 @@ struct MediaSourcePicker: View {
                        sourceChapters: source.chapters,
                        episodes: seasonEpisodes(around: trackedItem),
                        onClose: onClose)
+            .environment(media)
             .onAppear { media.beginPlaybackSession(for: trackedItem, id: sessionID, startsOver: fromBeginning,
                                                    nativeSilo: nativeSilo, mediaSourceID: source.sourceID,
                                                    playedOn: source.serverID, serverItemID: source.itemID) }
@@ -589,6 +591,7 @@ struct MediaSourcePicker: View {
                              sourceQuality: source.quality,
                              sourceChapters: source.chapters,
                              synopsis: playerSynopsis,
+                             titleLogoItem: media.series(of: item) ?? item,
                              segmentsLookup: ["Episode", "Movie"].contains(item.type) ? {
                                  await media.playbackSegments(for: trackedItem)
                              } : nil,
@@ -616,6 +619,7 @@ struct MediaSourcePicker: View {
                                  media.completePlayback(of: trackedItem, sessionID: sessionID)
                                  if advance == nil { advance = .reachedEnd }
                              })
+            .environment(media)
             .onAppear { media.beginPlaybackSession(for: trackedItem, id: sessionID, startsOver: fromBeginning,
                                                    nativeSilo: nativeSilo, mediaSourceID: source.sourceID,
                                                    playedOn: source.serverID, serverItemID: source.itemID) }

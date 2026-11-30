@@ -10,6 +10,9 @@ struct TVPlayerSynopsis {
     let subtitle: String?
     let detail: String?
     var artworkURL: String? = nil
+    /// A film or show from a media server, whose logo sits above the seek
+    /// bar. Needs the media library in the environment.
+    var logoItem: MediaItem? = nil
 }
 
 /// The episode after the one playing, offered in the player's last half
@@ -1797,6 +1800,10 @@ private struct TVPlayerChrome: View {
                     // size, its formats -- sat on the bar they describe,
                     // large enough to read from the couch.
                     VStack(alignment: .leading, spacing: 14) {
+                        if !isLive, let logoItem = synopsis?.logoItem {
+                            LineupTitleLogo(item: logoItem, width: 460, height: 120, alignment: .leading,
+                                            collapsesWhenMissing: true) { EmptyView() }
+                        }
                         if !isLive {
                             Text(nowPlayingTitle).font(.inter(34, .semibold)).lineLimit(1)
                                 .foregroundStyle(LineupStyle.mediaText)

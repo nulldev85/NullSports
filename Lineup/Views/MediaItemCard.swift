@@ -860,3 +860,122 @@ struct MediaProgressTrack: View {
         }
     }
 }
+
+/// A Continue Watching card: the title's wide picture fading to black, a red
+/// bar for how far in, and the title's logo beside how long is left. An
+/// episode shows its show's picture and logo, with its number by the time.
+struct ContinueWatchingCard: View {
+    @Environment(MediaLibrary.self) private var media
+    #if os(tvOS)
+    @Environment(\.lineupTVSelectableFocused) private var focused
+    #endif
+    let item: MediaItem
+    let width: CGFloat
+
+    #if os(tvOS)
+    static let shelfWidth: CGFloat = 500
+    private static let radius: CGFloat = 22
+    private static let inset: CGFloat = 22
+    private static let barHeight: CGFloat = 8
+    private static let logoHeight: CGFloat = 50
+    private static let textSize: CGFloat = 22
+    #else
+    static let shelfWidth: CGFloat = 300
+    private static let radius: CGFloat = 16
+    private static let inset: CGFloat = 14
+    private static let barHeight: CGFloat = 5
+    private static let logoHeight: CGFloat = 32
+    private static let textSize: CGFloat = 14
+    #endif
+
+    /// The card's height for a width: a 16:9 picture with the bar and the
+    /// logo's line along its foot.
+    static func height(for width: CGFloat) -> CGFloat { (width * 0.70).rounded() }
+
+    private var shown: MediaItem { media.displayItem(item) }
+    /// Whose picture and logo: an episode's show, or the title itself.
+    private var subject: MediaItem { media.series(of: shown) ?? shown }
+
+    static func pictureURL(for item: MediaItem, width: CGFloat, in media: MediaLibrary) -> URL? {
+        let shown = media.displayItem(item)
+        let subject = media.series(of: shown) ?? shown
+        let pixels = Int(width * 2)
+        return media.backdropURL(for: subject, width: pixels)
+            ?? media.backdropURL(for: shown, width: pixels)
+            ?? media.imageURL(for: shown, width: pixels)
+    }
+
+    /// "2h 25m remaining", or "S1 · E8 · 42m remaining" for an episode.
+    private func remaining(_ playback: MediaCardPlayback?) -> String? {
+        guard let playback, !playback.watched else { return nil }
+        let label = playback.label.hasSuffix(" left")
+            ? String(playback.label.dropLast(" left".count)) + " remaining" : playback.label
+        guard shown.type == "Episode", let number = shown.indexNumber else { return label }
+        return "S\(shown.parentIndexNumber ?? 1) · E\(number) · " + label
+    }
+
+    var body: some View {
+        let height = Self.height(for: width)
+        let shape = RoundedRectangle(cornerRadius: Self.radius, style: .continuous)
+        let playback = media.cardPlayback(for: item, asShow: false)
+        let text = remaining(playback)
+        ZStack(alignment: .bottomLeading) {
+            Color.black
+            Color.clear
+                .frame(width: width, height: width * 9 / 16)
+                .overlay {
+                    LineupArtView(url: Self.pictureURL(for: item, width: width, in: media), width: width) { image in
+                        if let image {
+                            image.resizable().scaledToFill()
+                        } else {
+                            LinearGradient(colors: [LineupStyle.raised, LineupStyle.surface],
+                                           startPoint: .topLeading, endPoint: .bottomTrailing)
+                        }
+                    }
+                }
+                .clipped()
+                .frame(maxHeight: .infinity, alignment: .top)
+            LinearGradient(stops: [.init(color: .clear, location: 0.30),
+                                   .init(color: .black.opacity(0.78), location: 0.66),
+                                   .init(color: .black, location: 0.82)],
+                           startPoint: .top, endPoint: .bottom)
+            VStack(alignment: .leading, spacing: Self.inset * 0.9) {
+                GeometryReader { bar in
+                    let fraction = min(1, max(0.03, playback?.fraction ?? 0))
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Color.white.opacity(0.28))
+                        Capsule().fill(LineupStyle.live).frame(width: bar.size.width * fraction)
+                    }
+                }
+                .frame(height: Self.barHeight)
+                HStack(alignment: .center, spacing: Self.inset) {
+                    LineupTitleLogo(item: subject, width: width * 0.42, height: Self.logoHeight, alignment: .leading) {
+                        Text(subject.name)
+                            .font(.inter(Self.textSize + 2, .bold))
+                            .foregroundStyle(.white)
+                            .lineLimit(2)
+                            .minimumScaleFactor(0.75)
+                    }
+                    if let text {
+                        Text(text)
+                            .font(.inter(Self.textSize, .medium))
+                            .foregroundStyle(Color.white.opacity(0.72))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                    }
+                    Spacer(minLength: 0)
+                }
+            }
+            .padding(Self.inset)
+        }
+        .frame(width: width, height: height)
+        .clipShape(shape)
+        .overlay(shape.stroke(Color.white.opacity(0.08), lineWidth: 1))
+        #if os(tvOS)
+        .lineupFocusLayer(focused, in: shape)
+        #endif
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel([subject.name, shown.type == "Episode" ? shown.name : nil].compactMap { $0 }.joined(separator: ", "))
+        .accessibilityValue(text ?? "")
+    }
+}
