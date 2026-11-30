@@ -55,11 +55,9 @@ struct MediaLibraryHero: View {
     #if !os(tvOS)
     let scrollActivity: MobileLibraryScrollActivity
     var artworkMargins = EdgeInsets()
-    /// The page colour the hero's picture fades into, below it.
-    var pageTint: Color = LineupStyle.background
-    /// Told the colour of each title the hero comes to, for the page behind
-    /// it; nil for a title without one.
-    var onTint: (Color?) -> Void = { _ in }
+    /// The page colour: set to each title's as the hero comes to it, and
+    /// what the hero's picture fades into.
+    var tint: MobileLibraryTint? = nil
     #endif
     @State private var index = 0
     @State private var isDragging = false
@@ -108,10 +106,13 @@ struct MediaLibraryHero: View {
                         await rotate(pixels: pixels)
                     }
                     // The page behind takes this title's colour.
-                    .task(id: artworkURL(for: items[current])) {
-                        let tint = await MobileArtworkTint.tint(artworkURL(for: items[current]))
+                    // Only while the hero is on screen: a tab kept alive
+                    // behind another one does no colour work.
+                    .task(id: isVisible ? artworkURL(for: items[current]) : nil) {
+                        guard isVisible, let tint else { return }
+                        let colour = await MobileArtworkTint.tint(artworkURL(for: items[current]))
                         guard !Task.isCancelled else { return }
-                        onTint(tint)
+                        tint.show(colour)
                     }
                     .task(id: LibraryHeroRotationKey(items: items.map(\.libraryKey), index: current,
                                                     enabled: isVisible && scenePhase == .active,
@@ -125,8 +126,6 @@ struct MediaLibraryHero: View {
                             for step in 1...min(2, candidates.count - 1) {
                                 let upcoming = candidates[(current + step) % candidates.count]
                                 group.addTask(priority: .utility) { await media.warmTitleLogos(for: upcoming) }
-                                let picture = artworkURL(for: upcoming)
-                                group.addTask(priority: .utility) { _ = await MobileArtworkTint.tint(picture) }
                             }
                         }
                     }
@@ -383,7 +382,7 @@ struct MediaLibraryHero: View {
             // Into the page's own colour, the title's tint, which carries on
             // down behind the shelves. A filled shape, so a change of title
             // blends the colour rather than swapping it.
-            Rectangle().fill(pageTint)
+            MobileLibraryTintFill(tint: tint)
                 .mask {
                     LinearGradient(stops: [
                         .init(color: .clear, location: fadeTop / height),

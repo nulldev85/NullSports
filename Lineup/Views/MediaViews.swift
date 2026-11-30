@@ -833,7 +833,8 @@ struct MediaCatalogsScreen: View {
     @State private var phoneScrollActivity = MobileLibraryScrollActivity()
     @Environment(\.mobileUsesVerticalBars) private var verticalBars
     /// The colour of the title the hero is showing, behind the whole page.
-    @State private var heroTint: Color?
+    /// Not read here, so a change of colour doesn't redraw the shelves.
+    @State private var libraryTint = MobileLibraryTint()
     #endif
     #if os(tvOS)
     @StateObject private var tvPreview = TVMediaPreviewState()
@@ -954,7 +955,7 @@ struct MediaCatalogsScreen: View {
                                 if let heroCatalog = media.heroCatalog {
                                     MediaLibraryHero(catalog: heroCatalog, onOpen: openHeroItem,
                                                      scrollActivity: phoneScrollActivity, artworkMargins: margins,
-                                                     pageTint: pageTint, onTint: showTint)
+                                                     tint: libraryTint)
                                 }
                                 if let onAddServer {
                                     MobileAddServerPrompt(action: onAddServer)
@@ -980,9 +981,9 @@ struct MediaCatalogsScreen: View {
                     .ignoresSafeArea(edges: headsWithShelf ? [] : .top)
                     // The hero's title's colour, from under the clock to
                     // under the tab bar, blending as the hero moves on.
-                    .background { Rectangle().fill(pageTint).ignoresSafeArea() }
+                    .background { MobileLibraryTintFill(tint: libraryTint).ignoresSafeArea() }
                     .onChange(of: media.heroCatalog == nil) { _, gone in
-                        if gone { showTint(nil) }
+                        if gone { libraryTint.show(nil) }
                     }
                     #endif
                 }
@@ -1027,15 +1028,6 @@ struct MediaCatalogsScreen: View {
             searching = false
         }
     }
-
-    #if !os(tvOS)
-    private var pageTint: Color { heroTint ?? LineupStyle.background }
-
-    private func showTint(_ tint: Color?) {
-        guard tint != heroTint else { return }
-        withAnimation(.easeInOut(duration: reduceMotion ? 0.2 : 0.9)) { heroTint = tint }
-    }
-    #endif
 
     /// One of the phone's rows: the device's own, or a shelf.
     private enum PhoneRow: Identifiable {
