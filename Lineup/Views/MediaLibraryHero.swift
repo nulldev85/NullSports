@@ -55,6 +55,11 @@ struct MediaLibraryHero: View {
     #if !os(tvOS)
     let scrollActivity: MobileLibraryScrollActivity
     var artworkMargins = EdgeInsets()
+    /// The page colour the hero's picture fades into, below it.
+    var pageTint: Color = LineupStyle.background
+    /// Told the colour of each title the hero comes to, for the page behind
+    /// it; nil for a title without one.
+    var onTint: (Color?) -> Void = { _ in }
     #endif
     @State private var index = 0
     @State private var isDragging = false
@@ -102,6 +107,12 @@ struct MediaLibraryHero: View {
                         guard rotates else { return }
                         await rotate(pixels: pixels)
                     }
+                    // The page behind takes this title's colour.
+                    .task(id: artworkURL(for: items[current])) {
+                        let tint = await MobileArtworkTint.tint(artworkURL(for: items[current]))
+                        guard !Task.isCancelled else { return }
+                        onTint(tint)
+                    }
                     .task(id: LibraryHeroRotationKey(items: items.map(\.libraryKey), index: current,
                                                     enabled: isVisible && scenePhase == .active,
                                                     pixels: pixels)) {
@@ -114,6 +125,8 @@ struct MediaLibraryHero: View {
                             for step in 1...min(2, candidates.count - 1) {
                                 let upcoming = candidates[(current + step) % candidates.count]
                                 group.addTask(priority: .utility) { await media.warmTitleLogos(for: upcoming) }
+                                let picture = artworkURL(for: upcoming)
+                                group.addTask(priority: .utility) { _ = await MobileArtworkTint.tint(picture) }
                             }
                         }
                     }
@@ -367,12 +380,18 @@ struct MediaLibraryHero: View {
         }
         .frame(height: slideHeight, alignment: .top)
         .overlay {
-            LinearGradient(stops: [
-                .init(color: .clear, location: fadeTop / height),
-                .init(color: LineupStyle.background.opacity(0.55), location: (fadeTop + reach) / 2 / height),
-                .init(color: LineupStyle.background, location: reach / height),
-                .init(color: LineupStyle.background, location: 1)
-            ], startPoint: .top, endPoint: .bottom)
+            // Into the page's own colour, the title's tint, which carries on
+            // down behind the shelves. A filled shape, so a change of title
+            // blends the colour rather than swapping it.
+            Rectangle().fill(pageTint)
+                .mask {
+                    LinearGradient(stops: [
+                        .init(color: .clear, location: fadeTop / height),
+                        .init(color: .black.opacity(0.55), location: (fadeTop + reach) / 2 / height),
+                        .init(color: .black, location: reach / height),
+                        .init(color: .black, location: 1)
+                    ], startPoint: .top, endPoint: .bottom)
+                }
         }
         .mobileHeroArtworkMargins(artworkMargins)
     }

@@ -832,6 +832,8 @@ struct MediaCatalogsScreen: View {
     #if !os(tvOS)
     @State private var phoneScrollActivity = MobileLibraryScrollActivity()
     @Environment(\.mobileUsesVerticalBars) private var verticalBars
+    /// The colour of the title the hero is showing, behind the whole page.
+    @State private var heroTint: Color?
     #endif
     #if os(tvOS)
     @StateObject private var tvPreview = TVMediaPreviewState()
@@ -951,7 +953,8 @@ struct MediaCatalogsScreen: View {
                             LazyVStack(alignment: .leading, spacing: catalogSpacing) {
                                 if let heroCatalog = media.heroCatalog {
                                     MediaLibraryHero(catalog: heroCatalog, onOpen: openHeroItem,
-                                                     scrollActivity: phoneScrollActivity, artworkMargins: margins)
+                                                     scrollActivity: phoneScrollActivity, artworkMargins: margins,
+                                                     pageTint: pageTint, onTint: showTint)
                                 }
                                 if let onAddServer {
                                     MobileAddServerPrompt(action: onAddServer)
@@ -975,6 +978,12 @@ struct MediaCatalogsScreen: View {
                     // sit under the clock instead, so the page keeps clear of
                     // it.
                     .ignoresSafeArea(edges: headsWithShelf ? [] : .top)
+                    // The hero's title's colour, from under the clock to
+                    // under the tab bar, blending as the hero moves on.
+                    .background { Rectangle().fill(pageTint).ignoresSafeArea() }
+                    .onChange(of: media.heroCatalog == nil) { _, gone in
+                        if gone { showTint(nil) }
+                    }
                     #endif
                 }
             }
@@ -1018,6 +1027,15 @@ struct MediaCatalogsScreen: View {
             searching = false
         }
     }
+
+    #if !os(tvOS)
+    private var pageTint: Color { heroTint ?? LineupStyle.background }
+
+    private func showTint(_ tint: Color?) {
+        guard tint != heroTint else { return }
+        withAnimation(.easeInOut(duration: reduceMotion ? 0.2 : 0.9)) { heroTint = tint }
+    }
+    #endif
 
     /// One of the phone's rows: the device's own, or a shelf.
     private enum PhoneRow: Identifiable {
