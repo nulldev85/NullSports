@@ -893,16 +893,43 @@ struct ContinueWatchingCard: View {
     static func height(for width: CGFloat) -> CGFloat { (width * 0.70).rounded() }
 
     private var shown: MediaItem { media.displayItem(item) }
-    /// Whose picture and logo: an episode's show, or the title itself.
-    private var subject: MediaItem { media.series(of: shown) ?? shown }
+    private var subject: MediaItem { Self.subject(for: item, in: media) }
 
-    static func pictureURL(for item: MediaItem, width: CGFloat, in media: MediaLibrary) -> URL? {
+    /// What each card settled on this session. Worked out again as metadata
+    /// and shows arrive, an episode's card went from its own picture to its
+    /// show's while it was on screen -- art changing under a finger
+    /// scrolling the row. Once found, a card keeps it.
+    @MainActor private static var keptSubjects: [String: MediaItem] = [:]
+    @MainActor private static var keptPictures: [String: URL] = [:]
+
+    /// Whose picture and logo: an episode's show, or the title itself.
+    @MainActor static func subject(for item: MediaItem, in media: MediaLibrary) -> MediaItem {
+        if let kept = keptSubjects[item.libraryKey] { return kept }
         let shown = media.displayItem(item)
-        let subject = media.series(of: shown) ?? shown
+        guard shown.type == "Episode" else { return shown }
+        guard let series = media.series(of: shown) else { return shown }
+        keptSubjects[item.libraryKey] = series
+        return series
+    }
+
+    @MainActor static func pictureURL(for item: MediaItem, width: CGFloat, in media: MediaLibrary) -> URL? {
+        if let kept = keptPictures[item.libraryKey] { return kept }
+        let shown = media.displayItem(item)
+        let subject = Self.subject(for: item, in: media)
         let pixels = Int(width * 2)
-        return media.backdropURL(for: subject, width: pixels)
+        let url = media.backdropURL(for: subject, width: pixels)
             ?? media.backdropURL(for: shown, width: pixels)
             ?? media.imageURL(for: shown, width: pixels)
+        // An episode's own picture stands in only until its show is known.
+        if let url, subject.libraryKey != shown.libraryKey || shown.type != "Episode" {
+            keptPictures[item.libraryKey] = url
+        }
+        return url
+    }
+
+    /// The logo's address, for a row to fetch before its cards are drawn.
+    @MainActor static func logoURL(for item: MediaItem, in media: MediaLibrary) -> URL? {
+        media.logoURL(for: subject(for: item, in: media))
     }
 
     /// "2h 25m remaining", or "S1 · E8 · 42m remaining" for an episode.
@@ -942,17 +969,19 @@ struct ContinueWatchingCard: View {
             VStack(alignment: .leading, spacing: Self.inset * 0.9) {
                 // Up Next hasn't been started: no bar until it has.
                 if let started = playback?.fraction, started > 0, playback?.watched != true {
-                    GeometryReader { bar in
-                        let fraction = min(1, max(0.03, started))
-                        ZStack(alignment: .leading) {
-                            Capsule().fill(Color.white.opacity(0.28))
-                            Capsule().fill(LineupStyle.live).frame(width: bar.size.width * fraction)
+                    // Sized from the card's own width: a bar that measured
+                    // itself did so again on every frame of a scroll.
+                    let track = width - Self.inset * 2
+                    Capsule().fill(Color.white.opacity(0.28))
+                        .frame(width: track, height: Self.barHeight)
+                        .overlay(alignment: .leading) {
+                            Capsule().fill(LineupStyle.live)
+                                .frame(width: track * min(1, max(0.03, started)), height: Self.barHeight)
                         }
-                    }
-                    .frame(height: Self.barHeight)
                 }
                 HStack(alignment: .center, spacing: Self.inset) {
-                    LineupTitleLogo(item: subject, width: width * 0.42, height: Self.logoHeight, alignment: .leading) {
+                    LineupTitleLogo(item: subject, width: width * 0.42, height: Self.logoHeight, alignment: .leading,
+                                    shadowed: false, keepsFirst: true) {
                         Text(subject.name)
                             .font(.inter(Self.textSize + 2, .bold))
                             .foregroundStyle(.white)
