@@ -827,10 +827,12 @@ private struct TVFeaturedGameHero: View {
             Text(game.isLive ? "Watch Live" : "Pregame")
                 .font(.inter(17, .heavy))
         }
-        .foregroundStyle(focused ? Color.black : Color.white)
+        .foregroundStyle(Color.white)
         .padding(.horizontal, 22).padding(.vertical, 10)
-        .background(focused ? Color.white : Color.white.opacity(0.16), in: Capsule())
-        .overlay(Capsule().strokeBorder(focused ? Color.clear : Color.white.opacity(0.24), lineWidth: 1))
+        // With the card under the remote, the tab bar's focused look: glass
+        // and a white edge rather than solid white.
+        .background(Color.white.opacity(focused ? 0.20 : 0.16), in: Capsule())
+        .overlay(Capsule().strokeBorder(Color.white.opacity(focused ? 0.50 : 0.24), lineWidth: focused ? 1.5 : 1))
     }
 
     private func heroTeam(name: String, logo: String, rank: Int?, record: String?,
