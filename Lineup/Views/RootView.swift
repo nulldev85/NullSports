@@ -116,6 +116,11 @@ final class TVTabBarState {
     /// Incremented whenever focus leaves the Settings tab downward so Settings
     /// lands on its left category sidebar instead of the sub-settings column.
     var focusSettingsSidebar = 0
+    /// The Library's artwork, drawn behind the whole screen -- tab bar
+    /// included -- while the Library's shelves show. Drawn inside the
+    /// Library, it stopped under the tab bar: the navigation it sits in cuts
+    /// off anything above its own frame.
+    var libraryCanvas: TVMediaPreviewState?
     @ObservationIgnored private var pagesOpen: Set<UUID> = []
 
     func pageAppeared(_ id: UUID) { pagesOpen.insert(id); sync() }
@@ -337,6 +342,11 @@ struct MainView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .animation(.easeInOut(duration: 0.25), value: tabBar.hidden)
+        .background {
+            if selectedTab == 2, !tabBar.hidden, let canvas = tabBar.libraryCanvas {
+                TVMediaLibraryCanvas(preview: canvas).ignoresSafeArea()
+            }
+        }
         .environment(\.tvTabBar, tabBar)
         .environment(\.tvShowTabs, { tabFocus = selectedTab })
         // Every tab sits on the same plain ground under the same tabs.

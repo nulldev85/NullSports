@@ -127,6 +127,9 @@ struct MediaServersView: View {
             #if os(tvOS)
             TVMediaServersHome(addingServer: $addingServer, searchingLibrary: $searchingLibrary)
                 .tvBackToTabs()
+                // The navigation paints no ground of its own: the Library's
+                // artwork, behind the whole screen, shows through it.
+                .containerBackground(.clear, for: .navigation)
             #else
             Group {
                 // The built-in rows come from public charts and need no server:
@@ -748,13 +751,16 @@ private struct TVMediaServersHome: View {
                                        set: { media.collectionSelectionItem = $0 })) { item in
             TVCollectionPicker(item: item).environment(media)
         }
-        .background(
-            ZStack {
-                LineupStyle.background
-                RadialGradient(colors: [LineupStyle.lightPurple.opacity(0.055), .clear],
-                    center: .topTrailing, startRadius: 30, endRadius: 760)
-            }.ignoresSafeArea()
-        )
+        // Clear while the shelves' artwork is drawn behind the whole screen.
+        .background {
+            if tabBar?.libraryCanvas == nil {
+                ZStack {
+                    LineupStyle.background
+                    RadialGradient(colors: [LineupStyle.lightPurple.opacity(0.055), .clear],
+                        center: .topTrailing, startRadius: 30, endRadius: 760)
+                }.ignoresSafeArea()
+            }
+        }
     }
 }
 
@@ -1392,21 +1398,17 @@ struct MediaCatalogsScreen: View {
         // resize it. In the stack, a picture or a block of words taller than
         // the screen made the stack taller, and the whole screen -- shelf,
         // Play and artwork -- jumped as the remote moved between titles.
-        .background {
-            // Up behind the tab bar to the top of the screen, as the room it
-            // is: the tabs float over the artwork rather than sitting on a
-            // band of their own above it.
-            TVMediaLibraryCanvas(preview: tvPreview)
-                .padding(.top, -Self.tvTabBarHeight)
-                .ignoresSafeArea()
-        }
+        // The artwork is drawn behind the whole screen, tab bar included
+        // (`TVTabBarState.libraryCanvas`), so it reaches the top of it.
         // Only the artwork may run behind the top navigation. Focusable
         // Library content must retain its top safe area.
         .ignoresSafeArea(.container, edges: [.horizontal, .bottom])
         .onAppear {
             tabBar?.reset()
+            tabBar?.libraryCanvas = tvPreview
             showFirstPreview(in: shelves)
         }
+        .onDisappear { if tabBar?.libraryCanvas === tvPreview { tabBar?.libraryCanvas = nil } }
         .onChange(of: heroItems.first?.libraryKey) { _, _ in showFirstPreview(in: tvShelves) }
         .onChange(of: shelves.first?.items.first?.libraryKey) { _, _ in showFirstPreview(in: tvShelves) }
         .onChange(of: tvFocus) { previous, place in
@@ -1627,9 +1629,6 @@ struct MediaCatalogsScreen: View {
     /// Between the hero's Play and the shelf's heading.
     private static let tvShelfTop: CGFloat = 10
 
-    /// More than the tab bar's height, so the artwork reaches the top of the
-    /// screen behind it whatever the bar measures.
-    private static let tvTabBarHeight: CGFloat = 220
 
     private func tvCard(_ item: MediaItem, slot: Int, shelf: TVLibraryShelf, shape: MediaArtShape) -> some View {
         let focused = tvFocus == .card(slot)
@@ -2094,7 +2093,7 @@ struct MediaCatalogsScreen: View {
 
     private func cardWidth(_ shape: MediaArtShape) -> CGFloat {
         #if os(tvOS)
-        shape == .poster ? 230 : 360
+        shape == .poster ? 200 : 320
         #else
         shape == .poster ? 150 : 232
         #endif
