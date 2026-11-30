@@ -937,20 +937,10 @@ struct MediaCatalogsScreen: View {
                     #endif
                 } else {
                     #if os(tvOS)
-                    // The phone's Library: every shelf in one column, in the
-                    // viewer's order, each its own row of cards. Up and down
-                    // move between shelves, left and right along one, and
-                    // nothing behind them changes as the remote moves.
-                    ScrollView(.vertical) {
-                        LazyVStack(alignment: .leading, spacing: 48) {
-                            // Lineup's Library, or one server's own.
-                            TVServerLibrarySwitcher()
-                            libraryShelves
-                        }
-                        .padding(.top, 24)
-                        .padding(.bottom, 80)
-                    }
-                    .scrollClipDisabled()
+                    // One shelf at a time along the foot, the title the
+                    // remote is on filling the screen above it, told from the
+                    // top left. Up and down bring in the shelf before or after.
+                    tvBrowser
                     #else
                     // With side tabs the hero's artwork and every shelf's
                     // panel run on into the margin the tabs sit in.
@@ -1258,10 +1248,22 @@ struct MediaCatalogsScreen: View {
     }
 
     #if os(tvOS)
-    /// The Library no longer previews the card under the remote: doing so
-    /// fetched every focused title's full record from its server and swapped
-    /// a full-screen backdrop for it, at every press.
-    private func preview(_ item: MediaItem, when focused: Bool) {}
+    /// The title under the remote fills the screen. Not at every press: the
+    /// preview changes once the remote rests on a title, a swipe across a row
+    /// changes nothing on the way, and the title's full record is asked for
+    /// only after that, once, and kept (`TVMediaPreviewState.focus`). The
+    /// neighbours' artwork is fetched ahead (`tvFocusChanged`).
+    private func preview(_ item: MediaItem, when focused: Bool) {
+        tvPreview.focus(item, focused: focused) { item in try? await media.details(of: item) }
+    }
+
+    /// What the screen shows before the remote has rested anywhere: the
+    /// featured title, or the first title in the first shelf.
+    private func showFirstPreview(in shelves: [TVLibraryShelf]) {
+        tvPreview.setInitial(heroItem ?? shelves.first?.items.first(where: {
+            StreamingService.service(for: $0) == nil
+        }))
+    }
 
     private func rotateLibraryPreview() async {
         let candidates = heroItems
@@ -1359,12 +1361,15 @@ struct MediaCatalogsScreen: View {
         let shelves = tvShelves
         let index = min(shelfIndex, max(0, shelves.count - 1))
         let rowShape = shelves.indices.contains(index) ? MediaArtShape.forItems(shelves[index].items) : .poster
-        let blockHeight = shelves.isEmpty ? 0 : tvShelfBlockHeight(for: rowShape)
+        let blockHeight = shelves.isEmpty ? 0
+            : tvShelfBlockHeight(for: rowShape, watching: Self.usesWatchingCards(shelves[index].id))
         return GeometryReader { bounds in
             let heroHeight = max(0, bounds.size.height - blockHeight)
             let compact = heroHeight < 560
             VStack(spacing: 0) {
-                VStack(spacing: compact ? 12 : 24) {
+                VStack(alignment: .leading, spacing: compact ? 12 : 24) {
+                    // Lineup's Library, or one server's own.
+                    TVServerLibrarySwitcher()
                     TVMediaLibraryPreview(item: tvPreview.item, steady: true, compact: compact)
                         .allowsHitTesting(false)
                     if !heroItems.isEmpty {
@@ -1372,8 +1377,8 @@ struct MediaCatalogsScreen: View {
                     }
                 }
                 .padding(.vertical, 16)
-                .frame(maxWidth: .infinity)
-                .frame(height: heroHeight, alignment: .center)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(height: heroHeight, alignment: .topLeading)
                 .clipped()
                 if !shelves.isEmpty {
                     shelfBlock(shelves[index], index: index, count: shelves.count)
@@ -1394,7 +1399,12 @@ struct MediaCatalogsScreen: View {
         // Only the artwork may run behind the top navigation. Focusable
         // Library content must retain its top safe area.
         .ignoresSafeArea(.container, edges: [.horizontal, .bottom])
-        .onAppear { tabBar?.reset() }
+        .onAppear {
+            tabBar?.reset()
+            showFirstPreview(in: shelves)
+        }
+        .onChange(of: heroItems.first?.libraryKey) { _, _ in showFirstPreview(in: tvShelves) }
+        .onChange(of: shelves.first?.items.first?.libraryKey) { _, _ in showFirstPreview(in: tvShelves) }
         .onChange(of: tvFocus) { previous, place in
             if place == .shelfAbove { cameUpFromRow(previous) } else { tvFocusChanged(to: place) }
         }
@@ -1489,10 +1499,12 @@ struct MediaCatalogsScreen: View {
     /// The row's height: its heading, the tallest card it can hold with that
     /// card's two lines of title, and the last of those resting a few points
     /// above the screen's edge.
-    private func tvShelfBlockHeight(for shape: MediaArtShape) -> CGFloat {
-        let width = cardWidth(shape)
-        let art = width / shape.ratio
-        let caption: CGFloat = 10 + 56
+    private func tvShelfBlockHeight(for shape: MediaArtShape, watching: Bool = false) -> CGFloat {
+        // Continue Watching's and Up Next's cards carry their words on the
+        // picture, with no caption under it.
+        let width = watching ? ContinueWatchingCard.shelfWidth : cardWidth(shape)
+        let art = watching ? ContinueWatchingCard.height(for: width) : width / shape.ratio
+        let caption: CGFloat = watching ? 0 : 10 + 56
         let heading: CGFloat = 34 + 14
         return Self.tvShelfTop + heading + 16 + art + caption + 18
     }

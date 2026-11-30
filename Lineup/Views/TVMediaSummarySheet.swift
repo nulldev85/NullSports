@@ -25,9 +25,11 @@ struct TVMediaSummaryPreview: View {
                 .foregroundStyle(LineupStyle.highlight)
             }
             .multilineTextAlignment(.leading)
+            // Straight on the artwork, with no panel behind it: a soft
+            // shadow keeps it read over a bright picture. The highlight
+            // still shows when the remote is on it.
+            .shadow(color: .black.opacity(0.75), radius: 10, y: 2)
             .padding(compact ? 12 : 22)
-            .background(LineupPresentationStyle.card.opacity(0.88),
-                        in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
         .accessibilityLabel("Full summary. \(text)")
         .accessibilityAddTraits(.isButton)

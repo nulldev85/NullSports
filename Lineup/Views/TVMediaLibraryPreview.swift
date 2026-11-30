@@ -261,14 +261,16 @@ struct TVMediaLibraryPreview: View {
     var body: some View {
         Group {
             if let item {
-                VStack(alignment: steady ? .center : .leading, spacing: compact ? 10 : 13) {
+                // Browsing, the title is told from the top left, over the
+                // artwork that fills the screen behind it.
+                VStack(alignment: .leading, spacing: compact ? 10 : 13) {
                     titleLockup(item)
                     ratingsRow(item)
                     metadataLine(item)
                     overviewText(item)
                     if steady {
                         Color.clear.frame(height: 44)
-                            .overlay(alignment: .center) { castLine(item) }
+                            .overlay(alignment: .leading) { castLine(item) }
                     } else {
                         castLine(item)
                     }
@@ -276,7 +278,7 @@ struct TVMediaLibraryPreview: View {
                 .id(item.libraryKey)
                 .transition(.opacity)
                 .frame(maxWidth: .infinity, maxHeight: steady ? nil : .infinity,
-                       alignment: steady ? .center : .bottomLeading)
+                       alignment: steady ? .topLeading : .bottomLeading)
                 .padding(.horizontal, 72)
                 .padding(.top, steady ? 0 : 112)
                 .padding(.bottom, steady ? 0 : 24)
@@ -295,13 +297,13 @@ struct TVMediaLibraryPreview: View {
     @ViewBuilder
     private func titleLockup(_ item: MediaItem) -> some View {
         LineupTitleLogo(item: item, width: 620, height: compact ? 76 : 105,
-                        alignment: steady ? .center : .leading) {
+                        alignment: .leading) {
             Text(item.name)
                 .font(.inter(46, .bold))
                 .foregroundStyle(.white)
                 .lineLimit(2)
                 .minimumScaleFactor(0.7)
-                .multilineTextAlignment(steady ? .center : .leading)
+                .multilineTextAlignment(.leading)
                 .shadow(color: .black.opacity(0.72), radius: 12, y: 3)
         }
     }
@@ -324,7 +326,7 @@ struct TVMediaLibraryPreview: View {
                 .font(.inter(steady ? 24 : 19, .semibold))
                 .foregroundStyle(.white.opacity(0.92))
                 .lineLimit(1)
-                .multilineTextAlignment(steady ? .center : .leading)
+                .multilineTextAlignment(.leading)
                 .shadow(color: .black.opacity(0.75), radius: 10, y: 2)
         }
     }
@@ -337,8 +339,8 @@ struct TVMediaLibraryPreview: View {
                 .font(.inter(steady ? 26 : 18, .medium))
                 .foregroundStyle(.white.opacity(0.9))
                 .lineLimit(compact ? 2 : 3, reservesSpace: steady)
-                .multilineTextAlignment(steady ? .center : .leading)
-                .frame(maxWidth: steady ? 1080 : 820, alignment: steady ? .center : .leading)
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: steady ? 980 : 820, alignment: .leading)
                 .shadow(color: .black.opacity(0.75), radius: 10, y: 2)
         }
     }
