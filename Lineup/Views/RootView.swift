@@ -317,6 +317,9 @@ struct MainView: View {
             if !tabBar.hidden {
                 TVTabStrip(tabs: Self.tabs, selection: selectedTab, focus: $tabFocus) { selectedTab = $0 }
                     .transition(.move(edge: .top).combined(with: .opacity))
+                    // Over the tab screens: the Library's artwork runs up
+                    // behind the tabs, and must not be drawn over them.
+                    .zIndex(1)
             }
             ZStack {
                 ForEach(Self.tabs) { tab in

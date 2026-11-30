@@ -873,12 +873,14 @@ struct ContinueWatchingCard: View {
     let width: CGFloat
 
     #if os(tvOS)
-    static let shelfWidth: CGFloat = 500
-    private static let radius: CGFloat = 22
-    private static let inset: CGFloat = 22
-    private static let barHeight: CGFloat = 8
-    private static let logoHeight: CGFloat = 50
-    private static let textSize: CGFloat = 22
+    /// About two posters wide, and a little shorter than one: the same
+    /// footprint as the posters around it, turned landscape.
+    static let shelfWidth: CGFloat = 380
+    private static let radius: CGFloat = 18
+    private static let inset: CGFloat = 18
+    private static let barHeight: CGFloat = 6
+    private static let logoHeight: CGFloat = 40
+    private static let textSize: CGFloat = 19
     #else
     static let shelfWidth: CGFloat = 300
     private static let radius: CGFloat = 16

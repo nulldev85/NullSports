@@ -1372,9 +1372,6 @@ struct MediaCatalogsScreen: View {
                     TVServerLibrarySwitcher()
                     TVMediaLibraryPreview(item: tvPreview.item, steady: true, compact: compact)
                         .allowsHitTesting(false)
-                    if !heroItems.isEmpty {
-                        heroRow.lineupFocusRegion()
-                    }
                 }
                 .padding(.vertical, 16)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -1395,7 +1392,14 @@ struct MediaCatalogsScreen: View {
         // resize it. In the stack, a picture or a block of words taller than
         // the screen made the stack taller, and the whole screen -- shelf,
         // Play and artwork -- jumped as the remote moved between titles.
-        .background { TVMediaLibraryCanvas(preview: tvPreview) }
+        .background {
+            // Up behind the tab bar to the top of the screen, as the room it
+            // is: the tabs float over the artwork rather than sitting on a
+            // band of their own above it.
+            TVMediaLibraryCanvas(preview: tvPreview)
+                .padding(.top, -Self.tvTabBarHeight)
+                .ignoresSafeArea()
+        }
         // Only the artwork may run behind the top navigation. Focusable
         // Library content must retain its top safe area.
         .ignoresSafeArea(.container, edges: [.horizontal, .bottom])
@@ -1575,16 +1579,6 @@ struct MediaCatalogsScreen: View {
                     }
                 }
                 Spacer()
-                // Where this shelf is among them, and that up and down move
-                // through the rest.
-                HStack(spacing: 10) {
-                    Image(systemName: "chevron.up").opacity(index > 0 ? 1 : 0.3)
-                    Text("\(index + 1) of \(count)").font(.interDigits(15, .semibold))
-                    Image(systemName: "chevron.down").opacity(index < count - 1 ? 1 : 0.3)
-                }
-                .font(.system(size: 13, weight: .bold, design: .rounded))
-                .foregroundStyle(LineupStyle.lightPurple.opacity(0.55))
-                .accessibilityHidden(true)
             }
             .id(shelf.id)
             .transition(.opacity.combined(with: .offset(y: shelfStepDown ? 18 : -18)))
@@ -1632,6 +1626,10 @@ struct MediaCatalogsScreen: View {
 
     /// Between the hero's Play and the shelf's heading.
     private static let tvShelfTop: CGFloat = 10
+
+    /// More than the tab bar's height, so the artwork reaches the top of the
+    /// screen behind it whatever the bar measures.
+    private static let tvTabBarHeight: CGFloat = 220
 
     private func tvCard(_ item: MediaItem, slot: Int, shelf: TVLibraryShelf, shape: MediaArtShape) -> some View {
         let focused = tvFocus == .card(slot)
