@@ -471,7 +471,9 @@ struct TVSportsBoard: View {
     }
 }
 
-/// Horizontal sport rail pill with unmistakable Apple TV focus & active states.
+/// Horizontal sport rail pill. Under the remote it looks as a tab does in the
+/// tab bar -- a light glass capsule with a white edge, its text and logo kept --
+/// rather than turning solid white.
 private struct TVSportRailPill: View {
     @Environment(\.lineupTVSelectableFocused) private var focused
     let title: String
@@ -489,43 +491,44 @@ private struct TVSportRailPill: View {
             } else if let symbol {
                 Image(systemName: symbol)
                     .font(.system(size: 16, weight: .bold, design: .rounded))
-                    .foregroundStyle(focused ? Color.black : (selected ? tint : tint.opacity(0.9)))
+                    .foregroundStyle(selected || focused ? tint : tint.opacity(0.9))
             }
 
             Text(title)
                 .font(.inter(20, focused || selected ? .heavy : .semibold))
-                .foregroundStyle(focused ? Color.black : Color.white.opacity(selected ? 0.98 : 0.84))
+                .foregroundStyle(Color.white.opacity(focused || selected ? 0.98 : 0.84))
                 .lineLimit(1)
 
             if liveCount > 0 {
                 Circle()
-                    .fill(focused ? Color.black.opacity(0.70) : LineupStyle.liveDot)
+                    .fill(LineupStyle.liveDot)
                     .frame(width: 8, height: 8)
             }
 
             if let trailingSymbol {
                 Image(systemName: trailingSymbol)
                     .font(.system(size: 14, weight: .bold))
-                    .foregroundStyle(focused ? Color.black.opacity(0.70) : Color.white.opacity(0.60))
+                    .foregroundStyle(Color.white.opacity(focused ? 0.85 : 0.60))
             }
         }
         .padding(.horizontal, 20)
         .frame(height: 52)
+        // Focused, the tab bar's own look: the same fill and edge as a tab
+        // under the remote.
         .background(
             focused
-                ? Color.white
+                ? Color.white.opacity(0.20)
                 : (selected ? tint.opacity(0.24) : Color.white.opacity(0.08)),
             in: Capsule()
         )
         .overlay(
             Capsule().strokeBorder(
                 focused
-                    ? Color.clear
+                    ? Color.white.opacity(0.50)
                     : (selected ? tint.opacity(0.65) : Color.white.opacity(0.14)),
-                lineWidth: selected ? 1.6 : 1
+                lineWidth: focused ? 1.5 : (selected ? 1.6 : 1)
             )
         )
-        .shadow(color: focused ? Color.white.opacity(0.26) : .clear, radius: 12)
         .animation(.spring(response: 0.22, dampingFraction: 0.8), value: focused)
     }
 }
