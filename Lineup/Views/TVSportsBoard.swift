@@ -756,14 +756,7 @@ private struct TVFeaturedGameHero: View {
         .frame(maxWidth: .infinity)
         .background {
             ZStack {
-                shape.fill(Color(red: 0.06, green: 0.065, blue: 0.085))
-                shape.fill(
-                    LinearGradient(
-                        colors: [awayColor.opacity(focused ? 0.44 : 0.34), homeColor.opacity(focused ? 0.44 : 0.34)],
-                        startPoint: .leading,
-                        endPoint: .trailing
-                    )
-                )
+                SportsCardWash(away: awayColor, home: homeColor, strength: focused ? 1.2 : 1)
                 if !game.isEvent {
                     Color.clear
                         .overlay {
@@ -778,26 +771,6 @@ private struct TVFeaturedGameHero: View {
                             }
                         }
                         .allowsHitTesting(false)
-                }
-                VStack(spacing: 0) {
-                    LinearGradient(colors: [Color.white.opacity(focused ? 0.14 : 0.09), .clear],
-                                   startPoint: .top, endPoint: .bottom)
-                        .frame(height: 84)
-                    Spacer(minLength: 0)
-                }
-                VStack(spacing: 0) {
-                    Spacer(minLength: 0)
-                    LinearGradient(
-                        stops: [
-                            .init(color: awayColor.opacity(0.95), location: 0),
-                            .init(color: awayColor.opacity(0.75), location: 0.47),
-                            .init(color: homeColor.opacity(0.75), location: 0.53),
-                            .init(color: homeColor.opacity(0.95), location: 1)
-                        ],
-                        startPoint: .leading,
-                        endPoint: .trailing
-                    )
-                    .frame(height: 4)
                 }
             }
             .clipShape(shape)
@@ -887,7 +860,7 @@ private struct TVFeaturedGameHero: View {
 
 /// Modern Head-to-Head Broadcast Duel card for the tvOS Sports grid:
 /// dual team-color gradient wash, ghosted corner crests, broadcast header bar,
-/// centered logo & score duel, and split team-color lower-third ribbon.
+/// centered logo & score duel on a dark team-colour wash.
 struct TVGameCard: View, Equatable {
     @Environment(\.lineupTVSelectableFocused) private var focused
     let game: SportsGame
@@ -1080,15 +1053,7 @@ struct TVGameCard: View, Equatable {
         .frame(maxWidth: .infinity, minHeight: 222, alignment: .topLeading)
         .background {
             ZStack {
-                shape.fill(Color(red: 0.068, green: 0.072, blue: 0.092))
-                // Signature dual team-color gradient colliding cleanly across the card
-                shape.fill(
-                    LinearGradient(
-                        colors: [awayColor.opacity(focused ? 0.40 : 0.28), homeColor.opacity(focused ? 0.40 : 0.28)],
-                        startPoint: .leading,
-                        endPoint: .trailing
-                    )
-                )
+                SportsCardWash(away: awayColor, home: homeColor, strength: focused ? 1.2 : 1)
                 // Ghosted corner watermark crests reusing the exact cached 56pt crest
                 // scaled up so there is zero extra image decode while scrolling.
                 if !game.isEvent {
@@ -1107,28 +1072,6 @@ struct TVGameCard: View, Equatable {
                             }
                         }
                         .allowsHitTesting(false)
-                }
-                // Subtle top specular glass sheen
-                VStack(spacing: 0) {
-                    LinearGradient(colors: [Color.white.opacity(focused ? 0.14 : 0.07), .clear],
-                                   startPoint: .top, endPoint: .bottom)
-                        .frame(height: 54)
-                    Spacer(minLength: 0)
-                }
-                // Split team-color bottom broadcast ribbon
-                VStack(spacing: 0) {
-                    Spacer(minLength: 0)
-                    LinearGradient(
-                        stops: [
-                            .init(color: awayColor.opacity(0.90), location: 0),
-                            .init(color: awayColor.opacity(0.68), location: 0.46),
-                            .init(color: homeColor.opacity(0.68), location: 0.54),
-                            .init(color: homeColor.opacity(0.90), location: 1)
-                        ],
-                        startPoint: .leading,
-                        endPoint: .trailing
-                    )
-                    .frame(height: 3.5)
                 }
             }
             .clipShape(shape)
