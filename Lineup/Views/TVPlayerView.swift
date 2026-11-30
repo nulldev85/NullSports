@@ -1800,11 +1800,15 @@ private struct TVPlayerChrome: View {
                     // size, its formats -- sat on the bar they describe,
                     // large enough to read from the couch.
                     VStack(alignment: .leading, spacing: 14) {
+                        // The film's or show's logo in place of its name; the
+                        // name until there is one, or where there is none.
                         if !isLive, let logoItem = synopsis?.logoItem {
-                            LineupTitleLogo(item: logoItem, width: 460, height: 120, alignment: .leading,
-                                            collapsesWhenMissing: true) { EmptyView() }
-                        }
-                        if !isLive {
+                            LineupTitleLogo(item: logoItem, width: 760, height: 120, alignment: .bottomLeading,
+                                            collapsesWhenMissing: true) {
+                                Text(nowPlayingTitle).font(.inter(34, .semibold)).lineLimit(1)
+                                    .foregroundStyle(LineupStyle.mediaText)
+                            }
+                        } else if !isLive {
                             Text(nowPlayingTitle).font(.inter(34, .semibold)).lineLimit(1)
                                 .foregroundStyle(LineupStyle.mediaText)
                         }

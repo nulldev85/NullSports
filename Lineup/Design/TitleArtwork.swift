@@ -84,8 +84,9 @@ struct LineupTitleLogo<Fallback: View>: View {
     let width: CGFloat
     let height: CGFloat
     var alignment: Alignment = .leading
-    /// Takes no room until there is a logo to show, for places with no
-    /// fallback that should not hold a gap for one -- above a seek bar.
+    /// Until there is a logo, takes only the room its fallback needs rather
+    /// than the logo's height -- a player's title line, say, which the logo
+    /// replaces when there is one.
     var collapsesWhenMissing = false
     @ViewBuilder var fallback: () -> Fallback
     @StateObject private var artwork = LineupTitleArtwork()
@@ -113,7 +114,7 @@ struct LineupTitleLogo<Fallback: View>: View {
                     .shadow(color: .black.opacity(0.65), radius: 8, y: 3)
                     .id(ObjectIdentifier(image)).transition(.opacity)
             }
-        }.frame(width: width, height: collapsesWhenMissing && image == nil ? 0 : height, alignment: alignment)
+        }.frame(width: width, height: collapsesWhenMissing && image == nil ? nil : height, alignment: alignment)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: image.map { ObjectIdentifier($0) })
         .accessibilityElement(children: .ignore).accessibilityLabel(item.name)
         .task(id: requestID) {

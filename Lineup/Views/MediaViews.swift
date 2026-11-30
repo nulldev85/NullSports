@@ -1587,7 +1587,7 @@ struct MediaCatalogsScreen: View {
                         // them and the one the remote is on stays put.
                         ForEach(Array(shelf.items.enumerated()), id: \.offset) { slot, item in
                             tvCard(item, slot: slot, shelf: shelf, shape: shape)
-                                .frame(width: shelf.id == LibraryShelfOrder.continueWatching
+                                .frame(width: Self.usesWatchingCards(shelf.id)
                                        ? ContinueWatchingCard.shelfWidth : cardWidth(shape))
                                 .id(slot)
                         }
@@ -1624,7 +1624,7 @@ struct MediaCatalogsScreen: View {
     private func tvCard(_ item: MediaItem, slot: Int, shelf: TVLibraryShelf, shape: MediaArtShape) -> some View {
         let focused = tvFocus == .card(slot)
         return Group {
-            if shelf.id == LibraryShelfOrder.continueWatching {
+            if Self.usesWatchingCards(shelf.id) {
                 ContinueWatchingCard(item: item, width: ContinueWatchingCard.shelfWidth)
             } else {
                 MediaItemCard(item: item, shape: shape)
@@ -1884,7 +1884,7 @@ struct MediaCatalogsScreen: View {
             #endif
             #if !os(tvOS)
             let shape = MediaArtShape.forItems(items, shelfID: id)
-            MobileLibraryShelf(items: items, shape: shape, showsResumeProgress: id == LibraryShelfOrder.continueWatching) { item in
+            MobileLibraryShelf(items: items, shape: shape, showsResumeProgress: Self.usesWatchingCards(id)) { item in
                 if let page = pageItem(for: item, opensPages: opensPages) { pushed = page }
                 else { heroPlayableItem = item }
             }
@@ -1898,7 +1898,11 @@ struct MediaCatalogsScreen: View {
                                 #if os(tvOS)
                                 TVSelectable(drawsFocusChrome: false, action: { pushed = page },
                                              onFocusChange: { focused in preview(trackedItem, when: focused) }) {
-                                    MediaItemCard(item: trackedItem, shape: shape)
+                                    if Self.usesWatchingCards(id) {
+                                        ContinueWatchingCard(item: trackedItem, width: ContinueWatchingCard.shelfWidth)
+                                    } else {
+                                        MediaItemCard(item: trackedItem, shape: shape)
+                                    }
                                 }
                                 .tvHoldMenu(trackedItem.name, symbol: "play.circle") { media.tvCardChoices(for: trackedItem) }
                                 #else
@@ -1917,7 +1921,7 @@ struct MediaCatalogsScreen: View {
                                 #endif
                             }
                         }
-                        .frame(width: cardWidth(shape))
+                        .frame(width: Self.usesWatchingCards(id) ? ContinueWatchingCard.shelfWidth : cardWidth(shape))
                     }
                 }
                 .padding(.vertical, 8)
@@ -2072,6 +2076,12 @@ struct MediaCatalogsScreen: View {
     }
     // A still is landscape, so the same width that suits a poster would leave it
     // a sliver. Each shape gets the width that reads at its own proportions.
+    /// Continue Watching and Up Next: the wide cards with the title's logo
+    /// and the time left.
+    static func usesWatchingCards(_ id: String?) -> Bool {
+        id == LibraryShelfOrder.continueWatching || id == LibraryShelfOrder.upNext
+    }
+
     private func cardWidth(_ shape: MediaArtShape) -> CGFloat {
         #if os(tvOS)
         shape == .poster ? 230 : 360

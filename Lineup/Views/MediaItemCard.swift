@@ -940,14 +940,17 @@ struct ContinueWatchingCard: View {
                                    .init(color: .black, location: 0.82)],
                            startPoint: .top, endPoint: .bottom)
             VStack(alignment: .leading, spacing: Self.inset * 0.9) {
-                GeometryReader { bar in
-                    let fraction = min(1, max(0.03, playback?.fraction ?? 0))
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(Color.white.opacity(0.28))
-                        Capsule().fill(LineupStyle.live).frame(width: bar.size.width * fraction)
+                // Up Next hasn't been started: no bar until it has.
+                if let started = playback?.fraction, started > 0, playback?.watched != true {
+                    GeometryReader { bar in
+                        let fraction = min(1, max(0.03, started))
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(Color.white.opacity(0.28))
+                            Capsule().fill(LineupStyle.live).frame(width: bar.size.width * fraction)
+                        }
                     }
+                    .frame(height: Self.barHeight)
                 }
-                .frame(height: Self.barHeight)
                 HStack(alignment: .center, spacing: Self.inset) {
                     LineupTitleLogo(item: subject, width: width * 0.42, height: Self.logoHeight, alignment: .leading) {
                         Text(subject.name)
@@ -969,6 +972,17 @@ struct ContinueWatchingCard: View {
             .padding(Self.inset)
         }
         .frame(width: width, height: height)
+        // An episode the server does not have yet: the day it airs.
+        .overlay(alignment: .topLeading) {
+            if let label = shown.upcomingLabel {
+                Text(label)
+                    .font(.inter(Self.textSize * 0.75, .heavy)).tracking(LineupPanelStyle.headerTracking)
+                    .foregroundStyle(LineupStyle.text)
+                    .padding(.horizontal, Self.textSize * 0.6).padding(.vertical, Self.textSize * 0.3)
+                    .background(LineupPanelStyle.fill.opacity(0.92), in: Capsule())
+                    .padding(Self.inset * 0.8)
+            }
+        }
         .clipShape(shape)
         .overlay(shape.stroke(Color.white.opacity(0.08), lineWidth: 1))
         #if os(tvOS)

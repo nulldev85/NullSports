@@ -506,10 +506,6 @@ struct MobilePlayerView: View {
             } else if showsPostCreditsNotice {
                 HStack { Spacer(); postCreditsNotice }
             }
-            if let titleLogoItem {
-                LineupTitleLogo(item: titleLogoItem, width: 220, height: 64, alignment: .leading,
-                                collapsesWhenMissing: true) { EmptyView() }
-            }
             titleBlock
             if showsTransport, let progress = controller.progress {
                 MobileLibrarySeekBar(controller: controller, progress: progress, preview: seekPreview,
@@ -573,9 +569,23 @@ struct MobilePlayerView: View {
     /// of facts under it.
     private var titleBlock: some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text(synopsis?.heading.flatMap { $0.isEmpty ? nil : $0 } ?? name)
-                .font(.inter(.headline, .bold))
-                .lineLimit(2)
+            // The film's or show's logo in place of its name; the name until
+            // there is one, or where there is none.
+            if let titleLogoItem {
+                let episode = episodeLine(after: titleLogoItem.name)
+                LineupTitleLogo(item: titleLogoItem, width: 240, height: 64, alignment: .bottomLeading,
+                                collapsesWhenMissing: true) {
+                    if episode == nil { heading } else { headingText(titleLogoItem.name) }
+                }
+                // An episode keeps its number and name under its show's logo.
+                if let episode {
+                    Text(episode)
+                        .font(.inter(.subheadline, .semibold))
+                        .lineLimit(1)
+                }
+            } else {
+                heading
+            }
             if let detail = synopsis?.detail, !detail.isEmpty {
                 Text(detail)
                     .font(.inter(.caption, .semibold))
@@ -586,6 +596,23 @@ struct MobilePlayerView: View {
         .shadow(color: .black.opacity(0.6), radius: 8, y: 1)
         .frame(maxWidth: 460, alignment: .leading)
         .accessibilityElement(children: .combine)
+    }
+
+    private var heading: some View {
+        headingText(synopsis?.heading.flatMap { $0.isEmpty ? nil : $0 } ?? name)
+    }
+
+    private func headingText(_ text: String) -> some View {
+        Text(text)
+            .font(.inter(.headline, .bold))
+            .lineLimit(2)
+    }
+
+    /// "S1E2 · Name", for an episode whose heading leads with its show.
+    private func episodeLine(after show: String) -> String? {
+        guard let heading = synopsis?.heading, heading.hasPrefix(show + " · ") else { return nil }
+        let rest = String(heading.dropFirst(show.count + 3))
+        return rest.isEmpty ? nil : rest
     }
 
     private var offersNext: Bool {
