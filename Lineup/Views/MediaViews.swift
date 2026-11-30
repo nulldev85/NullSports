@@ -127,9 +127,6 @@ struct MediaServersView: View {
             #if os(tvOS)
             TVMediaServersHome(addingServer: $addingServer, searchingLibrary: $searchingLibrary)
                 .tvBackToTabs()
-                // The navigation paints no ground of its own: the Library's
-                // artwork, behind the whole screen, shows through it.
-                .containerBackground(.clear, for: .navigation)
             #else
             Group {
                 // The built-in rows come from public charts and need no server:
@@ -751,16 +748,13 @@ private struct TVMediaServersHome: View {
                                        set: { media.collectionSelectionItem = $0 })) { item in
             TVCollectionPicker(item: item).environment(media)
         }
-        // Clear while the shelves' artwork is drawn behind the whole screen.
-        .background {
-            if tabBar?.libraryCanvas == nil {
-                ZStack {
-                    LineupStyle.background
-                    RadialGradient(colors: [LineupStyle.lightPurple.opacity(0.055), .clear],
-                        center: .topTrailing, startRadius: 30, endRadius: 760)
-                }.ignoresSafeArea()
-            }
-        }
+        .background(
+            ZStack {
+                LineupStyle.background
+                RadialGradient(colors: [LineupStyle.lightPurple.opacity(0.055), .clear],
+                    center: .topTrailing, startRadius: 30, endRadius: 760)
+            }.ignoresSafeArea()
+        )
     }
 }
 
@@ -844,6 +838,8 @@ struct MediaCatalogsScreen: View {
     @StateObject private var browseRows = TVLibraryBrowseRows()
     @Environment(\.tvTabIsActive) private var tabIsActive
     @Environment(\.tvTabBar) private var tabBar
+    /// How far down the screen starts under the tab bar (`tvTabStripInset`).
+    @Environment(\.tvTabStripInset) private var tabStripInset
     @Environment(\.playMedia) private var playMedia
     /// Where the remote is: the hero's Play, or a card in the shelf row. The
     /// focus engine moves it; the screen adds only what the engine cannot --
@@ -1392,23 +1388,28 @@ struct MediaCatalogsScreen: View {
                 }
             }
         }
+        // The screen runs up behind the tab bar; what is on it starts below.
+        .padding(.top, tabStripInset)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
         // Behind, as a background: whatever the artwork and the words about
         // it measure, they are drawn in the screen's frame and can never
         // resize it. In the stack, a picture or a block of words taller than
         // the screen made the stack taller, and the whole screen -- shelf,
         // Play and artwork -- jumped as the remote moved between titles.
-        // The artwork is drawn behind the whole screen, tab bar included
-        // (`TVTabBarState.libraryCanvas`), so it reaches the top of it.
+        // Behind, as a background: whatever the artwork and the words about
+        // it measure, they are drawn in the screen's frame and can never
+        // resize it. The screen starts under the tab bar
+        // (`TVTabBarState.libraryFullBleed`), so the artwork reaches the top.
+        .background { TVMediaLibraryCanvas(preview: tvPreview).ignoresSafeArea() }
         // Only the artwork may run behind the top navigation. Focusable
         // Library content must retain its top safe area.
         .ignoresSafeArea(.container, edges: [.horizontal, .bottom])
         .onAppear {
             tabBar?.reset()
-            tabBar?.libraryCanvas = tvPreview
+            tabBar?.libraryFullBleed = true
             showFirstPreview(in: shelves)
         }
-        .onDisappear { if tabBar?.libraryCanvas === tvPreview { tabBar?.libraryCanvas = nil } }
+        .onDisappear { tabBar?.libraryFullBleed = false }
         .onChange(of: heroItems.first?.libraryKey) { _, _ in showFirstPreview(in: tvShelves) }
         .onChange(of: shelves.first?.items.first?.libraryKey) { _, _ in showFirstPreview(in: tvShelves) }
         .onChange(of: tvFocus) { previous, place in
