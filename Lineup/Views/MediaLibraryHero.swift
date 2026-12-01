@@ -297,9 +297,6 @@ struct MediaLibraryHero: View {
                         onOpen(item)
                     }
                     .frame(width: min(buttonMaxWidth, contentWidth), alignment: .center)
-                    #else
-                    phoneHeroActions(for: item)
-                        .padding(.top, 4)
                     #endif
                 }
                 // This frame is explicit rather than an ideal/max width. A
@@ -399,29 +396,6 @@ struct MediaLibraryHero: View {
     /// The hero's width to its height: tall enough for the title's key art
     /// to fill most of the screen, the logo and details rising into its fade.
     static let phoneHeroAspect: CGFloat = 3 / 4
-    #endif
-
-    #if !os(tvOS)
-    private func phoneHeroActions(for item: MediaItem) -> some View {
-        let isFav = item.isFavorite || media.isLocalFavorite(item)
-        // Only Favorite: tapping the hero itself opens the title.
-        return HStack(spacing: 10) {
-            Button {
-                let next = !isFav
-                media.setLocalFavorite(next, for: item)
-                Task { await media.setFavorite(next, for: item) }
-            } label: {
-                Image(systemName: isFav ? "heart.fill" : "heart")
-                    .font(.system(size: 15, weight: .bold, design: .rounded))
-                    .foregroundStyle(isFav ? LineupStyle.highlight : .white)
-                    .frame(width: 38, height: 38)
-                    .background(Color.white.opacity(0.14), in: Circle())
-                    .overlay(Circle().strokeBorder(Color.white.opacity(0.22), lineWidth: 0.8))
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(isFav ? "Remove \(item.name) from Favorites" : "Add \(item.name) to Favorites")
-        }
-    }
     #endif
 
     /// What the hero draws for a title: on iPhone its textless key art once

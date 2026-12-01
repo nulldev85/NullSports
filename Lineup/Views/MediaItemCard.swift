@@ -597,7 +597,12 @@ struct MediaItemCard: View {
                 MobileRatedPoster(url: shape.isPoster ? media.betterPosterURL(for: item) : nil,
                                   fallback: art.url,
                                   secondaryFallback: media.fallbackPosterURL(for: item),
-                                  pixels: art.pixels) { loaded, isLoading in
+                                  pixels: art.pixels,
+                                  // Set once: the poster this card first
+                                  // shows is the one it keeps.
+                                  settleKey: [originalItem.libraryKey, "\(shape)", "\(art.pixels)",
+                                              "\(media.betterPostersEnabled)", media.betterPostersTemplate,
+                                              "\(media.serverPostersEnabled)"].joined(separator: "|")) { loaded, isLoading in
                     if let image = loaded {
                         image.resizable().scaledToFill()
                     } else {
@@ -983,7 +988,8 @@ struct ContinueWatchingCard: View {
                 }
                 HStack(alignment: .center, spacing: Self.inset) {
                     LineupTitleLogo(item: subject, width: width * 0.42, height: Self.logoHeight, alignment: .leading,
-                                    shadowed: false, keepsFirst: true) {
+                                    shadowed: false, keepsFirst: true,
+                                    keepKey: "watching|" + item.libraryKey) {
                         Text(subject.name)
                             .font(.inter(Self.textSize + 2, .bold))
                             .foregroundStyle(.white)
