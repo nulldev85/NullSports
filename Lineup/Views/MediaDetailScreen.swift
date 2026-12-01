@@ -714,7 +714,7 @@ struct MediaDetailScreen: View {
             #if os(tvOS)
             seasonHeading.padding(.horizontal, horizontalPadding).lineupFocusRegion()
             #else
-            PhoneShelfHeader(title: selectedSeason?.name ?? "Episodes", symbol: "list.number") {
+            PhoneShelfHeader(title: selectedSeason?.name ?? "Episodes", symbol: "list.number", divided: false) {
                 HStack(spacing: 12) {
                     if let server = media.siloServer(of: subject),
                        let cap = siloDownloads.capability(for: server.profile.id),
@@ -1014,7 +1014,8 @@ struct MediaDetailScreen: View {
         TVShelfTitle(title: title, symbol: symbol)
             .padding(.horizontal, horizontalPadding)
         #else
-        PhoneShelfHeader(title: title, symbol: symbol) { EmptyView() }
+        // The Library's own header: no box, so no hairline under it either.
+        PhoneShelfHeader(title: title, symbol: symbol, divided: false) { EmptyView() }
         #endif
     }
 

@@ -2199,6 +2199,9 @@ struct TVShelfTitle: View {
 #endif
 
 /// Details use the same dark panels as the updated app presentations.
+/// A detail page's section -- Cast, Similar, Episodes and the rest -- sits
+/// straight on the page's colour, as the Library's rows do. Boxed, each one
+/// was a dark slab over the colour.
 struct PhoneDetailPanel: ViewModifier {
     var bottom: CGFloat = 6
     func body(content: Content) -> some View {
@@ -2207,9 +2210,6 @@ struct PhoneDetailPanel: ViewModifier {
         #else
         content.padding(.bottom, bottom)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(LineupPresentationStyle.card, in: LineupPanelStyle.shape)
-            .overlay(LineupPanelStyle.shape.strokeBorder(LineupPresentationStyle.border, lineWidth: 0.7))
-            .padding(.horizontal, LineupPanelStyle.margin)
         #endif
     }
 }
