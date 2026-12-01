@@ -1679,11 +1679,11 @@ private struct MobileMatchupRow: View, Equatable {
                             colors: [tint.opacity(isFinal ? 0.18 : 0.34), .clear],
                             center: .center,
                             startRadius: 2,
-                            endRadius: 26
+                            endRadius: 31
                         )
                     )
-                    .frame(width: 50, height: 50)
-                TeamBadge(url: logo, fallback: String(name.prefix(3)).uppercased(), size: 38, tight: true)
+                    .frame(width: 60, height: 60)
+                TeamBadge(url: logo, fallback: String(name.prefix(3)).uppercased(), size: 46, tight: true)
             }
 
             HStack(spacing: 3) {
