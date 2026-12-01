@@ -62,6 +62,12 @@ struct MobilePlayerView: View {
     var nextEpisode: MobileNextEpisodeOffer? = nil
     /// Told when the title plays to its end, before the player closes.
     var onReachedEnd: (() -> Void)? = nil
+    /// A Library film or episode: offers More Like This -- what is playing,
+    /// the episodes after it, its cast and titles like it.
+    var discoveryItem: MediaItem? = nil
+    /// Plays another title in place of this one, from More Like This.
+    var playOther: ((MediaItem) -> Void)? = nil
+    @State private var discoveryOpen = false
     /// Sent away for this episode: it does not come back.
     @State private var nextEpisodeDeclined = false
     @State private var isScrubbing = false
@@ -153,7 +159,7 @@ struct MobilePlayerView: View {
             // Next Episode, Skip Intro/Recap, and Post-Credits prompts sit above
             // the video tap backdrop inside the main ZStack so every tap reaches
             // them cleanly without competing against a backdrop gesture.
-            if !MobileScreenLock.shared.isLocked && !playbackOptionsOpen {
+            if !MobileScreenLock.shared.isLocked && !playbackOptionsOpen && !discoveryOpen {
                 if showsNextEpisode, let offer = nextEpisode {
                     VStack {
                         Spacer()
@@ -188,6 +194,7 @@ struct MobilePlayerView: View {
                 }
             }
             playbackOptionsOverlay
+            discoveryOverlay
         }
         // Locked, the picture plays on under a layer that takes every touch.
         .overlay {
@@ -206,6 +213,7 @@ struct MobilePlayerView: View {
         .animation(.spring(response: 0.4, dampingFraction: 0.86), value: showsNextEpisode)
         .animation(.easeOut(duration: 0.16), value: controlsVisible)
         .animation(.spring(response: 0.28, dampingFraction: 0.86), value: playbackOptionsOpen)
+        .animation(.spring(response: 0.34, dampingFraction: 0.88), value: discoveryOpen)
         .animation(.easeInOut(duration: 0.2), value: controller.failoverNotice)
         // The picture and its backing fill the screen; the controls do not.
         // Ignoring the safe area for the whole player put the close button, the
@@ -213,7 +221,7 @@ struct MobilePlayerView: View {
         // screenshot does not capture, so it only showed up on the device.
         .background(Color.black.ignoresSafeArea())
         .foregroundStyle(LineupStyle.mediaText)
-        .modifier(MobileDismissGesture(enabled: !isScrubbing && !playbackOptionsOpen,
+        .modifier(MobileDismissGesture(enabled: !isScrubbing && !playbackOptionsOpen && !discoveryOpen,
                                        onBeginExit: { controller.freezePictureForExit() }) { dismiss() })
         .statusBarHidden(true)
         .persistentSystemOverlays(.hidden)
@@ -274,13 +282,56 @@ struct MobilePlayerView: View {
                 .onTapGesture { closePlaybackOptions() }
                 .transition(.opacity)
             VStack(spacing: 0) {
-                PlaybackOptionsPanel(tabs: PlaybackOptionsTab.allCases.filter { $0 != .chapters || !chapters.isEmpty },
+                PlaybackOptionsPanel(tabs: PlaybackOptionsTab.allCases.filter {
+                                         ($0 != .chapters || !chapters.isEmpty) && ($0 != .info || discoveryItem == nil)
+                                     },
                                      close: closePlaybackOptions, rows: playbackOptionRows)
                     .frame(maxWidth: .infinity)
                 Spacer(minLength: 0)
             }
             .transition(.move(edge: .top).combined(with: .opacity))
         }
+    }
+
+    /// More Like This, over the picture: the picture plays on above it.
+    @ViewBuilder
+    private var discoveryOverlay: some View {
+        if discoveryOpen, let discoveryItem, !MobileScreenLock.shared.isLocked {
+            Color.black.opacity(0.4)
+                .ignoresSafeArea()
+                .contentShape(Rectangle())
+                .onTapGesture { closeDiscovery() }
+                .transition(.opacity)
+            MobilePlayerDiscoveryPanel(
+                item: discoveryItem,
+                badges: ([badgeDetail].compactMap { $0 }) + controller.mediaInfo.badges,
+                nextEpisode: offersNext ? nextEpisode.map { offer in
+                    MobileNextEpisodeOffer(code: offer.code, title: offer.title) { playNext(offer) }
+                } : nil,
+                startOver: {
+                    recentlySkipped = nil
+                    controller.seek(to: 0)
+                    closeDiscovery()
+                },
+                play: { other in
+                    reportProgress(force: true)
+                    playOther?(other)
+                    exit()
+                },
+                close: closeDiscovery)
+            .transition(.move(edge: .bottom))
+        }
+    }
+
+    private func openDiscovery() {
+        hideControlsTask?.cancel()
+        playbackOptionsOpen = false
+        discoveryOpen = true
+    }
+
+    private func closeDiscovery() {
+        discoveryOpen = false
+        showControls()
     }
 
     private func startPlayback() {
@@ -344,7 +395,9 @@ struct MobilePlayerView: View {
     }
 
     private func handleBackdropTap() {
-        if playbackOptionsOpen {
+        if discoveryOpen {
+            closeDiscovery()
+        } else if playbackOptionsOpen {
             closePlaybackOptions()
         } else {
             toggleControls()
@@ -401,7 +454,7 @@ struct MobilePlayerView: View {
 
     private func scheduleAutoHide() {
         hideControlsTask?.cancel()
-        guard controller.isPlaying, !isScrubbing, !playbackOptionsOpen else { return }
+        guard controller.isPlaying, !isScrubbing, !playbackOptionsOpen, !discoveryOpen else { return }
         hideControlsTask = Task {
             do { try await Task.sleep(for: .seconds(4)) } catch { return }
             guard !Task.isCancelled else { return }
@@ -506,7 +559,24 @@ struct MobilePlayerView: View {
             } else if showsPostCreditsNotice {
                 HStack { Spacer(); postCreditsNotice }
             }
-            titleBlock
+            HStack(alignment: .bottom, spacing: 12) {
+                titleBlock
+                Spacer(minLength: 0)
+                if discoveryItem != nil, playOther != nil {
+                    Button(action: openDiscovery) {
+                        Text("More Like This")
+                            .font(.inter(.subheadline, .semibold))
+                            .foregroundStyle(LineupStyle.mediaText)
+                            .lineLimit(1)
+                            .fixedSize()
+                            .padding(.horizontal, 16).frame(height: 40)
+                            .contentShape(Capsule())
+                            .lineupPlayerControlGlass(Capsule())
+                    }
+                    .buttonStyle(MobilePlayerButtonStyle(pressedScale: 0.94))
+                    .accessibilityHint("Shows the title's info, next episodes, cast and similar titles")
+                }
+            }
             if showsTransport, let progress = controller.progress {
                 MobileLibrarySeekBar(controller: controller, progress: progress, preview: seekPreview,
                                      inline: true, chapters: chapters) { editing in

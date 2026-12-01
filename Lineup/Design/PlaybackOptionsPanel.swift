@@ -46,7 +46,17 @@ struct PlaybackOptionsPanel: View {
     let tabs: [PlaybackOptionsTab]
     let close: () -> Void
     let rows: (PlaybackOptionsTab) -> [PlaybackOptionRow]
-    @State private var tab: PlaybackOptionsTab = .info
+    @State private var tab: PlaybackOptionsTab
+
+    /// Opens on its first tab: Info, unless a Library title's player keeps
+    /// Info in More Like This instead.
+    init(tabs: [PlaybackOptionsTab], close: @escaping () -> Void,
+         rows: @escaping (PlaybackOptionsTab) -> [PlaybackOptionRow]) {
+        self.tabs = tabs
+        self.close = close
+        self.rows = rows
+        _tab = State(initialValue: tabs.first ?? .info)
+    }
     #if os(iOS)
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Namespace private var iOSTabSelection

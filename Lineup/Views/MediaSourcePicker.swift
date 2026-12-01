@@ -618,7 +618,12 @@ struct MediaSourcePicker: View {
                              onReachedEnd: {
                                  media.completePlayback(of: trackedItem, sessionID: sessionID)
                                  if advance == nil { advance = .reachedEnd }
-                             })
+                             },
+                             // More Like This, for a film or an episode: a
+                             // title chosen there plays next, as Next Episode
+                             // does.
+                             discoveryItem: ["Movie", "Episode"].contains(item.type) ? trackedItem : nil,
+                             playOther: { other in advance = .playNext(other) })
             .environment(media)
             .onAppear { media.beginPlaybackSession(for: trackedItem, id: sessionID, startsOver: fromBeginning,
                                                    nativeSilo: nativeSilo, mediaSourceID: source.sourceID,
