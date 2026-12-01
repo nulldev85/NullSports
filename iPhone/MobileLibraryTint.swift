@@ -69,7 +69,24 @@ private struct MobileLibraryGround: ViewModifier {
     @Environment(\.mobileLibraryTint) private var tint
 
     func body(content: Content) -> some View {
-        content.background { MobileLibraryTintFill(tint: tint).ignoresSafeArea() }
+        content.background { MobileLibraryPageGround(tint: tint).ignoresSafeArea() }
+    }
+}
+
+/// The colour across a whole page, deepening down the lower half of the
+/// screen rather than one flat fill.
+private struct MobileLibraryPageGround: View {
+    let tint: MobileLibraryTint?
+
+    var body: some View {
+        MobileLibraryTintFill(tint: tint)
+            .overlay {
+                LinearGradient(stops: [.init(color: .clear, location: 0.5),
+                                       .init(color: .black.opacity(0.3), location: 1)],
+                               startPoint: .top, endPoint: .bottom)
+                    // The plain ground is dark enough already.
+                    .opacity(tint?.shown == nil ? 0 : 1)
+            }
     }
 }
 

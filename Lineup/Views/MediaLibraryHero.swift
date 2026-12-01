@@ -378,17 +378,18 @@ struct MediaLibraryHero: View {
                     .frame(width: artworkMargins.trailing)
             }
         }
-        // Eased over the lower three fifths, so the picture dissolves rather
-        // than stopping on a band.
+        // Whole down to two fifths of the hero, then thinning out steadily
+        // behind the logo and ratings, gone a little before the foot so the
+        // description sits on the colour alone.
         .mask {
             LinearGradient(stops: [
                 .init(color: .black, location: 0.4),
-                .init(color: .black.opacity(0.86), location: 0.5),
-                .init(color: .black.opacity(0.62), location: 0.62),
-                .init(color: .black.opacity(0.36), location: 0.74),
-                .init(color: .black.opacity(0.15), location: 0.86),
-                .init(color: .black.opacity(0.04), location: 0.94),
-                .init(color: .clear, location: 1)
+                .init(color: .black.opacity(0.68), location: 0.49),
+                .init(color: .black.opacity(0.47), location: 0.57),
+                .init(color: .black.opacity(0.3), location: 0.64),
+                .init(color: .black.opacity(0.12), location: 0.71),
+                .init(color: .black.opacity(0.04), location: 0.75),
+                .init(color: .clear, location: 0.8)
             ], startPoint: .top, endPoint: .bottom)
         }
         .mobileLibraryArtworkZoom()

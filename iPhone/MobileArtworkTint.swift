@@ -103,8 +103,10 @@ enum MobileArtworkTint {
         var hue: CGFloat = 0, saturation: CGFloat = 0, brightness: CGFloat = 0, alpha: CGFloat = 0
         UIColor(red: r / w, green: g / w, blue: b / w, alpha: 1)
             .getHue(&hue, saturation: &saturation, brightness: &brightness, alpha: &alpha)
-        // Deep, so the shelves' white text still reads on it, and never so
-        // grey it looks like a mistake.
-        return UIColor(hue: hue, saturation: min(0.82, max(0.5, saturation)), brightness: 0.27, alpha: 1)
+        // Deep and muted, as a cinema's walls are: the picture's own hue,
+        // far darker and quieter than the picture, so the art and the
+        // shelves' white text stand out against it. Brighter or more
+        // saturated, it reads as a coloured box rather than a mood.
+        return UIColor(hue: hue, saturation: min(0.42, max(0.22, saturation * 0.55)), brightness: 0.2, alpha: 1)
     }
 }
