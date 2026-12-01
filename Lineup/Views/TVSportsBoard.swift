@@ -852,8 +852,9 @@ private struct TVFeaturedGameHero: View {
                         endRadius: 60
                     )
                 )
+                // The hero's own size: only the crest inside grows.
                 .frame(width: 118, height: 118)
-            TeamBadge(url: logo, fallback: String(name.prefix(3)).uppercased(), size: 88, tight: true)
+            TeamBadge(url: logo, fallback: String(name.prefix(3)).uppercased(), size: 106, tight: true)
         }
     }
 }
@@ -1054,19 +1055,19 @@ struct TVGameCard: View, Equatable {
         .background {
             ZStack {
                 SportsCardWash(away: awayColor, home: homeColor, strength: focused ? 1.2 : 1)
-                // Ghosted corner watermark crests reusing the exact cached 56pt crest
+                // Ghosted corner watermark crests reusing the exact cached 68pt crest
                 // scaled up so there is zero extra image decode while scrolling.
                 if !game.isEvent {
                     Color.clear
                         .overlay {
                             HStack {
-                                TeamBadge(url: game.awayLogo, fallback: "", size: 56, tight: true)
-                                    .scaleEffect(2.25)
+                                TeamBadge(url: game.awayLogo, fallback: "", size: 68, tight: true)
+                                    .scaleEffect(1.85)
                                     .opacity(focused ? 0.12 : 0.08)
                                     .offset(x: -20, y: 10)
                                 Spacer()
-                                TeamBadge(url: game.homeLogo, fallback: "", size: 56, tight: true)
-                                    .scaleEffect(2.25)
+                                TeamBadge(url: game.homeLogo, fallback: "", size: 68, tight: true)
+                                    .scaleEffect(1.85)
                                     .opacity(focused ? 0.12 : 0.08)
                                     .offset(x: 20, y: 10)
                             }
@@ -1108,8 +1109,9 @@ struct TVGameCard: View, Equatable {
                             endRadius: 38
                         )
                     )
+                    // The card's own size: only the crest inside grows.
                     .frame(width: 74, height: 74)
-                TeamBadge(url: logo, fallback: String(name.prefix(3)).uppercased(), size: 56, tight: true)
+                TeamBadge(url: logo, fallback: String(name.prefix(3)).uppercased(), size: 68, tight: true)
             }
 
             HStack(alignment: .firstTextBaseline, spacing: 5) {
