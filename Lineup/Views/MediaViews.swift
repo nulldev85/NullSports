@@ -1204,7 +1204,7 @@ struct MediaCatalogsScreen: View {
                     .foregroundStyle(LineupStyle.lightPurple.opacity(0.58)).frame(height: 64)
                     .padding(.horizontal, horizontalPadding)
             } else {
-                let shape = MediaArtShape.forItems(catalog.items)
+                let shape = MediaArtShape.forItems(catalog.items, landscape: media.landscapePosters)
                 #if !os(tvOS)
                 MobileLibraryShelf(items: catalog.items, shape: shape, onSelect: openHeroItem)
                 #else
@@ -1375,7 +1375,7 @@ struct MediaCatalogsScreen: View {
     private var tvBrowser: some View {
         let shelves = tvShelves
         let index = min(shelfIndex, max(0, shelves.count - 1))
-        let rowShape = shelves.indices.contains(index) ? MediaArtShape.forItems(shelves[index].items) : .poster
+        let rowShape = shelves.indices.contains(index) ? MediaArtShape.forItems(shelves[index].items, landscape: media.landscapePosters) : .poster
         let blockHeight = shelves.isEmpty ? 0
             : tvShelfBlockHeight(for: rowShape, watching: Self.usesWatchingCards(shelves[index].id))
         return GeometryReader { bounds in
@@ -1482,7 +1482,7 @@ struct MediaCatalogsScreen: View {
         let shelves = tvShelves
         guard !shelves.isEmpty else { return }
         func fetch(_ shelf: TVLibraryShelf, _ window: ClosedRange<Int>) {
-            let shape = MediaArtShape.forItems(shelf.items)
+            let shape = MediaArtShape.forItems(shelf.items, landscape: media.landscapePosters)
             for slot in window where shelf.items.indices.contains(slot) {
                 let art = MediaItemCard.art(for: shelf.items[slot], shape: shape, in: media)
                 LineupArt.prefetch(art.url, pixels: art.pixels)
@@ -1579,7 +1579,7 @@ struct MediaCatalogsScreen: View {
 
     @ViewBuilder
     private func shelfBlock(_ shelf: TVLibraryShelf, index: Int, count: Int) -> some View {
-        let shape = MediaArtShape.forItems(shelf.items)
+        let shape = MediaArtShape.forItems(shelf.items, landscape: media.landscapePosters)
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .firstTextBaseline, spacing: 14) {
                 TVShelfTitle(title: shelf.title, symbol: Self.shelfSymbol(shelf.id))
@@ -1906,13 +1906,13 @@ struct MediaCatalogsScreen: View {
             PhoneShelfHeader(title: title, symbol: Self.shelfSymbol(id), divided: false) { EmptyView() }
             #endif
             #if !os(tvOS)
-            let shape = MediaArtShape.forItems(items, shelfID: id)
+            let shape = MediaArtShape.forItems(items, shelfID: id, landscape: media.landscapePosters)
             MobileLibraryShelf(items: items, shape: shape, showsResumeProgress: Self.usesWatchingCards(id)) { item in
                 if let page = pageItem(for: item, opensPages: opensPages) { pushed = page }
                 else { heroPlayableItem = item }
             }
             #else
-            let shape = MediaArtShape.forItems(items)
+            let shape = MediaArtShape.forItems(items, landscape: media.landscapePosters)
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(alignment: .top, spacing: itemSpacing) {
                     ForEach(items, id: \.libraryKey) { trackedItem in

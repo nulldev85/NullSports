@@ -371,7 +371,10 @@ enum MediaArtShape {
         return title
     }
 
-    static func forItems<C: Collection>(_ items: C, shelfID: String? = nil) -> MediaArtShape where C.Element == MediaItem {
+    /// - Parameter landscape: the Library's Landscape Posters setting: a
+    ///   row of films and shows is drawn wide instead of as posters.
+    static func forItems<C: Collection>(_ items: C, shelfID: String? = nil,
+                                        landscape: Bool = false) -> MediaArtShape where C.Element == MediaItem {
         if shelfID == LibraryShelfOrder.continueWatching { return .poster }
         if items.isEmpty { return .poster }
         if items.allSatisfy(\.isAudiobook) { return .square }
@@ -381,6 +384,7 @@ enum MediaArtShape {
         if items.allSatisfy({ !$0.isPlayable && !$0.hasDetailPage && ($0.primaryImageAspectRatio ?? 0) > 1.2 }) {
             return .still
         }
+        if landscape, items.allSatisfy({ ["Movie", "Series"].contains($0.type) }) { return .still }
         return items.contains(where: { $0.type != "Episode" }) ? .poster : .still
     }
 }
@@ -612,8 +616,27 @@ struct MediaItemCard: View {
                     }
                 }
                 #endif
+                // A wide film or show on its backdrop: its logo, low left,
+                // over a soft shade, as landscape art carries its title.
+                if Self.drawsLandscapeLogo(item, shape: shape, in: media) {
+                    LinearGradient(colors: [.clear, .black.opacity(0.6)], startPoint: .center, endPoint: .bottom)
+                    LineupTitleLogo(item: item, width: landscapeLogoSize.width, height: landscapeLogoSize.height,
+                                    alignment: .bottomLeading, shadowed: false, keepsFirst: true,
+                                    keepKey: "landscape|" + originalItem.libraryKey) { EmptyView() }
+                        .padding(landscapeLogoSize.inset)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                        .allowsHitTesting(false)
+                }
             }
         }
+    }
+
+    private var landscapeLogoSize: (width: CGFloat, height: CGFloat, inset: CGFloat) {
+        #if os(tvOS)
+        (170, 52, 16)
+        #else
+        (112, 34, 10)
+        #endif
     }
 
 
@@ -644,7 +667,9 @@ struct MediaItemCard: View {
                     scale: CGFloat = UITraitCollection.current.displayScale) -> (url: URL?, pixels: Int) {
         let size = MobileLibraryArtworkSize(width: artWidth(shape), ratio: shape.ratio, scale: scale)
         let url: URL?
-        if shape.isPoster, item.type == "Episode" {
+        if let wide = landscapeArt(for: item, shape: shape, width: size.width, in: media) {
+            url = wide
+        } else if shape.isPoster, item.type == "Episode" {
             url = media.seriesPosterURL(for: item, width: size.width)
                 ?? media.series(of: item).flatMap { media.imageURL(for: $0, width: size.width) }
                 ?? media.imageURL(for: item, width: size.width)
@@ -663,6 +688,20 @@ struct MediaItemCard: View {
         #endif
     }
 
+    /// A film or show drawn wide (Landscape Posters): its landscape art, else
+    /// its backdrop -- never its portrait poster cut down to its middle.
+    @MainActor private static func landscapeArt(for item: MediaItem, shape: MediaArtShape, width: Int,
+                                                in media: MediaLibrary) -> URL? {
+        guard shape == .still, ["Movie", "Series"].contains(item.type) else { return nil }
+        return media.landscapeURL(for: item, width: width) ?? media.backdropURL(for: item, width: width)
+    }
+
+    /// A wide film or show on its backdrop, which -- unlike landscape art --
+    /// carries no title: the title's logo goes over it.
+    @MainActor static func drawsLandscapeLogo(_ item: MediaItem, shape: MediaArtShape, in media: MediaLibrary) -> Bool {
+        shape == .still && ["Movie", "Series"].contains(item.type) && media.landscapeURL(for: item) == nil
+    }
+
     private static func artWidth(_ shape: MediaArtShape) -> CGFloat {
         #if os(tvOS)
         shape == .poster ? 310 : 460
@@ -673,6 +712,7 @@ struct MediaItemCard: View {
 
     private static func artworkURL(for item: MediaItem, shape: MediaArtShape, in media: MediaLibrary) -> URL? {
         let width = Int(artWidth(shape))
+        if let wide = landscapeArt(for: item, shape: shape, width: width, in: media) { return wide }
         if shape.isPoster, item.type == "Episode" {
             return media.seriesPosterURL(for: item, width: width)
                 ?? media.series(of: item).flatMap { media.imageURL(for: $0, width: width) }

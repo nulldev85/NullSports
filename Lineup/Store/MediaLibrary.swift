@@ -174,6 +174,17 @@ final class MediaLibrary {
         }
     }
     static let serverPostersKey = "Lineup.library.serverPosters.v1"
+    /// The Library's shelves of films and shows drawn as wide landscape cards
+    /// -- each title's landscape art, else its backdrop under its logo --
+    /// instead of portrait posters.
+    @ObservationIgnored private var _landscapePosters: Bool = false
+    var landscapePosters: Bool {
+        get { access(keyPath: \.landscapePosters); return _landscapePosters }
+        set {
+            withMutation(keyPath: \.landscapePosters) { _landscapePosters = newValue }
+            defaults.set(newValue, forKey: "Lineup.library.landscapePosters.v1")
+        }
+    }
     @ObservationIgnored private var _betterPostersTemplate: String = MobileBetterPosters.defaultTemplate
     var betterPostersTemplate: String {
         get { access(keyPath: \.betterPostersTemplate); return _betterPostersTemplate }
@@ -572,6 +583,7 @@ final class MediaLibrary {
         _fanartEnabled = defaults.object(forKey: "Lineup.library.fanart.v1") as? Bool ?? true
         _betterPostersEnabled = defaults.bool(forKey: "Lineup.library.betterPosters.v1")
         _serverPostersEnabled = defaults.object(forKey: Self.serverPostersKey) as? Bool ?? true
+        _landscapePosters = defaults.bool(forKey: "Lineup.library.landscapePosters.v1")
         if let template = defaults.string(forKey: "Lineup.library.betterPostersTemplate.v1"), MobileBetterPosters.validTemplate(template) {
             _betterPostersTemplate = template
         }

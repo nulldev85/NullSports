@@ -50,9 +50,11 @@ struct LibraryMetadataSettingsView: View {
                               isOn: Bindable(media).serverPostersEnabled)
                     switchRow("BetterPosters", symbol: "photo.on.rectangle.angled",
                               isOn: Bindable(media).betterPostersEnabled)
+                    switchRow("Landscape Posters", symbol: "rectangle.ratio.16.to.9",
+                              isOn: Bindable(media).landscapePosters)
                     switchRow("Title Logos", symbol: "textformat", isOn: Bindable(media).fanartEnabled)
                 }
-                Text("Server Posters keeps the posters your Jellyfin, Emby or AIOStreams server provides, such as those from a poster service, instead of the metadata source's. BetterPosters draws movie and show posters with their ratings, in its default style, for titles with an IMDb match. Your own artwork stays wherever one can't load. Title Logos checks Fanart.tv first, then TMDB, when a server logo is unavailable. Artwork provided by BetterPosters, Fanart.tv, and TMDB.")
+                Text("Server Posters keeps the posters your Jellyfin, Emby or AIOStreams server provides, such as those from a poster service, instead of the metadata source's. BetterPosters draws movie and show posters with their ratings, in its default style, for titles with an IMDb match. Landscape Posters shows the Library's movies and shows as wide cards: your server's landscape art, or the backdrop with the title's logo. Your own artwork stays wherever one can't load. Title Logos checks Fanart.tv first, then TMDB, when a server logo is unavailable. Artwork provided by BetterPosters, Fanart.tv, and TMDB.")
                     .font(.inter(21)).foregroundStyle(LineupPanelStyle.quiet)
                 Text("Streams").font(.inter(30, .bold)).padding(.top, 12)
                 VStack(spacing: 16) {
@@ -132,8 +134,12 @@ struct LibraryMetadataSettingsView: View {
                 if media.betterPostersEnabled {
                     NavigationLink("Poster Style") { MobileBetterPostersSettings() }
                 }
+                Toggle(isOn: Bindable(media).landscapePosters) {
+                    sourceLabel("Landscape Posters", symbol: "rectangle.ratio.16.to.9")
+                }
+                .tint(LineupStyle.highlight)
             } header: { Text("Posters").lineupSettingsHeader() }
-              footer: { Text("Server Posters keeps the posters your Jellyfin, Emby or AIOStreams server provides, such as those from a poster service, instead of the metadata source's. BetterPosters draws its own for movie and show posters with an IMDb match. Your original artwork remains available when a poster cannot load. Episode stills and hero artwork keep their current style.").lineupSettingsFooter() }
+              footer: { Text("Server Posters keeps the posters your Jellyfin, Emby or AIOStreams server provides, such as those from a poster service, instead of the metadata source's. BetterPosters draws its own for movie and show posters with an IMDb match. Landscape Posters shows the Library's movies and shows as wide cards: your server's landscape art, or the backdrop with the title's logo. Your original artwork remains available when a poster cannot load. Episode stills and hero artwork keep their current style.").lineupSettingsFooter() }
               .lineupSettingsRows()
             Section {
                 Toggle(isOn: Bindable(media).fanartEnabled) {
