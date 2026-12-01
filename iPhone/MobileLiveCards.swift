@@ -575,10 +575,11 @@ struct MobileFeaturedGameHero: View {
                             colors: [tint.opacity(0.38), .clear],
                             center: .center,
                             startRadius: 4,
-                            endRadius: 37
+                            endRadius: 32
                         )
                     )
-                    .frame(width: 74, height: 74)
+                    // The card's own size: only the crest inside grows.
+                    .frame(width: 64, height: 64)
                 TeamBadge(url: logo, fallback: String(name.prefix(3)).uppercased(), size: 56, tight: true)
             }
             HStack(spacing: 3) {

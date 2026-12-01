@@ -1679,10 +1679,11 @@ private struct MobileMatchupRow: View, Equatable {
                             colors: [tint.opacity(isFinal ? 0.18 : 0.34), .clear],
                             center: .center,
                             startRadius: 2,
-                            endRadius: 31
+                            endRadius: 26
                         )
                     )
-                    .frame(width: 60, height: 60)
+                    // The card's own size: only the crest inside grows.
+                    .frame(width: 50, height: 50)
                 TeamBadge(url: logo, fallback: String(name.prefix(3)).uppercased(), size: 46, tight: true)
             }
 
