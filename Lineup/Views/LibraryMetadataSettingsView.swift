@@ -3,9 +3,6 @@ import SwiftUI
 struct LibraryMetadataSettingsView: View {
     @Environment(MediaLibrary.self) private var media
     @AppStorage(MediaStreamRow.serverFormatKey) private var serverStreamFormat = true
-    #if os(iOS)
-    @AppStorage(MediaStreamRow.badgesAboveKey) private var badgesAbove = false
-    #endif
     /// The player's glow around the picture, as YouTube's ambient mode.
     @AppStorage("Lineup.player.ambient.v1") private var ambientMode = true
     #if os(tvOS)
@@ -101,28 +98,6 @@ struct LibraryMetadataSettingsView: View {
             }
             .lineupSettingsRows()
             Section {
-                Toggle(isOn: Bindable(media).introDBEnabled) {
-                    sourceLabel("Skip Intro", symbol: "forward.end.fill")
-                }
-                .tint(LineupStyle.highlight)
-                Toggle(isOn: Bindable(media).recapSkippingEnabled) {
-                    sourceLabel("Skip Recap", symbol: "backward.end.fill")
-                }.tint(LineupStyle.highlight)
-                Toggle(isOn: Bindable(media).creditsPromptEnabled) {
-                    sourceLabel("Next Episode During Credits", symbol: "play.rectangle.on.rectangle")
-                }.tint(LineupStyle.highlight)
-                Toggle(isOn: Bindable(media).postCreditsNoticeEnabled) {
-                    sourceLabel("Post-Credit Scene Notices", symbol: "film.stack")
-                }.tint(LineupStyle.highlight)
-                Toggle(isOn: $ambientMode) {
-                    sourceLabel("Ambient Mode", symbol: "sparkles.tv")
-                }.tint(LineupStyle.highlight)
-                Link("Timestamps provided by IntroDB", destination: URL(string: "https://introdb.app")!)
-                    .font(.inter(.footnote))
-            } header: { Text("Playback").lineupSettingsHeader() }
-              footer: { Text("Uses matching community timestamps for Library playback. Next Episode keeps Lineup's existing episode choice and Play Now action. Missing credit timestamps keep the normal prompt near the end. Post-credit notices appear only when a movie has matching scene data; nothing skips automatically. Ambient Mode spreads the picture's colours softly into the black around it.").lineupSettingsFooter() }
-              .lineupSettingsRows()
-            Section {
                 Toggle(isOn: Bindable(media).serverPostersEnabled) {
                     sourceLabel("Server Posters", symbol: "server.rack")
                 }
@@ -153,28 +128,6 @@ struct LibraryMetadataSettingsView: View {
               footer: { Text("Uses a matching server logo first, then checks Fanart.tv and TMDB for movie or show title logos. Titles remain readable when neither has a usable logo.").lineupSettingsFooter() }
               .lineupSettingsRows()
             Section {
-                Toggle(isOn: $serverStreamFormat) {
-                    sourceLabel("Server's Stream Format", symbol: "text.alignleft")
-                }.tint(LineupStyle.highlight)
-                Toggle(isOn: $badgesAbove) {
-                    sourceLabel("Badges Above Stream Text", symbol: "arrow.up.to.line")
-                }.tint(LineupStyle.highlight)
-                NavigationLink {
-                    StreamBadgeSettingsView()
-                } label: {
-                    HStack {
-                        sourceLabel("Stream Badges", symbol: "tag")
-                        Spacer()
-                        let count = StreamBadgeStore.shared.count
-                        if count > 0 {
-                            Text("\(count)").font(.inter(.subheadline)).foregroundStyle(LineupPanelStyle.quiet)
-                        }
-                    }
-                }
-            } header: { Text("Streams").lineupSettingsHeader() }
-              footer: { Text("Server’s Stream Format uses the text from your AIOStreams formatter. Add packs in Stream Badges to show matching badges on each stream.").lineupSettingsFooter() }
-              .lineupSettingsRows()
-            Section {
                 availability
                 credits
             } header: {
@@ -183,7 +136,8 @@ struct LibraryMetadataSettingsView: View {
             .lineupSettingsRows()
         }
         .lineupSettingsList()
-        .navigationTitle("Metadata")
+        // Playback and stream switches live on Settings' Playback page now.
+        .navigationTitle("Artwork & Metadata")
         .navigationBarTitleDisplayMode(.inline)
         #endif
     }
