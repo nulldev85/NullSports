@@ -351,18 +351,21 @@ struct MediaLibraryHero: View {
     private func phoneArtwork(for item: MediaItem, width: CGFloat, sharpHeight: CGFloat,
                               reach: CGFloat, slideHeight: CGFloat) -> some View {
         let url = artworkURL(for: item)
-        let depth = max(reach, 1)
-        // The picture melts away over half its reach, gone by the ratings.
-        let fadeTop = max(0, reach - max(180, reach * 0.5))
-        let fade = reach - fadeTop
+        // The picture at full strength down to where the title's logo sits,
+        // near the foot of the backdrop, then fading out behind the details
+        // under it -- gone just past the ratings. Fading from halfway down
+        // hid half the picture.
+        let fadeTop = sharpHeight * 0.8
+        let depth = min(slideHeight, max(reach + 44, fadeTop + 170))
+        let fade = max(depth - fadeTop, 1)
         ZStack(alignment: .top) {
             LinearGradient(colors: [LineupStyle.raised, LineupStyle.surface],
                            startPoint: .topLeading, endPoint: .bottomTrailing)
-                .frame(width: width, height: reach)
+                .frame(width: width, height: depth)
             // Blurred once, ahead of time: a live blur here was redrawn on
             // every frame of a scroll.
             MobileBlurredArtwork(url: url)
-                .frame(width: width, height: reach)
+                .frame(width: width, height: depth)
                 .clipped()
             LineupArtView(url: url,
                           // Decode for the resting viewport. Pulling
@@ -373,13 +376,14 @@ struct MediaLibraryHero: View {
             }
             .frame(width: width, height: sharpHeight)
             .clipped()
-            // Melts into its blurred self rather than ending on a line.
+            // Melts into its blurred self only at its very foot, rather than
+            // ending on a line.
             .mask {
-                LinearGradient(stops: [.init(color: .black, location: 0.62), .init(color: .clear, location: 1)],
+                LinearGradient(stops: [.init(color: .black, location: 0.84), .init(color: .clear, location: 1)],
                                startPoint: .top, endPoint: .bottom)
             }
         }
-        .frame(width: width, height: reach, alignment: .top)
+        .frame(width: width, height: depth, alignment: .top)
         .overlay {
             HStack(spacing: 0) {
                 LinearGradient(colors: [.black.opacity(0.36), .clear], startPoint: .leading, endPoint: .trailing)
