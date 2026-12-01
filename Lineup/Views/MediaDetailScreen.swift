@@ -112,7 +112,7 @@ struct MediaDetailScreen: View {
         // In the Library tab, the colour of this title's artwork, for this
         // page and every page opened from it.
         .mobileLibraryGround()
-        .mobileLibraryTint(from: heroURL)
+        .mobileLibraryTint(from: heroURL, title: item.libraryKey)
         #endif
         .foregroundStyle(detailText)
         #if !os(tvOS)
@@ -445,33 +445,36 @@ struct MediaDetailScreen: View {
             #if os(tvOS)
             .clipped()
             #else
+            // The picture itself fades away into the page's colour behind
+            // it: one layer of colour, so there is never a seam.
+            // Over the lower half, eased, so it reads as the picture
+            // dissolving rather than a band where it stops.
+            .mask {
+                LinearGradient(stops: [
+                    .init(color: .black, location: 0.45),
+                    .init(color: .black.opacity(0.8), location: 0.58),
+                    .init(color: .black.opacity(0.5), location: 0.7),
+                    .init(color: .black.opacity(0.22), location: 0.82),
+                    .init(color: .black.opacity(0.06), location: 0.92),
+                    .init(color: .clear, location: 1)
+                ], startPoint: .top, endPoint: .bottom)
+            }
             .mobileLibraryArtworkZoom()
             #endif
+            #if os(tvOS)
             // The art has to end somewhere, and a hard edge across the screen
             // reads as a seam. It fades into the page instead -- over a long
             // way, and through a middle stop, because a two-stop fade over a
             // short distance is a visible band rather than a disappearance.
             .overlay(alignment: .bottom) {
-                #if os(tvOS)
                 LinearGradient(stops: [
                     .init(color: .clear, location: 0),
                     .init(color: detailGround.opacity(0.62), location: 0.46),
                     .init(color: detailGround, location: 0.9)
                 ], startPoint: .top, endPoint: .bottom)
                     .frame(height: fadeHeight)
-                #else
-                // Into the page's colour, whatever it is at the moment.
-                MobileLibraryGroundColor()
-                    .mask {
-                        LinearGradient(stops: [
-                            .init(color: .clear, location: 0),
-                            .init(color: .black.opacity(0.62), location: 0.46),
-                            .init(color: .black, location: 0.9)
-                        ], startPoint: .top, endPoint: .bottom)
-                    }
-                    .frame(height: fadeHeight)
-                #endif
             }
+            #endif
             #if os(tvOS)
             // Focus needs a home at the top of the scroll view. Otherwise
             // tvOS chooses Play below the hero and scrolls the whole page on

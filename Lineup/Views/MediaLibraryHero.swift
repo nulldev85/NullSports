@@ -110,8 +110,10 @@ struct MediaLibraryHero: View {
                     // behind another one does no colour work.
                     .task(id: isVisible ? artworkURL(for: items[current]) : nil) {
                         guard isVisible, let tint else { return }
-                        let colour = await MobileArtworkTint.tint(artworkURL(for: items[current]))
+                        let shown = items[current]
+                        let colour = await MobileArtworkTint.tint(artworkURL(for: shown))
                         guard !Task.isCancelled else { return }
+                        MobileArtworkTint.remember(colour, title: shown.libraryKey)
                         tint.show(colour)
                     }
                     .task(id: LibraryHeroRotationKey(items: items.map(\.libraryKey), index: current,
@@ -126,6 +128,16 @@ struct MediaLibraryHero: View {
                             for step in 1...min(2, candidates.count - 1) {
                                 let upcoming = candidates[(current + step) % candidates.count]
                                 group.addTask(priority: .utility) { await media.warmTitleLogos(for: upcoming) }
+                            }
+                            // The colours either side, so a swipe either way
+                            // or the next turn changes colour with the slide.
+                            for step in Set([1, candidates.count - 1]) {
+                                let beside = candidates[(current + step) % candidates.count]
+                                let picture = artworkURL(for: beside)
+                                group.addTask(priority: .utility) {
+                                    let colour = await MobileArtworkTint.tint(picture)
+                                    MobileArtworkTint.remember(colour, title: beside.libraryKey)
+                                }
                             }
                         }
                     }
@@ -339,9 +351,10 @@ struct MediaLibraryHero: View {
     private func phoneArtwork(for item: MediaItem, width: CGFloat, sharpHeight: CGFloat,
                               reach: CGFloat, slideHeight: CGFloat) -> some View {
         let url = artworkURL(for: item)
-        let height = max(slideHeight, 1)
-        // The black rises from the ratings over half the picture's reach.
+        let depth = max(reach, 1)
+        // The picture melts away over half its reach, gone by the ratings.
         let fadeTop = max(0, reach - max(180, reach * 0.5))
+        let fade = reach - fadeTop
         ZStack(alignment: .top) {
             LinearGradient(colors: [LineupStyle.raised, LineupStyle.surface],
                            startPoint: .topLeading, endPoint: .bottomTrailing)
@@ -367,7 +380,6 @@ struct MediaLibraryHero: View {
             }
         }
         .frame(width: width, height: reach, alignment: .top)
-        .mobileLibraryArtworkZoom()
         .overlay {
             HStack(spacing: 0) {
                 LinearGradient(colors: [.black.opacity(0.36), .clear], startPoint: .leading, endPoint: .trailing)
@@ -377,21 +389,21 @@ struct MediaLibraryHero: View {
                     .frame(width: artworkMargins.trailing)
             }
         }
-        .frame(height: slideHeight, alignment: .top)
-        .overlay {
-            // Into the page's own colour, the title's tint, which carries on
-            // down behind the shelves. A filled shape, so a change of title
-            // blends the colour rather than swapping it.
-            MobileLibraryTintFill(tint: tint)
-                .mask {
-                    LinearGradient(stops: [
-                        .init(color: .clear, location: fadeTop / height),
-                        .init(color: .black.opacity(0.55), location: (fadeTop + reach) / 2 / height),
-                        .init(color: .black, location: reach / height),
-                        .init(color: .black, location: 1)
-                    ], startPoint: .top, endPoint: .bottom)
-                }
+        // The picture itself fades away, so the page's colour behind it --
+        // one layer, under the whole tab -- is all there is below. Painting
+        // the colour over the picture as well left a seam wherever the two
+        // copies differed for a moment, as when the hero changed title.
+        .mask {
+            LinearGradient(stops: [
+                .init(color: .black, location: fadeTop / depth),
+                .init(color: .black.opacity(0.8), location: (fadeTop + fade * 0.25) / depth),
+                .init(color: .black.opacity(0.48), location: (fadeTop + fade * 0.5) / depth),
+                .init(color: .black.opacity(0.18), location: (fadeTop + fade * 0.75) / depth),
+                .init(color: .clear, location: 1)
+            ], startPoint: .top, endPoint: .bottom)
         }
+        .mobileLibraryArtworkZoom()
+        .frame(height: slideHeight, alignment: .top)
         .mobileHeroArtworkMargins(artworkMargins)
     }
 
@@ -461,6 +473,14 @@ struct MediaLibraryHero: View {
                 LineupArt.prefetch(nextArtwork, pixels: pixels)
                 continue
             }
+            #if !os(tvOS)
+            // Its colour too, so the page changes with the picture.
+            if MobileArtworkTint.known(nextArtwork) == nil {
+                let colour = await MobileArtworkTint.tint(nextArtwork)
+                MobileArtworkTint.remember(colour, title: candidates[next].libraryKey)
+                guard !Task.isCancelled else { return }
+            }
+            #endif
             move(1)
             return
         }
@@ -521,9 +541,16 @@ struct MediaLibraryHero: View {
 
     private func move(_ delta: Int) {
         guard !items.isEmpty else { return }
-        withAnimation(LibraryHeroRotation.animation(reduceMotion: reduceMotion)) {
-            index = (min(index, items.count - 1) + delta + items.count) % items.count
+        let animation = LibraryHeroRotation.animation(reduceMotion: reduceMotion)
+        let target = (min(index, items.count - 1) + delta + items.count) % items.count
+        withAnimation(animation) { index = target }
+        #if !os(tvOS)
+        // The page's colour in the same breath as the picture, when it is
+        // known already -- as it is for the titles either side.
+        if let known = MobileArtworkTint.known(artworkURL(for: items[target])) {
+            tint?.show(known, animation: animation)
         }
+        #endif
     }
 }
 

@@ -61,6 +61,26 @@ enum MobileArtworkTint {
     /// Kept for a picture with no colour to speak of, so it isn't measured again.
     private static let colourless = UIColor.clear
 
+    /// The colour already worked out for a picture, without waiting: nil
+    /// when it hasn't been yet, `.some(nil)` for a picture with none.
+    static func known(_ url: URL?) -> Color?? {
+        guard let url, let kept = cache.object(forKey: url as NSURL) else { return nil }
+        return .some(kept == colourless ? nil : Color(uiColor: kept))
+    }
+
+    /// The colour of a title, whichever of its pictures it came from, so its
+    /// page can open already in it.
+    nonisolated(unsafe) private static let titles = NSCache<NSString, UIColor>()
+
+    static func known(title key: String) -> Color?? {
+        guard let kept = titles.object(forKey: key as NSString) else { return nil }
+        return .some(kept == colourless ? nil : Color(uiColor: kept))
+    }
+
+    static func remember(_ tint: Color?, title key: String) {
+        titles.setObject(tint.map { UIColor($0) } ?? colourless, forKey: key as NSString)
+    }
+
     static func tint(_ url: URL?) async -> Color? {
         guard let url else { return nil }
         if let kept = cache.object(forKey: url as NSURL) {

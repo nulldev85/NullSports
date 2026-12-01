@@ -119,7 +119,7 @@ struct MobileEbookDetailView: View {
         // In the Library tab, the colour of this book's cover, for this
         // page and every page opened from it.
         .mobileLibraryGround()
-        .mobileLibraryTint(from: coverURL)
+        .mobileLibraryTint(from: coverURL, title: item.libraryKey)
         .modifier(FullBleedHeader())
         .navigationDestination(item: $pushedBook) { next in
             MobileEbookDetailView(item: next)

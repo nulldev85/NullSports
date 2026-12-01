@@ -19,9 +19,11 @@ final class MobileLibraryTint {
     /// What the page shows now.
     var shown: Color? { settled ? color : (opener?.shown ?? color) }
 
-    func show(_ tint: Color?) {
+    /// Blends to a new colour over the hero's own crossfade, so the page and
+    /// the picture change together.
+    func show(_ tint: Color?, animation: Animation? = .easeInOut(duration: 0.75)) {
         guard !settled || tint != color else { return }
-        withAnimation(.easeInOut(duration: 0.9)) {
+        withAnimation(animation) {
             settled = true
             color = tint
         }
@@ -58,8 +60,8 @@ extension View {
 
     /// A title's page: its own colour, from its artwork, for it and every
     /// page opened from it. Only in the Library tab.
-    func mobileLibraryTint(from artwork: URL?) -> some View {
-        modifier(MobileTitleTint(artwork: artwork))
+    func mobileLibraryTint(from artwork: URL?, title: String) -> some View {
+        modifier(MobileTitleTint(artwork: artwork, title: title))
     }
 }
 
@@ -73,6 +75,9 @@ private struct MobileLibraryGround: ViewModifier {
 
 private struct MobileTitleTint: ViewModifier {
     let artwork: URL?
+    /// The title's library key: its colour may be known already from the
+    /// hero, which opens the page in it with no blend at all.
+    let title: String
     @Environment(\.mobileLibraryTint) private var opener
     @State private var own = MobileLibraryTint()
 
@@ -82,11 +87,17 @@ private struct MobileTitleTint: ViewModifier {
             let _ = (own.opener = opener)
             content
                 .environment(\.mobileLibraryTint, own)
+                .onAppear {
+                    if let known = MobileArtworkTint.known(artwork) ?? MobileArtworkTint.known(title: title) {
+                        own.show(known, animation: nil)
+                    }
+                }
                 .task(id: artwork) {
                     // Without a picture yet, the opener's colour stays.
                     guard let artwork else { return }
                     let colour = await MobileArtworkTint.tint(artwork)
                     guard !Task.isCancelled else { return }
+                    MobileArtworkTint.remember(colour, title: title)
                     own.show(colour)
                 }
         } else {
