@@ -939,9 +939,17 @@ struct ContinueWatchingCard: View {
         media.logoURL(for: subject(for: item, in: media))
     }
 
-    /// "2h 25m remaining", or "S1 · E8 · 42m remaining" for an episode.
+    /// "2h 25m remaining", or "S1 · E8 · 42m remaining" for an episode; an
+    /// episode not started yet -- Up Next -- "S1 · E8 · " and its title, the
+    /// logo beside it naming the show.
     private func remaining(_ playback: MediaCardPlayback?) -> String? {
-        guard let playback, !playback.watched else { return nil }
+        guard playback?.watched != true else { return nil }
+        if shown.type == "Episode", let number = shown.indexNumber, (playback?.fraction ?? 0) <= 0 {
+            let code = "S\(shown.parentIndexNumber ?? 1) · E\(number)"
+            let title = shown.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            return title.isEmpty ? code : code + " · " + title
+        }
+        guard let playback else { return nil }
         let label = playback.label.hasSuffix(" left")
             ? String(playback.label.dropLast(" left".count)) + " remaining" : playback.label
         guard shown.type == "Episode", let number = shown.indexNumber else { return label }
