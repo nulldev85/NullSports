@@ -1038,6 +1038,7 @@ struct MobileAccountView: View {
             .background { MobileSettingsBackdrop() }
             .lineupPresentation()
             .navigationTitle("Settings")
+            .navigationDestination(for: SettingsPage.self) { settingsDestination($0) }
             .modifier(MobileSettingsClearHeader())
             .task {
                 media.loadShelvesIfNeeded()
@@ -1282,12 +1283,7 @@ struct MobileAccountView: View {
         let accent = LineupAccent.accent(forHex: accentHex)
         let teams = library.followedTeams.count
         return settingsGroup("PREFERENCES") {
-            NavigationLink {
-                settingsPage("Library") {
-                    librarySection
-                    shelvesSection
-                }
-            } label: {
+            NavigationLink(value: SettingsPage.library) {
                 cardRow("Library", symbol: "rectangle.stack.fill",
                         tint: Color(red: 0.96, green: 0.36, blue: 0.42),
                         value: media.libraryRows.isEmpty ? nil : "\(media.libraryRows.count) shelves")
@@ -1303,12 +1299,7 @@ struct MobileAccountView: View {
             .buttonStyle(.plain)
 
             cardDivider
-            NavigationLink {
-                settingsPage("Playback") {
-                    playbackSection
-                    streamsSection
-                }
-            } label: {
+            NavigationLink(value: SettingsPage.playback) {
                 cardRow(title: "Playback", symbol: "play.rectangle.fill",
                         tint: LineupStyle.highlight, showsChevron: true) {
                     PlaybackEngineText((MobilePlaybackPreference(rawValue: playbackEngine) ?? .aether).title, size: 12.5)
@@ -1322,7 +1313,7 @@ struct MobileAccountView: View {
             .buttonStyle(.plain)
 
             cardDivider
-            NavigationLink { settingsPage("Sports & Live TV") { sportsSection } } label: {
+            NavigationLink(value: SettingsPage.sports) {
                 cardRow("Sports & Live TV", symbol: "sportscourt.fill",
                         tint: Color(red: 0.18, green: 0.78, blue: 0.46),
                         value: teams == 0 ? nil : (teams == 1 ? "1 team" : "\(teams) teams"))
@@ -1330,19 +1321,63 @@ struct MobileAccountView: View {
             .buttonStyle(.plain)
 
             cardDivider
-            NavigationLink { settingsPage("Appearance") { appearanceSection } } label: {
+            NavigationLink(value: SettingsPage.appearance) {
                 cardRow("Appearance", symbol: "paintpalette.fill", tint: accent.color, value: accent.name)
             }
             .buttonStyle(.plain)
 
             cardDivider
-            NavigationLink { settingsPage("System") { systemSection } } label: {
+            NavigationLink(value: SettingsPage.system) {
                 cardRow("System", symbol: "gearshape.fill",
                         tint: Color(red: 0.58, green: 0.62, blue: 0.72),
                         value: cloud.status)
             }
             .buttonStyle(.plain)
         }
+    }
+
+    /// A category's page. Built only when its row is opened, each in a frame
+    /// of its own: built together inside the list of rows, the six pages were
+    /// one value too large for the main thread's stack, and Settings -- and
+    /// with it the app, at launch -- crashed on iOS 27.3.
+    private enum SettingsPage: Hashable {
+        case library, playback, sports, appearance, system
+    }
+
+    private func settingsDestination(_ page: SettingsPage) -> AnyView {
+        switch page {
+        case .library: libraryPage()
+        case .playback: playbackPage()
+        case .sports: sportsPage()
+        case .appearance: appearancePage()
+        case .system: systemPage()
+        }
+    }
+
+    @inline(never) private func libraryPage() -> AnyView {
+        AnyView(settingsPage("Library") {
+            librarySection
+            shelvesSection
+        })
+    }
+
+    @inline(never) private func playbackPage() -> AnyView {
+        AnyView(settingsPage("Playback") {
+            playbackSection
+            streamsSection
+        })
+    }
+
+    @inline(never) private func sportsPage() -> AnyView {
+        AnyView(settingsPage("Sports & Live TV") { sportsSection })
+    }
+
+    @inline(never) private func appearancePage() -> AnyView {
+        AnyView(settingsPage("Appearance") { appearanceSection })
+    }
+
+    @inline(never) private func systemPage() -> AnyView {
+        AnyView(settingsPage("System") { systemSection })
     }
 
     /// One category's page, in Settings' own cards and backdrop.
