@@ -191,7 +191,7 @@ struct JellyfinClient: Sendable {
             URLQueryItem(name: "ParentId", value: parentID),
             URLQueryItem(name: "Fields", value: Self.fields),
             URLQueryItem(name: "ImageTypeLimit", value: "1"),
-            URLQueryItem(name: "EnableImageTypes", value: "Primary,Backdrop,Logo"),
+            URLQueryItem(name: "EnableImageTypes", value: "Primary,Backdrop,Logo,Thumb"),
             URLQueryItem(name: "Limit", value: String(limit)),
             URLQueryItem(name: "SortBy", value: sortBy),
             URLQueryItem(name: "SortOrder", value: "Ascending")
@@ -238,7 +238,7 @@ struct JellyfinClient: Sendable {
             URLQueryItem(name: "Recursive", value: "true"),
             URLQueryItem(name: "Fields", value: Self.fields),
             URLQueryItem(name: "ImageTypeLimit", value: "1"),
-            URLQueryItem(name: "EnableImageTypes", value: "Primary,Backdrop,Logo"),
+            URLQueryItem(name: "EnableImageTypes", value: "Primary,Backdrop,Logo,Thumb"),
             URLQueryItem(name: "Limit", value: String(limit)),
             URLQueryItem(name: "StartIndex", value: String(startIndex)),
             URLQueryItem(name: "SortBy", value: "SortName"),
@@ -259,7 +259,7 @@ struct JellyfinClient: Sendable {
             URLQueryItem(name: "IncludeItemTypes", value: "Episode"),
             URLQueryItem(name: "Fields", value: Self.fields),
             URLQueryItem(name: "ImageTypeLimit", value: "1"),
-            URLQueryItem(name: "EnableImageTypes", value: "Primary,Backdrop,Logo"),
+            URLQueryItem(name: "EnableImageTypes", value: "Primary,Backdrop,Logo,Thumb"),
             URLQueryItem(name: "Limit", value: "10000"),
             URLQueryItem(name: "SortBy", value: "ParentIndexNumber,IndexNumber"),
             URLQueryItem(name: "SortOrder", value: "Ascending")
@@ -282,7 +282,7 @@ struct JellyfinClient: Sendable {
                 URLQueryItem(name: "IncludeItemTypes", value: "Movie,Series"),
                 URLQueryItem(name: "Fields", value: Self.fields),
                 URLQueryItem(name: "ImageTypeLimit", value: "1"),
-                URLQueryItem(name: "EnableImageTypes", value: "Primary,Backdrop,Logo"),
+                URLQueryItem(name: "EnableImageTypes", value: "Primary,Backdrop,Logo,Thumb"),
                 URLQueryItem(name: "Limit", value: String(pageSize)),
                 URLQueryItem(name: "StartIndex", value: String(page * pageSize)),
                 URLQueryItem(name: "SortBy", value: "SortName"),
@@ -554,7 +554,7 @@ struct JellyfinClient: Sendable {
             URLQueryItem(name: "Ids", value: ids.joined(separator: ",")),
             URLQueryItem(name: "Fields", value: Self.fields),
             URLQueryItem(name: "ImageTypeLimit", value: "1"),
-            URLQueryItem(name: "EnableImageTypes", value: "Primary,Backdrop,Logo")
+            URLQueryItem(name: "EnableImageTypes", value: "Primary,Backdrop,Logo,Thumb")
         ]
         let response: JellyfinItemsResponse = try await send(
             try request(path: "users/\(userID)/items", query: query, timeout: 30))
@@ -579,7 +579,7 @@ struct JellyfinClient: Sendable {
             URLQueryItem(name: "Recursive", value: "true"),
             URLQueryItem(name: "Fields", value: Self.fields),
             URLQueryItem(name: "ImageTypeLimit", value: "1"),
-            URLQueryItem(name: "EnableImageTypes", value: "Primary,Backdrop,Logo"),
+            URLQueryItem(name: "EnableImageTypes", value: "Primary,Backdrop,Logo,Thumb"),
             URLQueryItem(name: "Limit", value: "20")
         ]
         let response: JellyfinItemsResponse = try await send(
@@ -601,7 +601,7 @@ struct JellyfinClient: Sendable {
             URLQueryItem(name: "IncludeItemTypes", value: types.joined(separator: ",")),
             URLQueryItem(name: "Fields", value: Self.fields),
             URLQueryItem(name: "ImageTypeLimit", value: "1"),
-            URLQueryItem(name: "EnableImageTypes", value: "Primary,Backdrop,Logo"),
+            URLQueryItem(name: "EnableImageTypes", value: "Primary,Backdrop,Logo,Thumb"),
             URLQueryItem(name: "Limit", value: "60")
         ]
         // A server can answer a search from its addons rather than its
@@ -836,7 +836,7 @@ extension JellyfinClient: ServerLibraryBrowsing {
                      URLQueryItem(name: "Fields", value: Self.fields),
                      URLQueryItem(name: "EnableUserData", value: "true"),
                      URLQueryItem(name: "ImageTypeLimit", value: "1"),
-                     URLQueryItem(name: "EnableImageTypes", value: "Primary,Backdrop,Logo"),
+                     URLQueryItem(name: "EnableImageTypes", value: "Primary,Backdrop,Logo,Thumb"),
                      URLQueryItem(name: "SortBy", value: sort),
                      URLQueryItem(name: "SortOrder", value: browse.descending ? "Descending" : "Ascending"),
                      URLQueryItem(name: "StartIndex", value: String(offset)),

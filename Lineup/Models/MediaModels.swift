@@ -229,6 +229,9 @@ struct MediaItem: Codable, Identifiable, Hashable, Sendable {
     let userData: MediaUserData?
     let imageTags: [String: String]?
     let backdropImageTags: [String]?
+    /// An episode's show's landscape art (its Thumb image), which the server
+    /// names on each episode.
+    let seriesThumbImageTag: String?
     let status: String?
     let endDate: String?
     let tags: [String]?
@@ -285,7 +288,7 @@ struct MediaItem: Codable, Identifiable, Hashable, Sendable {
          indexNumber: Int? = nil, parentIndexNumber: Int? = nil,
          seriesName: String? = nil, seriesID: String? = nil, userData: MediaUserData? = nil,
          imageTags: [String: String]? = nil, backdropImageTags: [String]? = nil,
-         status: String? = nil, endDate: String? = nil, tags: [String]? = nil,
+         seriesThumbImageTag: String? = nil, status: String? = nil, endDate: String? = nil, tags: [String]? = nil,
          studios: [MediaNamedInfo]? = nil, productionLocations: [String]? = nil,
          people: [MediaPerson]? = nil, remoteTrailers: [MediaTrailer]? = nil,
          providerIDs: [String: String]? = nil,
@@ -311,6 +314,7 @@ struct MediaItem: Codable, Identifiable, Hashable, Sendable {
         self.userData = userData
         self.imageTags = imageTags
         self.backdropImageTags = backdropImageTags
+        self.seriesThumbImageTag = seriesThumbImageTag
         self.status = status
         self.endDate = endDate
         self.tags = tags
@@ -337,7 +341,8 @@ struct MediaItem: Codable, Identifiable, Hashable, Sendable {
             criticRating: criticRating, runTimeTicks: runTimeTicks, premiereDate: providerPremiereDate,
             indexNumber: indexNumber, parentIndexNumber: parentIndexNumber,
             seriesName: seriesName, seriesID: seriesID, userData: userData,
-            imageTags: imageTags, backdropImageTags: backdropImageTags, status: status, endDate: endDate,
+            imageTags: imageTags, backdropImageTags: backdropImageTags, seriesThumbImageTag: seriesThumbImageTag,
+            status: status, endDate: endDate,
             providerIDs: originalProviderIDs, posterURL: providerPosterURL, backdropURL: providerBackdropURL,
             logoArtworkURL: logoArtworkURL, serverID: serverID)
         copy.metadata = metadata
@@ -507,6 +512,7 @@ struct MediaItem: Codable, Identifiable, Hashable, Sendable {
         case userData = "UserData"
         case imageTags = "ImageTags"
         case backdropImageTags = "BackdropImageTags"
+        case seriesThumbImageTag = "SeriesThumbImageTag"
         case status = "Status"
         case endDate = "EndDate"
         case tags = "Tags"
@@ -554,6 +560,7 @@ extension MediaItem {
         userData = try? values.decodeIfPresent(MediaUserData.self, forKey: .userData)
         imageTags = try? values.decodeIfPresent([String: String].self, forKey: .imageTags)
         backdropImageTags = try? values.decodeIfPresent([String].self, forKey: .backdropImageTags)
+        seriesThumbImageTag = values.lenientString(.seriesThumbImageTag)
         status = values.lenientString(.status)
         endDate = values.lenientString(.endDate)
         tags = try? values.decodeIfPresent([String].self, forKey: .tags)

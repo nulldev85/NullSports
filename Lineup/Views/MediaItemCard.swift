@@ -907,7 +907,7 @@ struct ContinueWatchingCard: View {
     /// show's while it was on screen -- art changing under a finger
     /// scrolling the row. Once found, a card keeps it.
     @MainActor private static var keptSubjects: [String: MediaItem] = [:]
-    @MainActor private static var keptPictures: [String: URL] = [:]
+    @MainActor private static var keptPictures: [String: (url: URL, landscape: Bool)] = [:]
 
     /// Whose picture and logo: an episode's show, or the title itself.
     @MainActor static func subject(for item: MediaItem, in media: MediaLibrary) -> MediaItem {
@@ -920,18 +920,30 @@ struct ContinueWatchingCard: View {
     }
 
     @MainActor static func pictureURL(for item: MediaItem, width: CGFloat, in media: MediaLibrary) -> URL? {
-        if let kept = keptPictures[item.libraryKey] { return kept }
+        picture(for: item, width: width, in: media).url
+    }
+
+    /// The card's picture, and whether it is the title's own landscape art --
+    /// the server's Thumb, custom art that carries the title, so the card
+    /// draws no logo of its own over it.
+    @MainActor static func picture(for item: MediaItem, width: CGFloat,
+                                   in media: MediaLibrary) -> (url: URL?, landscape: Bool) {
+        if let kept = keptPictures[item.libraryKey] { return (kept.url, kept.landscape) }
         let shown = media.displayItem(item)
-        let subject = Self.subject(for: item, in: media)
         let pixels = Int(width * 2)
+        if let landscape = media.landscapeURL(for: shown, width: pixels) {
+            keptPictures[item.libraryKey] = (landscape, true)
+            return (landscape, true)
+        }
+        let subject = Self.subject(for: item, in: media)
         let url = media.backdropURL(for: subject, width: pixels)
             ?? media.backdropURL(for: shown, width: pixels)
             ?? media.imageURL(for: shown, width: pixels)
         // An episode's own picture stands in only until its show is known.
         if let url, subject.libraryKey != shown.libraryKey || shown.type != "Episode" {
-            keptPictures[item.libraryKey] = url
+            keptPictures[item.libraryKey] = (url, false)
         }
-        return url
+        return (url, false)
     }
 
     /// The logo's address, for a row to fetch before its cards are drawn.
@@ -961,12 +973,13 @@ struct ContinueWatchingCard: View {
         let shape = RoundedRectangle(cornerRadius: Self.radius, style: .continuous)
         let playback = media.cardPlayback(for: item, asShow: false)
         let text = remaining(playback)
+        let picture = Self.picture(for: item, width: width, in: media)
         ZStack(alignment: .bottomLeading) {
             Color.black
             Color.clear
                 .frame(width: width, height: width * 9 / 16)
                 .overlay {
-                    LineupArtView(url: Self.pictureURL(for: item, width: width, in: media), width: width) { image in
+                    LineupArtView(url: picture.url, width: width) { image in
                         if let image {
                             image.resizable().scaledToFill()
                         } else {
@@ -977,9 +990,15 @@ struct ContinueWatchingCard: View {
                 }
                 .clipped()
                 .frame(maxHeight: .infinity, alignment: .top)
-            LinearGradient(stops: [.init(color: .clear, location: 0.30),
-                                   .init(color: .black.opacity(0.78), location: 0.66),
-                                   .init(color: .black, location: 0.82)],
+            // Landscape art carries its own title: only the foot darkens,
+            // under the time left, so the art's title stays clear.
+            LinearGradient(stops: picture.landscape
+                           ? [.init(color: .clear, location: 0.62),
+                              .init(color: .black.opacity(0.7), location: 0.76),
+                              .init(color: .black, location: 0.84)]
+                           : [.init(color: .clear, location: 0.30),
+                              .init(color: .black.opacity(0.78), location: 0.66),
+                              .init(color: .black, location: 0.82)],
                            startPoint: .top, endPoint: .bottom)
             VStack(alignment: .leading, spacing: Self.inset * 0.9) {
                 // Up Next hasn't been started: no bar until it has.
@@ -995,14 +1014,18 @@ struct ContinueWatchingCard: View {
                         }
                 }
                 HStack(alignment: .center, spacing: Self.inset) {
-                    LineupTitleLogo(item: subject, width: width * 0.42, height: Self.logoHeight, alignment: .leading,
-                                    shadowed: false, keepsFirst: true,
-                                    keepKey: "watching|" + item.libraryKey) {
-                        Text(subject.name)
-                            .font(.inter(Self.textSize + 2, .bold))
-                            .foregroundStyle(.white)
-                            .lineLimit(2)
-                            .minimumScaleFactor(0.75)
+                    // Landscape art names the title itself; a logo over it
+                    // would say it twice.
+                    if !picture.landscape {
+                        LineupTitleLogo(item: subject, width: width * 0.42, height: Self.logoHeight, alignment: .leading,
+                                        shadowed: false, keepsFirst: true,
+                                        keepKey: "watching|" + item.libraryKey) {
+                            Text(subject.name)
+                                .font(.inter(Self.textSize + 2, .bold))
+                                .foregroundStyle(.white)
+                                .lineLimit(2)
+                                .minimumScaleFactor(0.75)
+                        }
                     }
                     if let text {
                         Text(text)

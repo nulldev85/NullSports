@@ -4134,6 +4134,20 @@ final class MediaLibrary {
         return try? client(for: profile).artworkURL(for: item, type: "backdrop", maxWidth: width)
     }
 
+    /// A title's landscape art: the server's Thumb image, custom key art that
+    /// usually carries the title on it -- for an episode, its show's. Nil when
+    /// the server has none, and the backdrop serves instead.
+    func landscapeURL(for item: MediaItem, width: Int = 1280) -> URL? {
+        let item = displayItem(item)
+        guard let profile = profile(for: item) else { return nil }
+        if item.type == "Episode" {
+            guard item.seriesThumbImageTag != nil, let series = series(of: item) else { return nil }
+            return try? client(for: profile).artworkURL(for: series, type: "thumb", maxWidth: width)
+        }
+        guard item.imageTags?["Thumb"] != nil else { return nil }
+        return try? client(for: profile).artworkURL(for: item, type: "thumb", maxWidth: width)
+    }
+
     func logoURL(for item: MediaItem, width: Int = 800) -> URL? {
         if let logo = item.logoArtworkURL { return URL(string: logo) }
         guard item.hasLogo, let profile = profile(for: item) else { return nil }
