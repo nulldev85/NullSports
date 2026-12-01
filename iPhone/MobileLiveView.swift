@@ -1447,7 +1447,10 @@ private struct MobileMatchupRow: View, Equatable {
         VStack(spacing: 11) {
             // Top Broadcast Meta Strip
             HStack(spacing: 6) {
-                SportsMark(league: game.league, competition: game.competition, size: 16)
+                SportsMark(league: game.league, competition: game.competition, size: 20)
+                    // A little bigger, drawn into the room the old size took, so the
+                    // card keeps its height.
+                    .padding(.vertical, -2)
                 Text((game.competition?.name ?? game.league.shortName).uppercased())
                     .font(.inter(10, .heavy)).tracking(0.75)
                     .foregroundStyle(Color.white.opacity(0.68))

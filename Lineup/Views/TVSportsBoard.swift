@@ -600,7 +600,10 @@ private struct TVFeaturedGameHero: View {
         VStack(spacing: 18) {
             // Top Broadcast Bar
             HStack(spacing: 12) {
-                SportsMark(league: game.league, competition: game.competition, size: 30)
+                SportsMark(league: game.league, competition: game.competition, size: 36)
+                    // A little bigger, drawn into the room the old size took, so the
+                    // card keeps its height.
+                    .padding(.vertical, -3)
                 Text((game.competition?.name ?? liveLeagueName(game.league)).uppercased())
                     .font(.inter(16, .heavy)).tracking(1.4)
                     .foregroundStyle(Color.white.opacity(0.84))
@@ -903,7 +906,10 @@ struct TVGameCard: View, Equatable {
         VStack(spacing: 16) {
             // Top Broadcast Meta Strip
             HStack(spacing: 8) {
-                SportsMark(league: game.league, competition: game.competition, size: 24)
+                SportsMark(league: game.league, competition: game.competition, size: 30)
+                    // A little bigger, drawn into the room the old size took, so the
+                    // card keeps its height.
+                    .padding(.vertical, -3)
                 Text((game.competition?.name ?? game.league.shortName).uppercased())
                     .font(.inter(13.5, .heavy)).tracking(0.8)
                     .foregroundStyle(Color.white.opacity(0.72))

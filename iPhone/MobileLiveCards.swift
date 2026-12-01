@@ -356,7 +356,10 @@ struct MobileFeaturedGameHero: View {
         VStack(spacing: 14) {
             // Top Broadcast Header
             HStack(spacing: 7) {
-                SportsMark(league: game.league, competition: game.competition, size: 18)
+                SportsMark(league: game.league, competition: game.competition, size: 22)
+                    // A little bigger, drawn into the room the old size took, so the
+                    // card keeps its height.
+                    .padding(.vertical, -2)
                 Text((game.competition?.name ?? game.league.shortName).uppercased())
                     .font(.inter(10.5, .heavy)).tracking(0.85)
                     .foregroundStyle(Color.white.opacity(0.82))
