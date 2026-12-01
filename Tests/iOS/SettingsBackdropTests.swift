@@ -23,6 +23,9 @@ final class SettingsBackdropTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suite) }
 
         let window = UIWindow(windowScene: scene)
+        // Settings fits a large phone on one screen; on a short one -- an
+        // iPhone SE's worth of room -- it scrolls, which is what this checks.
+        window.frame = CGRect(x: 0, y: 0, width: scene.screen.bounds.width, height: 520)
         window.rootViewController = UIHostingController(rootView:
             MobileAccountView(selectedTab: .constant(MobileNavigationTab.settings.rawValue))
                 .environment(SportsLibrary(profileDefaults: defaults))
