@@ -198,10 +198,12 @@ struct MediaLibraryHero: View {
             let artworkHeight = slide.size.height
             #else
             let artworkWidth = slide.size.width + artworkMargins.leading + artworkMargins.trailing
-            // The backdrop at the detail page's own shape, across the top,
-            // rather than a landscape picture filled into this tall box --
+            // The backdrop across the top, a little deeper than the detail
+            // page's shape so it reaches down to just above the title's logo
+            // at full strength -- still far from filling this tall box,
             // which cropped it to a zoomed-in middle.
-            let artworkHeight = min(slide.size.height, artworkWidth / Self.phoneArtworkRatio)
+            let artworkHeight = min(slide.size.height,
+                                    max(artworkWidth / Self.phoneArtworkRatio, artworkWidth * Self.phoneArtworkDepth))
             #endif
 
             ZStack(alignment: .bottomLeading) {
@@ -355,8 +357,8 @@ struct MediaLibraryHero: View {
         // near the foot of the backdrop, then fading out behind the details
         // under it -- gone just past the ratings. Fading from halfway down
         // hid half the picture.
-        let fadeTop = sharpHeight * 0.8
-        let depth = min(slideHeight, max(reach + 44, fadeTop + 170))
+        let fadeTop = sharpHeight * 0.96
+        let depth = min(slideHeight, max(reach + 44, fadeTop + 150))
         let fade = max(depth - fadeTop, 1)
         ZStack(alignment: .top) {
             LinearGradient(colors: [LineupStyle.raised, LineupStyle.surface],
@@ -379,7 +381,7 @@ struct MediaLibraryHero: View {
             // Melts into its blurred self only at its very foot, rather than
             // ending on a line.
             .mask {
-                LinearGradient(stops: [.init(color: .black, location: 0.84), .init(color: .clear, location: 1)],
+                LinearGradient(stops: [.init(color: .black, location: 0.93), .init(color: .clear, location: 1)],
                                startPoint: .top, endPoint: .bottom)
             }
         }
@@ -413,6 +415,9 @@ struct MediaLibraryHero: View {
 
     /// The detail page's backdrop shape, so a title looks the same in both.
     static let phoneArtworkRatio: CGFloat = 16 / 10
+    /// How far down the hero's picture reaches at full strength, as a share
+    /// of its width: to just above the title's logo, where the fade begins.
+    static let phoneArtworkDepth: CGFloat = 0.68
     /// The hero's width to its height: the art across the top, then the
     /// title and its details rising into the art's fade, as on the detail
     /// page. A 2:3 box was the shape of the poster it used to show.
