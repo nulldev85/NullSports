@@ -88,13 +88,15 @@ private struct MobileTitleTint: ViewModifier {
             content
                 .environment(\.mobileLibraryTint, own)
                 .onAppear {
-                    if let known = MobileArtworkTint.known(artwork) ?? MobileArtworkTint.known(title: title) {
+                    // The colour the hero found for this title, so a title
+                    // is the same colour on its slide and on its page.
+                    if let known = MobileArtworkTint.known(title: title) ?? MobileArtworkTint.known(artwork) {
                         own.show(known, animation: nil)
                     }
                 }
                 .task(id: artwork) {
                     // Without a picture yet, the opener's colour stays.
-                    guard let artwork else { return }
+                    guard let artwork, MobileArtworkTint.known(title: title) == nil else { return }
                     let colour = await MobileArtworkTint.tint(artwork)
                     guard !Task.isCancelled else { return }
                     MobileArtworkTint.remember(colour, title: title)

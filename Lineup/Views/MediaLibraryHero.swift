@@ -22,14 +22,6 @@ struct MobileLibraryHeroViewport<Content: View>: View {
     }
 }
 
-/// The iPhone hero's ratings row, which the picture behind it reaches down to.
-struct MobileHeroRatingsAnchor: PreferenceKey {
-    static var defaultValue: Anchor<CGRect>?
-    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
-        value = value ?? nextValue()
-    }
-}
-
 extension View {
     /// Return an artwork layer to the scroller's full width after the stack
     /// has inset its foreground content around the system controls.
@@ -64,6 +56,11 @@ struct MediaLibraryHero: View {
     @State private var isVisible = false
     /// Each title's ratings once found, so a slide shown again has its chips.
     @State private var ratings: [String: MediaRatings] = [:]
+    #if !os(tvOS)
+    /// Each title's textless key art once looked for: its URL, or nil when
+    /// it has none and keeps its backdrop.
+    @State private var posters: [String: URL?] = [:]
+    #endif
 
     private var items: [MediaItem] {
         MediaHeroCatalogSelection.featuredItems(in: catalog).map { media.displayItem($0) }
@@ -105,13 +102,25 @@ struct MediaLibraryHero: View {
                         guard rotates else { return }
                         await rotate(pixels: pixels)
                     }
-                    // The page behind takes this title's colour.
-                    // Only while the hero is on screen: a tab kept alive
-                    // behind another one does no colour work.
-                    .task(id: isVisible ? artworkURL(for: items[current]) : nil) {
+                    // Every title's key art, the one showing first. Kept
+                    // across launches once found, so this is quick after
+                    // the first time.
+                    .task(id: isVisible ? items.map(\.libraryKey) : []) {
+                        guard isVisible else { return }
+                        let ordered = Array(items[current...]) + Array(items[..<current])
+                        for title in ordered where posters[title.libraryKey] == nil {
+                            let found = await media.textlessPoster(for: title)
+                            guard !Task.isCancelled else { return }
+                            withAnimation(.easeInOut(duration: 0.35)) { posters[title.libraryKey] = .some(found) }
+                        }
+                    }
+                    // The page behind takes this title's colour -- only while
+                    // the hero is on screen: a tab kept alive behind another
+                    // one does no colour work.
+                    .task(id: isVisible ? pictureURL(for: items[current]) : nil) {
                         guard isVisible, let tint else { return }
                         let shown = items[current]
-                        let colour = await MobileArtworkTint.tint(artworkURL(for: shown))
+                        let colour = await MobileArtworkTint.tint(pictureURL(for: shown))
                         guard !Task.isCancelled else { return }
                         MobileArtworkTint.remember(colour, title: shown.libraryKey)
                         tint.show(colour)
@@ -133,7 +142,7 @@ struct MediaLibraryHero: View {
                             // or the next turn changes colour with the slide.
                             for step in Set([1, candidates.count - 1]) {
                                 let beside = candidates[(current + step) % candidates.count]
-                                let picture = artworkURL(for: beside)
+                                let picture = pictureURL(for: beside)
                                 group.addTask(priority: .utility) {
                                     let colour = await MobileArtworkTint.tint(picture)
                                     MobileArtworkTint.remember(colour, title: beside.libraryKey)
@@ -198,12 +207,6 @@ struct MediaLibraryHero: View {
             let artworkHeight = slide.size.height
             #else
             let artworkWidth = slide.size.width + artworkMargins.leading + artworkMargins.trailing
-            // The backdrop across the top, a little deeper than the detail
-            // page's shape so it reaches down to just above the title's logo
-            // at full strength -- still far from filling this tall box,
-            // which cropped it to a zoomed-in middle.
-            let artworkHeight = min(slide.size.height,
-                                    max(artworkWidth / Self.phoneArtworkRatio, artworkWidth * Self.phoneArtworkDepth))
             #endif
 
             ZStack(alignment: .bottomLeading) {
@@ -269,10 +272,6 @@ struct MediaLibraryHero: View {
                             Color.clear.frame(height: MediaRatingMetrics.height)
                         }
                     }
-                    #if !os(tvOS)
-                    // Where the picture ends: the black is full by here.
-                    .anchorPreference(key: MobileHeroRatingsAnchor.self, value: .bounds) { $0 }
-                    #endif
 
                     if !metadata(for: item).isEmpty {
                         Text(metadata(for: item).joined(separator: "  ·  "))
@@ -315,13 +314,8 @@ struct MediaLibraryHero: View {
             #if os(tvOS)
             .clipped()
             #else
-            .backgroundPreferenceValue(MobileHeroRatingsAnchor.self) { anchor in
-                GeometryReader { proxy in
-                    let ratingsBottom = anchor.map { proxy[$0].maxY } ?? artworkHeight
-                    phoneArtwork(for: item, width: artworkWidth, sharpHeight: artworkHeight,
-                                 reach: min(proxy.size.height, max(ratingsBottom, artworkHeight)),
-                                 slideHeight: proxy.size.height)
-                }
+            .background(alignment: .top) {
+                phoneArtwork(for: item, width: artworkWidth, slideHeight: slide.size.height)
             }
             #endif
         }
@@ -344,31 +338,25 @@ struct MediaLibraryHero: View {
     }
 
     #if !os(tvOS)
-    /// The picture behind the iPhone hero's title: the backdrop sharp across
-    /// the top at the detail page's shape, then the same picture blurred,
-    /// carrying its colours on down behind the logo to the ratings, where the
-    /// page's black has risen to meet it. Taller sharp art would have to be
-    /// cut down at the sides -- zoomed in again -- to reach that far.
+    /// The picture behind the iPhone hero's title: the title's textless key
+    /// art, tall, at full strength down past the middle of the hero, then
+    /// fading out slowly behind the logo and details -- gone by the foot,
+    /// where the page's colour carries on alone. The picture fades itself, so
+    /// that colour is the one layer behind it and there is never a seam. A
+    /// title with no textless art has its backdrop filled into the same
+    /// shape.
     @ViewBuilder
-    private func phoneArtwork(for item: MediaItem, width: CGFloat, sharpHeight: CGFloat,
-                              reach: CGFloat, slideHeight: CGFloat) -> some View {
-        let url = artworkURL(for: item)
-        // The picture at full strength down to where the title's logo sits,
-        // near the foot of the backdrop, then fading out behind the details
-        // under it -- gone just past the ratings. Fading from halfway down
-        // hid half the picture.
-        let fadeTop = sharpHeight * 0.96
-        let depth = min(slideHeight, max(reach + 44, fadeTop + 150))
-        let fade = max(depth - fadeTop, 1)
+    private func phoneArtwork(for item: MediaItem, width: CGFloat, slideHeight: CGFloat) -> some View {
+        // Nothing until it is known whether the title has key art, so a
+        // backdrop never shows for a moment and is then swapped.
+        let url = posters[item.libraryKey] == nil ? nil : pictureURL(for: item)
+        let depth = max(slideHeight, 1)
+        // Key art drawn at its own width, its top at the top; a backdrop
+        // filled into the hero's shape.
+        let pictureHeight = hasPoster(item) ? max(depth, width * 1.5) : depth
         ZStack(alignment: .top) {
             LinearGradient(colors: [LineupStyle.raised, LineupStyle.surface],
                            startPoint: .topLeading, endPoint: .bottomTrailing)
-                .frame(width: width, height: depth)
-            // Blurred once, ahead of time: a live blur here was redrawn on
-            // every frame of a scroll.
-            MobileBlurredArtwork(url: url)
-                .frame(width: width, height: depth)
-                .clipped()
             LineupArtView(url: url,
                           // Decode for the resting viewport. Pulling
                           // transforms the cached picture, without
@@ -376,16 +364,11 @@ struct MediaLibraryHero: View {
                           width: width) { image in
                 if let image { image.resizable().scaledToFill() } else { Color.clear }
             }
-            .frame(width: width, height: sharpHeight)
+            .frame(width: width, height: pictureHeight)
             .clipped()
-            // Melts into its blurred self only at its very foot, rather than
-            // ending on a line.
-            .mask {
-                LinearGradient(stops: [.init(color: .black, location: 0.93), .init(color: .clear, location: 1)],
-                               startPoint: .top, endPoint: .bottom)
-            }
         }
         .frame(width: width, height: depth, alignment: .top)
+        .clipped()
         .overlay {
             HStack(spacing: 0) {
                 LinearGradient(colors: [.black.opacity(0.36), .clear], startPoint: .leading, endPoint: .trailing)
@@ -395,53 +378,33 @@ struct MediaLibraryHero: View {
                     .frame(width: artworkMargins.trailing)
             }
         }
-        // The picture itself fades away, so the page's colour behind it --
-        // one layer, under the whole tab -- is all there is below. Painting
-        // the colour over the picture as well left a seam wherever the two
-        // copies differed for a moment, as when the hero changed title.
+        // Eased over the lower three fifths, so the picture dissolves rather
+        // than stopping on a band.
         .mask {
             LinearGradient(stops: [
-                .init(color: .black, location: fadeTop / depth),
-                .init(color: .black.opacity(0.8), location: (fadeTop + fade * 0.25) / depth),
-                .init(color: .black.opacity(0.48), location: (fadeTop + fade * 0.5) / depth),
-                .init(color: .black.opacity(0.18), location: (fadeTop + fade * 0.75) / depth),
+                .init(color: .black, location: 0.4),
+                .init(color: .black.opacity(0.86), location: 0.5),
+                .init(color: .black.opacity(0.62), location: 0.62),
+                .init(color: .black.opacity(0.36), location: 0.74),
+                .init(color: .black.opacity(0.15), location: 0.86),
+                .init(color: .black.opacity(0.04), location: 0.94),
                 .init(color: .clear, location: 1)
             ], startPoint: .top, endPoint: .bottom)
         }
         .mobileLibraryArtworkZoom()
-        .frame(height: slideHeight, alignment: .top)
         .mobileHeroArtworkMargins(artworkMargins)
     }
 
-    /// The detail page's backdrop shape, so a title looks the same in both.
-    static let phoneArtworkRatio: CGFloat = 16 / 10
-    /// How far down the hero's picture reaches at full strength, as a share
-    /// of its width: to just above the title's logo, where the fade begins.
-    static let phoneArtworkDepth: CGFloat = 0.68
-    /// The hero's width to its height: the art across the top, then the
-    /// title and its details rising into the art's fade, as on the detail
-    /// page. A 2:3 box was the shape of the poster it used to show.
-    static let phoneHeroAspect: CGFloat = 7 / 8
+    /// The hero's width to its height: tall enough for the title's key art
+    /// to fill most of the screen, the logo and details rising into its fade.
+    static let phoneHeroAspect: CGFloat = 3 / 4
     #endif
 
     #if !os(tvOS)
     private func phoneHeroActions(for item: MediaItem) -> some View {
         let isFav = item.isFavorite || media.isLocalFavorite(item)
+        // Only Favorite: tapping the hero itself opens the title.
         return HStack(spacing: 10) {
-            Button { onOpen(item) } label: {
-                HStack(spacing: 7) {
-                    Image(systemName: "play.fill")
-                        .font(.system(size: 12, weight: .bold))
-                    Text(item.hasDetailPage ? "View & Watch" : "Watch Now")
-                        .font(.inter(13.5, .bold))
-                }
-                .foregroundStyle(.black)
-                .padding(.horizontal, 18).frame(height: 38)
-                .background(Color.white, in: Capsule())
-                .shadow(color: .black.opacity(0.32), radius: 10, y: 4)
-            }
-            .buttonStyle(.plain)
-
             Button {
                 let next = !isFav
                 media.setLocalFavorite(next, for: item)
@@ -460,6 +423,22 @@ struct MediaLibraryHero: View {
     }
     #endif
 
+    /// What the hero draws for a title: on iPhone its textless key art once
+    /// found, otherwise -- and on Apple TV -- its backdrop.
+    private func pictureURL(for item: MediaItem) -> URL? {
+        #if !os(tvOS)
+        if let found = posters[item.libraryKey], let poster = found { return poster }
+        #endif
+        return artworkURL(for: item)
+    }
+
+    #if !os(tvOS)
+    private func hasPoster(_ item: MediaItem) -> Bool {
+        if let found = posters[item.libraryKey] { return found != nil }
+        return false
+    }
+    #endif
+
     private func artworkURL(for item: MediaItem) -> URL? {
         media.backdropURL(for: item, width: artWidth) ?? media.imageURL(for: item, width: artWidth)
     }
@@ -470,12 +449,16 @@ struct MediaLibraryHero: View {
         let current = min(index, candidates.count - 1)
         let next = (current + 1) % candidates.count
         for offset in [current, next, (next + 1) % candidates.count] {
-            LineupArt.prefetch(artworkURL(for: candidates[offset]), pixels: pixels)
+            LineupArt.prefetch(pictureURL(for: candidates[offset]), pixels: pixels)
         }
         while !Task.isCancelled {
             do { try await Task.sleep(for: LibraryHeroRotation.interval) } catch { return }
             guard !Task.isCancelled else { return }
-            let nextArtwork = artworkURL(for: candidates[next])
+            #if !os(tvOS)
+            // Not before it is known which picture the next title shows.
+            guard posters[candidates[next].libraryKey] != nil else { continue }
+            #endif
+            let nextArtwork = pictureURL(for: candidates[next])
             guard LineupArt.isResolved(nextArtwork, pixels: pixels) else {
                 // A transient error isn't cached; try again without dropping
                 // the picture already on screen or duplicating an active load.
@@ -556,7 +539,7 @@ struct MediaLibraryHero: View {
         #if !os(tvOS)
         // The page's colour in the same breath as the picture, when it is
         // known already -- as it is for the titles either side.
-        if let known = MobileArtworkTint.known(artworkURL(for: items[target])) {
+        if let known = MobileArtworkTint.known(pictureURL(for: items[target])) {
             tint?.show(known, animation: animation)
         }
         #endif

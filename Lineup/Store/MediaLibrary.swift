@@ -1539,6 +1539,11 @@ final class MediaLibrary {
         await metadataResolver.titleLogo(for: item)
     }
 
+    /// The title's key art without words, for the iPhone Library's hero.
+    func textlessPoster(for item: MediaItem) async -> URL? {
+        await metadataResolver.textlessPoster(for: displayItem(item))
+    }
+
     func castCredits(for item: MediaItem) async -> [LibraryCastMember] {
         await metadataResolver.cast(for: item)
     }
