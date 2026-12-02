@@ -1,4 +1,5 @@
 import SwiftUI
+import LineupAetherPlayback
 
 /// Both compact and expanded layouts keep this same surface and controller.
 /// Resizing must not open a second provider connection or restart the stream —
