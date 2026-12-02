@@ -488,20 +488,8 @@ struct MobileGuidePlayer: View {
                     Spacer(minLength: 8)
                     expandedToolbar
                 }
-                if controller.catchUpSource != nil && controller.error == nil {
-                    MobileCatchUpBar(controller: controller, compact: false, onEditingChanged: { editing in
-                        editingTimeline = editing
-                        controlsVisible = true
-                        if editing { hideControlsTask?.cancel() }
-                        else { scheduleAutoHide() }
-                    }) {
-                        showControls()
-                        controller.startOver()
-                    }
+                liveTimelineBar
                     .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .named("GuidePlayer")) }) { timelineBounds = $0 }
-                } else {
-                    liveTimelineBar
-                }
             }
 
             MobileLiveDrawerPillBar(activeTab: $activeDrawerTab) {
@@ -654,28 +642,102 @@ struct MobileGuidePlayer: View {
         return result
     }
 
+    @State private var scrubFraction: Double? = nil
+
     private var liveTimelineBar: some View {
         TimelineView(.periodic(from: .now, by: 1)) { clock in
+            let now = clock.date
+            let atLive = controller.catchUp == nil
+            let span = MobileCatchUpBar.span(catchUp: controller.catchUp, source: controller.catchUpSource, now: now)
+            let playbackTime = controller.catchUpPosition ?? now
+            let canScrub = controller.catchUpSource != nil && controller.error == nil
+            let currentFraction: Double = {
+                if let scrubFraction { return scrubFraction }
+                if atLive { return 1.0 }
+                return Double(MobileCatchUpBar.fraction(playbackTime, in: span))
+            }()
+            let displayedTime: Date = {
+                if let scrubFraction {
+                    let length = span.end.timeIntervalSince(span.start)
+                    return span.start.addingTimeInterval(max(0, length * scrubFraction))
+                }
+                return atLive ? now : playbackTime
+            }()
+
             HStack(spacing: 12) {
-                Text(clock.date.formatted(date: .omitted, time: .standard))
+                Text(displayedTime.formatted(date: .omitted, time: .standard))
                     .font(.interDigits(13, .medium))
                     .foregroundStyle(LineupStyle.mediaText.opacity(0.9))
                     .fixedSize()
 
-                Capsule()
-                    .fill(LineupStyle.highlight)
-                    .frame(height: 6)
+                GeometryReader { geo in
+                    let clamped = min(max(currentFraction, 0), 1)
+                    let fillWidth = max(6, geo.size.width * clamped)
+                    ZStack(alignment: .leading) {
+                        Capsule()
+                            .fill(Color.white.opacity(0.22))
+                            .frame(height: editingTimeline ? 8 : 6)
+                        Capsule()
+                            .fill(LineupStyle.highlight)
+                            .frame(width: fillWidth, height: editingTimeline ? 8 : 6)
+                    }
+                    .frame(maxHeight: .infinity)
+                    .contentShape(Rectangle())
+                    .gesture(
+                        DragGesture(minimumDistance: 0)
+                            .onChanged { gesture in
+                                guard canScrub, geo.size.width > 0 else { return }
+                                if !editingTimeline {
+                                    editingTimeline = true
+                                    controlsVisible = true
+                                    hideControlsTask?.cancel()
+                                }
+                                let ratio = min(max(Double(gesture.location.x / geo.size.width), 0), 1)
+                                scrubFraction = ratio
+                            }
+                            .onEnded { gesture in
+                                guard canScrub, geo.size.width > 0 else { return }
+                                let ratio = min(max(Double(gesture.location.x / geo.size.width), 0), 1)
+                                scrubFraction = nil
+                                editingTimeline = false
+                                let length = span.end.timeIntervalSince(span.start)
+                                if ratio >= 0.98 && !controller.recordingEndsWithProgramme {
+                                    controller.goLive()
+                                } else if controller.recordingEndsWithProgramme,
+                                          let progress = controller.recordingProgress, progress.duration > 0 {
+                                    controller.seek(to: progress.duration * ratio)
+                                } else if length > 0 {
+                                    let target = span.start.addingTimeInterval(length * ratio)
+                                    controller.skip(by: target.timeIntervalSince(playbackTime))
+                                }
+                                scheduleAutoHide()
+                            }
+                    )
+                }
+                .frame(height: 24)
+                .animation(.easeOut(duration: 0.12), value: editingTimeline)
 
-                Text("LIVE")
-                    .font(.inter(11.5, .bold))
-                    .foregroundStyle(LineupStyle.onHighlight)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 4)
-                    .background(LineupStyle.highlight, in: Capsule())
-                    .fixedSize()
+                Button {
+                    guard !atLive else { return }
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    showControls()
+                    controller.goLive()
+                } label: {
+                    Text("LIVE")
+                        .font(.inter(11.5, .bold))
+                        .foregroundStyle(LineupStyle.onHighlight)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(
+                            (atLive ? LineupStyle.highlight : Color.white.opacity(0.24)),
+                            in: Capsule()
+                        )
+                        .fixedSize()
+                }
+                .buttonStyle(.plain)
+                .allowsHitTesting(!atLive)
             }
         }
-        .allowsHitTesting(false)
     }
 
     /// Bottom-right Liquid Glass controls: lock and rotate circles beside the
