@@ -280,6 +280,7 @@ struct MobileLiveView: View {
                                 channelBanner: channelBanner,
                                 watchingGameID: previewGame?.id,
                                 onWatchGame: { watchGame($0) },
+                                onSelectChannel: { tune($0) },
                                 onToggleStats: statsGame == nil ? nil : { toggleStats() },
                                 statsShown: statsOpen
                             )

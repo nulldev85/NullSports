@@ -3840,6 +3840,11 @@ final class SportsLibrary {
         recentStreamOrder.compactMap { streamIndex[$0] }
     }
 
+    /// Saved favorite channels in the user's chosen order.
+    var favoriteStreams: [XtreamStream] {
+        favoriteStreamOrder.compactMap { streamIndex[$0] }
+    }
+
     nonisolated static let remembersRecentChannelsKey = "Lineup.recentChannels.enabled.v1"
 
     nonisolated static func remembersRecentChannels(in defaults: UserDefaults) -> Bool {

@@ -50,6 +50,9 @@ struct MobileGuidePlayer: View {
     /// Opens one of the viewer's teams' games from an alert. Nil: the owning
     /// screen has no way to, and alerts are not shown.
     var onWatchGame: ((SportsGame) -> Void)? = nil
+    /// Tunes directly to another channel chosen from the bottom-left drawer
+    /// (Favorites, Recent, or Matches).
+    var onSelectChannel: ((XtreamStream) -> Void)? = nil
     /// Live stats for the game on screen, opened and closed from the top
     /// bar. Nil where there are none to show.
     var onToggleStats: (() -> Void)? = nil
@@ -60,6 +63,7 @@ struct MobileGuidePlayer: View {
     /// the Now Playing card to save vertical room for the guide beneath.
     var embedsProviderInMetadata = false
     @State private var controlsVisible = true
+    @State private var activeDrawerTab: MobileLiveDrawerTab? = nil
     @State private var editingTimeline = false
     @State private var timelineBounds = CGRect.zero
     @State private var measuredHeaderHeight: CGFloat = 76
@@ -124,7 +128,7 @@ struct MobileGuidePlayer: View {
                 if expanded && (channelBanner != nil || visibleAlert != nil) {
                     messages
                 }
-                if controlsVisible && !MobileScreenLock.shared.isLocked {
+                if (controlsVisible || activeDrawerTab != nil) && !MobileScreenLock.shared.isLocked {
                     if expanded { shade }
                     topBar
                     if !expanded {
@@ -137,9 +141,11 @@ struct MobileGuidePlayer: View {
                         }
                         .padding(10)
                     }
-                    transport
-                    if expanded && (onStepChannel != nil || (lastChannelName != nil && onLastChannel != nil)) {
-                        channelButtons
+                    if activeDrawerTab == nil {
+                        transport
+                        if expanded && (onStepChannel != nil || (lastChannelName != nil && onLastChannel != nil)) {
+                            channelButtons
+                        }
                     }
                     if expanded { expandedFoot }
                 }
@@ -197,7 +203,10 @@ struct MobileGuidePlayer: View {
         // The lock is for a picture filling the screen, and goes with it:
         // back over the guide, or closed, nothing is left locked.
         .onChange(of: expanded) { _, full in
-            if !full { MobileScreenLock.shared.unlock() }
+            if !full {
+                MobileScreenLock.shared.unlock()
+                activeDrawerTab = nil
+            }
         }
         .onDisappear {
             hideControlsTask?.cancel()
@@ -374,8 +383,12 @@ struct MobileGuidePlayer: View {
             LinearGradient(colors: [.black.opacity(0.55), .clear], startPoint: .top, endPoint: .bottom)
                 .frame(height: 170)
             Spacer(minLength: 0)
-            LinearGradient(colors: [.clear, .black.opacity(0.65)], startPoint: .top, endPoint: .bottom)
-                .frame(height: 220)
+            LinearGradient(
+                colors: [.clear, .black.opacity(activeDrawerTab != nil ? 0.84 : 0.65)],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .frame(height: activeDrawerTab != nil ? 330 : 240)
         }
         .allowsHitTesting(false)
         .transition(.opacity)
@@ -383,26 +396,56 @@ struct MobileGuidePlayer: View {
 
     /// Full screen: what is on, set straight on the picture at the bottom
     /// left; a glass toolbar at the bottom right; a recorded channel's
-    /// timeline across the foot.
+    /// timeline across the foot; and the bottom-left quick drawer pills
+    /// (`Info`, `Matches`, `Favorites`, `Recent`, `Replay`).
     private var expandedFoot: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .bottom, spacing: 12) {
-                nowPlaying
-                Spacer(minLength: 8)
-                expandedToolbar
-            }
-            if controller.catchUpSource != nil && controller.error == nil {
-                MobileCatchUpBar(controller: controller, compact: false, onEditingChanged: { editing in
-                    editingTimeline = editing
-                    controlsVisible = true
-                    if editing { hideControlsTask?.cancel() }
-                    else { scheduleAutoHide() }
-                }) {
-                    showControls()
-                    controller.startOver()
+            if activeDrawerTab == nil {
+                HStack(alignment: .bottom, spacing: 12) {
+                    nowPlaying
+                    Spacer(minLength: 8)
+                    expandedToolbar
                 }
-                .frame(maxWidth: 560)
-                .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .named("GuidePlayer")) }) { timelineBounds = $0 }
+                if controller.catchUpSource != nil && controller.error == nil {
+                    MobileCatchUpBar(controller: controller, compact: false, onEditingChanged: { editing in
+                        editingTimeline = editing
+                        controlsVisible = true
+                        if editing { hideControlsTask?.cancel() }
+                        else { scheduleAutoHide() }
+                    }) {
+                        showControls()
+                        controller.startOver()
+                    }
+                    .frame(maxWidth: 560)
+                    .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .named("GuidePlayer")) }) { timelineBounds = $0 }
+                }
+            }
+
+            MobileLiveDrawerPillBar(activeTab: $activeDrawerTab) {
+                if activeDrawerTab != nil {
+                    hideControlsTask?.cancel()
+                    controlsVisible = true
+                } else {
+                    showControls()
+                }
+            }
+
+            if let tab = activeDrawerTab {
+                MobileLiveDrawerContent(
+                    controller: controller,
+                    tab: tab,
+                    stream: stream,
+                    program: program,
+                    onSelectChannel: onSelectChannel,
+                    onWatchGame: onWatchGame,
+                    onClose: {
+                        withAnimation(.spring(response: 0.26, dampingFraction: 0.88)) {
+                            activeDrawerTab = nil
+                        }
+                        showControls()
+                    }
+                )
+                .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
@@ -411,6 +454,7 @@ struct MobileGuidePlayer: View {
         .padding(.leading, screenInsets.leading)
         .padding(.trailing, screenInsets.trailing)
         .padding(.bottom, screenInsets.bottom)
+        .animation(.spring(response: 0.28, dampingFraction: 0.86), value: activeDrawerTab)
         .transition(.opacity)
     }
 
@@ -516,7 +560,7 @@ struct MobileGuidePlayer: View {
 
     // MARK: Gestures
 
-    private var canSwipe: Bool { expanded && onStepChannel != nil && !MobileScreenLock.shared.isLocked }
+    private var canSwipe: Bool { expanded && activeDrawerTab == nil && onStepChannel != nil && !MobileScreenLock.shared.isLocked }
 
     private var channelSwipe: some Gesture {
         DragGesture(minimumDistance: 18, coordinateSpace: .named("GuidePlayer"))
@@ -535,6 +579,13 @@ struct MobileGuidePlayer: View {
     // as any other video player. Paused/loading/error states stay visible
     // since there's no motion to signal that the video is still alive.
     private func toggleControls() {
+        if activeDrawerTab != nil {
+            withAnimation(.spring(response: 0.26, dampingFraction: 0.88)) {
+                activeDrawerTab = nil
+            }
+            scheduleAutoHide()
+            return
+        }
         if controlsVisible {
             hideControlsTask?.cancel()
             controlsVisible = false
@@ -550,10 +601,10 @@ struct MobileGuidePlayer: View {
 
     private func scheduleAutoHide() {
         hideControlsTask?.cancel()
-        guard controller.isPlaying, !editingTimeline else { return }
+        guard controller.isPlaying, !editingTimeline, activeDrawerTab == nil else { return }
         hideControlsTask = Task {
             do { try await Task.sleep(for: .seconds(4)) } catch { return }
-            guard !Task.isCancelled, !editingTimeline else { return }
+            guard !Task.isCancelled, !editingTimeline, activeDrawerTab == nil else { return }
             controlsVisible = false
         }
     }

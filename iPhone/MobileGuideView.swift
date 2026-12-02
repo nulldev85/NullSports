@@ -356,6 +356,7 @@ struct MobileGuideView: View {
                             channelBanner: channelBanner,
                             watchingGameID: watchingGame?.id,
                             onWatchGame: { watchGame($0) },
+                            onSelectChannel: { tune($0) },
                             nextProgram: upcomingProgram,
                             embedsProviderInMetadata: true)
                             .frame(height: fillsScreen ? fullHeight : videoHeight + providerHeight + metadataHeight + timelineHeight, alignment: .top)
