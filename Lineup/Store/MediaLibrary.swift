@@ -4153,11 +4153,39 @@ final class MediaLibrary {
         let item = displayItem(item)
         guard let profile = profile(for: item) else { return nil }
         if item.type == "Episode" {
-            guard item.seriesThumbImageTag != nil, let series = series(of: item) else { return nil }
+            guard let series = series(of: item) else { return nil }
+            guard item.seriesThumbImageTag != nil || seriesLandscapes[series.libraryKey] == true else { return nil }
             return try? client(for: profile).artworkURL(for: series, type: "thumb", maxWidth: width)
         }
         guard item.imageTags?["Thumb"] != nil else { return nil }
         return try? client(for: profile).artworkURL(for: item, type: "thumb", maxWidth: width)
+    }
+
+    /// Whether an episode's show has landscape art, asked of the server once
+    /// for an episode that didn't say -- an Up Next entry saved before Lineup
+    /// read landscape art, which a resume list's fresh entry always says.
+    /// Absent until known.
+    private(set) var seriesLandscapes: [String: Bool] = [:]
+    @ObservationIgnored private var seriesLandscapeLookups: Set<String> = []
+
+    /// Nil while it isn't known yet whether the episode's show has landscape
+    /// art, so a card can wait rather than show one picture and then another.
+    func knowsLandscape(for episode: MediaItem) -> Bool {
+        let episode = displayItem(episode)
+        guard episode.type == "Episode", episode.seriesThumbImageTag == nil,
+              let series = series(of: episode) else { return true }
+        return seriesLandscapes[series.libraryKey] != nil
+    }
+
+    func resolveLandscape(for episode: MediaItem) async {
+        let episode = displayItem(episode)
+        guard episode.type == "Episode", episode.seriesThumbImageTag == nil,
+              let series = series(of: episode) else { return }
+        let key = series.libraryKey
+        guard seriesLandscapes[key] == nil, seriesLandscapeLookups.insert(key).inserted else { return }
+        defer { seriesLandscapeLookups.remove(key) }
+        let whole = try? await details(of: series)
+        seriesLandscapes[key] = whole?.imageTags?["Thumb"] != nil
     }
 
     func logoURL(for item: MediaItem, width: Int = 800) -> URL? {

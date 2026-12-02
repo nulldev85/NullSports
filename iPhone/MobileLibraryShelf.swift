@@ -295,8 +295,6 @@ struct MobileLibraryShelfView: UIViewRepresentable {
                     let width = owner.metrics.width
                     LineupArt.prefetch(ContinueWatchingCard.pictureURL(for: items[path.item], width: width, in: owner.media),
                                        pixels: LineupArt.pixels(for: width))
-                    LineupArt.prefetch(ContinueWatchingCard.logoURL(for: items[path.item], in: owner.media),
-                                       pixels: LineupTitleArtwork.pixels)
                     continue
                 }
                 let art = MediaItemCard.art(for: items[path.item], shape: owner.shape, in: owner.media,

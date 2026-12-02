@@ -922,22 +922,31 @@ struct ContinueWatchingCard: View {
     /// footprint as the posters around it, turned landscape.
     static let shelfWidth: CGFloat = 380
     private static let radius: CGFloat = 18
-    private static let inset: CGFloat = 18
+    private static let inset: CGFloat = 16
     private static let barHeight: CGFloat = 6
-    private static let logoHeight: CGFloat = 40
     private static let textSize: CGFloat = 19
+    private static let titleSize: CGFloat = 22
+    private static let captionGap: CGFloat = 12
+    private static let titleLine: CGFloat = 28
+    private static let subtitleLine: CGFloat = 24
     #else
     static let shelfWidth: CGFloat = 300
     private static let radius: CGFloat = 16
-    private static let inset: CGFloat = 14
+    private static let inset: CGFloat = 12
     private static let barHeight: CGFloat = 5
-    private static let logoHeight: CGFloat = 32
     private static let textSize: CGFloat = 14
+    private static let titleSize: CGFloat = 16
+    private static let captionGap: CGFloat = 8
+    private static let titleLine: CGFloat = 21
+    private static let subtitleLine: CGFloat = 18
     #endif
 
-    /// The card's height for a width: a 16:9 picture with the bar and the
-    /// logo's line along its foot.
-    static func height(for width: CGFloat) -> CGFloat { (width * 0.70).rounded() }
+    /// The card's height for a width: a 16:9 picture, the bar and where the
+    /// viewer is on one line along its foot, then the title and the episode's
+    /// name under it.
+    static func height(for width: CGFloat) -> CGFloat {
+        (width * 9 / 16 + captionGap + titleLine + subtitleLine).rounded()
+    }
 
     private var shown: MediaItem { media.displayItem(item) }
     private var subject: MediaItem { Self.subject(for: item, in: media) }
@@ -970,6 +979,9 @@ struct ContinueWatchingCard: View {
                                    in media: MediaLibrary) -> (url: URL?, landscape: Bool) {
         if let kept = keptPictures[item.libraryKey] { return (kept.url, kept.landscape) }
         let shown = media.displayItem(item)
+        // Whether the show has landscape art isn't known yet: nothing rather
+        // than its backdrop now and its landscape art a moment later.
+        guard media.knowsLandscape(for: shown) else { return (nil, false) }
         let pixels = Int(width * 2)
         if let landscape = media.landscapeURL(for: shown, width: pixels) {
             keptPictures[item.libraryKey] = (landscape, true)
@@ -986,118 +998,116 @@ struct ContinueWatchingCard: View {
         return (url, false)
     }
 
-    /// The logo's address, for a row to fetch before its cards are drawn.
-    @MainActor static func logoURL(for item: MediaItem, in media: MediaLibrary) -> URL? {
-        media.logoURL(for: subject(for: item, in: media))
+
+    /// What sits beside the bar: "S05E15 · 10m left", "1h 2m left" for a
+    /// film, or just "S05E15" for an episode not started yet.
+    private func pictureLine(_ playback: MediaCardPlayback?) -> String? {
+        guard playback?.watched != true else { return nil }
+        var parts: [String] = []
+        if shown.type == "Episode", let code = shown.episodeCode { parts.append(code) }
+        if let playback, playback.fraction > 0, !playback.label.isEmpty { parts.append(playback.label) }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
-    /// "2h 25m left", or "S1 · E8 · 42m left" for an episode; an
-    /// episode not started yet -- Up Next -- "S1 · E8 · " and its title, the
-    /// logo beside it naming the show.
-    private func remaining(_ playback: MediaCardPlayback?) -> String? {
-        guard playback?.watched != true else { return nil }
-        if shown.type == "Episode", let number = shown.indexNumber, (playback?.fraction ?? 0) <= 0 {
-            let code = "S\(shown.parentIndexNumber ?? 1) · E\(number)"
-            let title = shown.name.trimmingCharacters(in: .whitespacesAndNewlines)
-            return title.isEmpty ? code : code + " · " + title
+    /// Under the card: the show, or the film.
+    private var title: String { shown.type == "Episode" ? (shown.seriesName ?? subject.name) : shown.name }
+
+    /// Under the title: the episode's name; a film's year.
+    private var subtitle: String? {
+        if shown.type == "Episode" {
+            let name = shown.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            return name.isEmpty ? nil : name
         }
-        guard let playback else { return nil }
-        // "left" rather than "remaining": short enough to fit beside the logo.
-        let label = playback.label
-        guard shown.type == "Episode", let number = shown.indexNumber else { return label }
-        return "S\(shown.parentIndexNumber ?? 1) · E\(number) · " + label
+        return shown.productionYear.map(String.init)
     }
 
     var body: some View {
-        let height = Self.height(for: width)
         let shape = RoundedRectangle(cornerRadius: Self.radius, style: .continuous)
         let playback = media.cardPlayback(for: item, asShow: false)
-        let text = remaining(playback)
+        let line = pictureLine(playback)
         let picture = Self.picture(for: item, width: width, in: media)
-        ZStack(alignment: .bottomLeading) {
-            Color.black
-            Color.clear
-                .frame(width: width, height: width * 9 / 16)
-                .overlay {
-                    LineupArtView(url: picture.url, width: width) { image in
-                        if let image {
-                            image.resizable().scaledToFill()
-                        } else {
-                            LinearGradient(colors: [LineupStyle.raised, LineupStyle.surface],
-                                           startPoint: .topLeading, endPoint: .bottomTrailing)
-                        }
+        let pictureHeight = (width * 9 / 16).rounded()
+        VStack(alignment: .leading, spacing: Self.captionGap) {
+            ZStack(alignment: .bottom) {
+                LineupArtView(url: picture.url, width: width) { image in
+                    if let image {
+                        image.resizable().scaledToFill()
+                    } else {
+                        LinearGradient(colors: [LineupStyle.raised, LineupStyle.surface],
+                                       startPoint: .topLeading, endPoint: .bottomTrailing)
                     }
                 }
+                .frame(width: width, height: pictureHeight)
                 .clipped()
-                .frame(maxHeight: .infinity, alignment: .top)
-            // Landscape art carries its own title: only the foot darkens,
-            // under the time left, so the art's title stays clear.
-            LinearGradient(stops: picture.landscape
-                           ? [.init(color: .clear, location: 0.62),
-                              .init(color: .black.opacity(0.7), location: 0.76),
-                              .init(color: .black, location: 0.84)]
-                           : [.init(color: .clear, location: 0.30),
-                              .init(color: .black.opacity(0.78), location: 0.66),
-                              .init(color: .black, location: 0.82)],
-                           startPoint: .top, endPoint: .bottom)
-            VStack(alignment: .leading, spacing: Self.inset * 0.9) {
-                // Up Next hasn't been started: no bar until it has.
-                if let started = playback?.fraction, started > 0, playback?.watched != true {
-                    // Sized from the card's own width: a bar that measured
-                    // itself did so again on every frame of a scroll.
-                    let track = width - Self.inset * 2
-                    Capsule().fill(Color.white.opacity(0.28))
-                        .frame(width: track, height: Self.barHeight)
-                        .overlay(alignment: .leading) {
-                            Capsule().fill(LineupStyle.live)
-                                .frame(width: track * min(1, max(0.03, started)), height: Self.barHeight)
-                        }
-                }
-                HStack(alignment: .center, spacing: Self.inset) {
-                    // Landscape art names the title itself; a logo over it
-                    // would say it twice.
-                    if !picture.landscape {
-                        LineupTitleLogo(item: subject, width: width * 0.42, height: Self.logoHeight, alignment: .leading,
-                                        shadowed: false, keepsFirst: true,
-                                        keepKey: "watching|" + item.libraryKey) {
-                            Text(subject.name)
-                                .font(.inter(Self.textSize + 2, .bold))
-                                .foregroundStyle(.white)
-                                .lineLimit(2)
-                                .minimumScaleFactor(0.75)
-                        }
+                // Only the foot darkens, under the one line there.
+                LinearGradient(stops: [.init(color: .clear, location: 0.55),
+                                       .init(color: .black.opacity(0.72), location: 1)],
+                               startPoint: .top, endPoint: .bottom)
+                // The bar and where the viewer is, on one line.
+                HStack(spacing: Self.inset * 0.8) {
+                    if let started = playback?.fraction, started > 0, playback?.watched != true {
+                        Capsule().fill(Color.white.opacity(0.3))
+                            .frame(height: Self.barHeight)
+                            .overlay(alignment: .leading) {
+                                GeometryReader { track in
+                                    Capsule().fill(Color.white)
+                                        .frame(width: track.size.width * min(1, max(0.03, started)))
+                                }
+                            }
+                            .frame(maxWidth: .infinity)
+                    } else {
+                        Spacer(minLength: 0)
                     }
-                    if let text {
-                        Text(text)
-                            .font(.inter(Self.textSize, .medium))
-                            .foregroundStyle(Color.white.opacity(0.72))
+                    if let line {
+                        Text(line)
+                            .font(.interDigits(Self.textSize, .bold))
+                            .foregroundStyle(.white)
                             .lineLimit(1)
-                            .minimumScaleFactor(0.8)
+                            .fixedSize()
+                            .shadow(color: .black.opacity(0.4), radius: 4, y: 1)
                     }
-                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, Self.inset)
+                .padding(.bottom, Self.inset * 0.85)
+            }
+            .frame(width: width, height: pictureHeight)
+            // An episode the server does not have yet: the day it airs.
+            .overlay(alignment: .topLeading) {
+                if let label = shown.upcomingLabel {
+                    Text(label)
+                        .font(.inter(Self.textSize * 0.75, .heavy)).tracking(LineupPanelStyle.headerTracking)
+                        .foregroundStyle(LineupStyle.text)
+                        .padding(.horizontal, Self.textSize * 0.6).padding(.vertical, Self.textSize * 0.3)
+                        .background(LineupPanelStyle.fill.opacity(0.92), in: Capsule())
+                        .padding(Self.inset * 0.8)
                 }
             }
-            .padding(Self.inset)
-        }
-        .frame(width: width, height: height)
-        // An episode the server does not have yet: the day it airs.
-        .overlay(alignment: .topLeading) {
-            if let label = shown.upcomingLabel {
-                Text(label)
-                    .font(.inter(Self.textSize * 0.75, .heavy)).tracking(LineupPanelStyle.headerTracking)
-                    .foregroundStyle(LineupStyle.text)
-                    .padding(.horizontal, Self.textSize * 0.6).padding(.vertical, Self.textSize * 0.3)
-                    .background(LineupPanelStyle.fill.opacity(0.92), in: Capsule())
-                    .padding(Self.inset * 0.8)
+            .clipShape(shape)
+            .overlay(shape.stroke(Color.white.opacity(0.08), lineWidth: 1))
+            #if os(tvOS)
+            .lineupFocusLayer(focused, in: shape)
+            #endif
+
+            VStack(alignment: .leading, spacing: 0) {
+                Text(title)
+                    .font(.inter(Self.titleSize, .bold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                    .frame(height: Self.titleLine, alignment: .leading)
+                Text(subtitle ?? " ")
+                    .font(.inter(Self.textSize, .medium))
+                    .foregroundStyle(Color.white.opacity(0.56))
+                    .lineLimit(1)
+                    .frame(height: Self.subtitleLine, alignment: .leading)
             }
+            .frame(width: width, alignment: .leading)
         }
-        .clipShape(shape)
-        .overlay(shape.stroke(Color.white.opacity(0.08), lineWidth: 1))
-        #if os(tvOS)
-        .lineupFocusLayer(focused, in: shape)
-        #endif
+        .frame(width: width, height: Self.height(for: width), alignment: .top)
+        // Up Next saved before Lineup read landscape art: whether the show
+        // has some, asked once.
+        .task(id: item.libraryKey) { await media.resolveLandscape(for: shown) }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel([subject.name, shown.type == "Episode" ? shown.name : nil].compactMap { $0 }.joined(separator: ", "))
-        .accessibilityValue(text ?? "")
+        .accessibilityLabel([title, shown.type == "Episode" ? shown.name : nil].compactMap { $0 }.joined(separator: ", "))
+        .accessibilityValue(line ?? "")
     }
 }

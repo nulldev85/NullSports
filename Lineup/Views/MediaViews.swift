@@ -1527,8 +1527,8 @@ struct MediaCatalogsScreen: View {
     /// card's two lines of title, and the last of those resting a few points
     /// above the screen's edge.
     private func tvShelfBlockHeight(for shape: MediaArtShape, watching: Bool = false) -> CGFloat {
-        // Continue Watching's and Up Next's cards carry their words on the
-        // picture, with no caption under it.
+        // Continue Watching's and Up Next's cards count their own title and
+        // episode lines in their height.
         let width = watching ? ContinueWatchingCard.shelfWidth : cardWidth(shape)
         let art = watching ? ContinueWatchingCard.height(for: width) : width / shape.ratio
         let caption: CGFloat = watching ? 0 : 10 + 56
