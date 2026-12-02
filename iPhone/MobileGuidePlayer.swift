@@ -498,8 +498,9 @@ struct MobileGuidePlayer: View {
                         showControls()
                         controller.startOver()
                     }
-                    .frame(maxWidth: 560)
                     .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .named("GuidePlayer")) }) { timelineBounds = $0 }
+                } else {
+                    liveTimelineBar
                 }
             }
 
@@ -543,29 +544,137 @@ struct MobileGuidePlayer: View {
         .transition(.opacity)
     }
 
-    /// The programme on -- or the recording playing -- and the channel.
+    /// Channel logo, channel name, program title, and technical format pills
+    /// (`2160p60`, `HDR10`, `STEREO AAC`) anchored at bottom-left.
     private var nowPlaying: some View {
         let replay = controller.catchUp
         let title = replay?.title ?? program?.title
-        return VStack(alignment: .leading, spacing: 3) {
-            Text(title ?? stream.name)
-                .font(.inter(.headline, .bold))
-                .lineLimit(2)
-            HStack(spacing: 6) {
-                if title != nil { Text(stream.name).lineLimit(1) }
-                if let replay {
-                    Text("· " + Self.timeText(replay.programmeStart, replay.programmeEnd))
-                } else if let program {
-                    Text("· " + Self.timeText(program.start, program.end))
+        let badges = technicalFormatBadges
+        return VStack(alignment: .leading, spacing: 5) {
+            if let icon = stream.streamIcon, let url = URL(string: icon) {
+                LineupArtView(url: url, width: 150) { loaded in
+                    if let image = loaded {
+                        image.resizable().scaledToFit()
+                    }
                 }
+                .frame(maxWidth: 150, maxHeight: 34, alignment: .leading)
             }
-            .font(.inter(.caption, .semibold))
-            .foregroundStyle(LineupStyle.mediaText.opacity(0.78))
-            .lineLimit(1)
+
+            if title != nil {
+                Text(stream.name)
+                    .font(.inter(13, .medium))
+                    .foregroundStyle(LineupStyle.mediaText.opacity(0.72))
+                    .lineLimit(1)
+            }
+
+            Text(title ?? stream.name)
+                .font(.inter(23, .bold))
+                .foregroundStyle(LineupStyle.mediaText)
+                .lineLimit(2)
+
+            if !badges.isEmpty {
+                HStack(spacing: 6) {
+                    ForEach(badges, id: \.self) { badge in
+                        Text(badge)
+                            .font(.interDigits(11.5, .semibold))
+                            .foregroundStyle(LineupStyle.mediaText)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 3.5)
+                            .background(Color.black.opacity(0.45), in: Capsule())
+                            .overlay(Capsule().strokeBorder(Color.white.opacity(0.28), lineWidth: 0.9))
+                    }
+                }
+                .padding(.top, 2)
+            }
         }
         .shadow(color: .black.opacity(0.6), radius: 8, y: 1)
         .frame(maxWidth: 460, alignment: .leading)
         .accessibilityElement(children: .combine)
+        .allowsHitTesting(false)
+    }
+
+    private var technicalFormatBadges: [String] {
+        var result: [String] = []
+        if let height = controller.videoHeight, height > 0 {
+            let standardHeight: Int
+            if height >= 2100 { standardHeight = 2160 }
+            else if height >= 1400 { standardHeight = 1440 }
+            else if height >= 1000 { standardHeight = 1080 }
+            else if height >= 680 { standardHeight = 720 }
+            else if height >= 460 { standardHeight = 480 }
+            else { standardHeight = height }
+
+            var res = "\(standardHeight)p"
+            if let fps = controller.mediaInfo.frameRate, fps.isFinite, fps >= 23, fps <= 240 {
+                let rounded: Int
+                if abs(fps - 60) <= 3 { rounded = 60 }
+                else if abs(fps - 50) <= 3 { rounded = 50 }
+                else if abs(fps - 120) <= 4 { rounded = 120 }
+                else if abs(fps - 30) <= 2 { rounded = 30 }
+                else if abs(fps - 25) <= 2 { rounded = 25 }
+                else if abs(fps - 24) <= 1 { rounded = 24 }
+                else { rounded = Int(fps.rounded()) }
+                res += "\(rounded)"
+            }
+            result.append(res)
+        }
+
+        if let range = controller.mediaInfo.dynamicRange, !range.isEmpty, range.lowercased() != "sdr" {
+            result.append(range)
+        }
+
+        if controller.mediaInfo.isDolbyAtmos {
+            result.append("DOLBY ATMOS")
+        } else {
+            let layout: String? = {
+                if let raw = controller.mediaInfo.audioLayout?.lowercased().trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
+                    if raw.contains("7.1") { return "7.1" }
+                    if raw.contains("5.1") { return "5.1" }
+                    if raw.contains("stereo") || raw == "2.0" { return "STEREO" }
+                    if raw.contains("mono") || raw == "1.0" { return "MONO" }
+                    return raw.uppercased()
+                }
+                if let ch = controller.mediaInfo.audioChannels {
+                    switch ch {
+                    case 1: return "MONO"
+                    case 2: return "STEREO"
+                    case 6: return "5.1"
+                    case 8: return "7.1"
+                    default: return "\(ch)CH"
+                    }
+                }
+                return nil
+            }()
+            let codec = controller.mediaInfo.audioCodec?.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+            let audioParts = [layout, codec].compactMap { ($0?.isEmpty == false) ? $0 : nil }
+            if !audioParts.isEmpty {
+                result.append(audioParts.joined(separator: " "))
+            }
+        }
+        return result
+    }
+
+    private var liveTimelineBar: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { clock in
+            HStack(spacing: 12) {
+                Text(clock.date.formatted(date: .omitted, time: .standard))
+                    .font(.interDigits(13, .medium))
+                    .foregroundStyle(LineupStyle.mediaText.opacity(0.9))
+                    .fixedSize()
+
+                Capsule()
+                    .fill(LineupStyle.highlight)
+                    .frame(height: 6)
+
+                Text("LIVE")
+                    .font(.inter(11.5, .bold))
+                    .foregroundStyle(LineupStyle.onHighlight)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(LineupStyle.highlight, in: Capsule())
+                    .fixedSize()
+            }
+        }
         .allowsHitTesting(false)
     }
 
