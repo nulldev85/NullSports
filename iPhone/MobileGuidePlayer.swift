@@ -54,6 +54,9 @@ struct MobileGuidePlayer: View {
     /// Tunes directly to another channel chosen from the bottom-left drawer
     /// (Favorites, Recent, or Matches).
     var onSelectChannel: ((XtreamStream) -> Void)? = nil
+    /// Minimizes the active player into a floating mini-player over the Guide
+    /// so the viewer can pick a second channel for Multiview.
+    var onStartMultiview: (() -> Void)? = nil
     /// Live stats for the game on screen, opened and closed from the top
     /// bar. Nil where there are none to show.
     var onToggleStats: (() -> Void)? = nil
@@ -265,9 +268,30 @@ struct MobileGuidePlayer: View {
             VStack(alignment: .leading, spacing: 8) {
             MobilePlayerHeader {
             HStack(spacing: 8) {
-                control("xmark", label: "Close player") {
-                    MobileScreenLock.shared.endPlayerSession()
-                    onClose()
+                if expanded {
+                    MobileLiveTopLeftControls(
+                        controller: controller,
+                        onClose: {
+                            MobileScreenLock.shared.endPlayerSession()
+                            onClose()
+                        },
+                        onStartMultiview: onStartMultiview.map { start in
+                            {
+                                activeTool = nil
+                                showToolsMenu = false
+                                activeTopRightPopover = nil
+                                activeDrawerTab = nil
+                                MobileScreenLock.shared.endPlayerSession()
+                                start()
+                            }
+                        },
+                        onInteract: { showControls() }
+                    )
+                } else {
+                    control("xmark", label: "Close player") {
+                        MobileScreenLock.shared.endPlayerSession()
+                        onClose()
+                    }
                 }
                 Spacer(minLength: 8)
                 if !expanded {

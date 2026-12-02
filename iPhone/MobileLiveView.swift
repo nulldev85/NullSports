@@ -58,6 +58,7 @@ struct MobileLiveView: View {
     @State private var syncingStats = false
     /// Two games at once, full screen.
     @State private var multiview: MobileMultiviewSession?
+    @State private var pickingMultiviewSecond = false
     /// The game on screen, kept while a channel is chosen for the one to
     /// watch beside it.
     @State private var multiviewFirst: MobileMultiviewSession.Tile?
@@ -222,7 +223,7 @@ struct MobileLiveView: View {
                                 .padding(.trailing, topBand ? MobileTopBand.clockCorner(screenWidth) : 0)
                             leagueBar
                         }
-                        if previewStream != nil {
+                        if previewStream != nil && !pickingMultiviewSecond {
                             Color.clear.frame(height: splitsScreen ? splitHeight
                                               : 4 + videoHeight + providerHeight + metadataHeight + timelineHeight)
                             if statsOpen, let statsGame {
@@ -246,6 +247,37 @@ struct MobileLiveView: View {
                     .accessibilityHidden(fillsScreen)
 
                     if let stream = previewStream {
+                        if pickingMultiviewSecond && !fillsScreen {
+                            TimelineView(.periodic(from: .now, by: 15)) { clock in
+                                let currentProgram = library.guidePrograms(for: stream).first {
+                                    $0.start <= clock.date && clock.date < $0.end
+                                }
+                                VStack {
+                                    Spacer(minLength: 0)
+                                    HStack {
+                                        Spacer(minLength: 0)
+                                        MobileLiveMultiviewMiniPlayer(
+                                            controller: playback,
+                                            stream: stream,
+                                            program: currentProgram,
+                                            onReturnToPlayer: {
+                                                withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
+                                                    pickingMultiviewSecond = false
+                                                    setExpanded(true)
+                                                }
+                                            },
+                                            onClose: {
+                                                pickingMultiviewSecond = false
+                                                closePreview()
+                                            }
+                                        )
+                                    }
+                                }
+                                .padding(.trailing, 16)
+                                .padding(.bottom, 16)
+                            }
+                            .id(ObjectIdentifier(playback))
+                        } else {
                         TimelineView(.periodic(from: .now, by: 30)) { clock in
                             MobileGuidePlayer(
                                 controller: playback,
@@ -281,6 +313,12 @@ struct MobileLiveView: View {
                                 watchingGameID: previewGame?.id,
                                 onWatchGame: { watchGame($0) },
                                 onSelectChannel: { tune($0) },
+                                onStartMultiview: {
+                                    withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
+                                        setExpanded(false)
+                                        pickingMultiviewSecond = true
+                                    }
+                                },
                                 onToggleStats: statsGame == nil ? nil : { toggleStats() },
                                 statsShown: statsOpen
                             )
@@ -303,6 +341,7 @@ struct MobileLiveView: View {
                             onBeginExit: { playback.freezePictureForExit() },
                             onDismiss: closePreview))
                         .transition(.move(edge: .top).combined(with: .opacity))
+                        }
                     }
 
                     if statsBeside, let statsGame {
@@ -1154,6 +1193,11 @@ struct MobileLiveView: View {
     /// saved preferences plus what the provider currently carries — see
     /// `TeamChannelPreferences.resolve`.
     private func open(_ game: SportsGame) {
+        if pickingMultiviewSecond {
+            pickingMultiviewSecond = false
+            watchSideBySide(game)
+            return
+        }
         switch library.preferredChannel(for: game) {
         case .syncing:
             showsChannelSyncMessage = true
@@ -1280,6 +1324,7 @@ struct MobileLiveView: View {
     }
 
     private func closePreview() {
+        pickingMultiviewSecond = false
         setExpanded(false)
         playback.shutdown()
         previewStream = nil
