@@ -39,24 +39,26 @@ struct MobileLiveDrawerPillBar: View {
                             .background {
                                 if selected {
                                     Capsule().fill(LineupStyle.highlight)
-                                } else {
-                                    Capsule()
-                                        .fill(.ultraThinMaterial)
-                                        .overlay(Capsule().fill(Color.black.opacity(0.42)))
                                 }
                             }
-                            .overlay(
-                                Capsule().strokeBorder(
-                                    selected ? Color.clear : Color.white.opacity(0.22),
-                                    lineWidth: 0.85
-                                )
-                            )
+                            .modifier(UnselectedPillGlass(selected: selected))
                     }
                     .buttonStyle(.plain)
                     .accessibilityAddTraits(selected ? .isSelected : [])
                 }
             }
             .padding(.vertical, 2)
+        }
+    }
+}
+
+private struct UnselectedPillGlass: ViewModifier {
+    let selected: Bool
+    func body(content: Content) -> some View {
+        if selected {
+            content
+        } else {
+            content.lineupPlayerControlGlass(Capsule())
         }
     }
 }

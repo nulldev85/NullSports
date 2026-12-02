@@ -160,7 +160,6 @@ struct MobileGuidePlayer: View {
                         }
                     }
                     if expanded { expandedFoot }
-                    if expanded && hasOpenBottomRightPopover { toolPopoverOverlay }
                     if expanded && activeTopRightPopover != nil { topRightPopoverOverlay }
                 }
             }
@@ -336,13 +335,7 @@ struct MobileGuidePlayer: View {
                 }
             }
             } details: {
-                if expanded { playbackDetails }
-            }
-            if expanded, let providerName {
-                providerIdentity(providerName)
-                    .foregroundStyle(LineupStyle.mediaText.opacity(0.86))
-                    .padding(.horizontal, 10).padding(.vertical, 6)
-                    .lineupPlayerPanelGlass(Capsule())
+                EmptyView()
             }
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { measuredHeaderHeight = $0 }
@@ -552,39 +545,16 @@ struct MobileGuidePlayer: View {
         .allowsHitTesting(false)
     }
 
-    /// Bottom-right Liquid Glass toolbar: audio, subtitles, aspect ratio,
-    /// engine picker, and sleep timer (collapsed into `•••` in portrait),
-    /// alongside live stats and channel picker when available.
+    /// Bottom-right Liquid Glass controls: lock and rotate circles beside the
+    /// 5-tool capsule (collapsed into `•••` in portrait). Opening a tool replaces
+    /// the capsule in place directly above the timeline bar, matching the design.
     @ViewBuilder
     private var expandedToolbar: some View {
-        HStack(spacing: 8) {
-            if onToggleStats != nil || onChooseChannel != nil {
-                HStack(spacing: 2) {
-                    if let onToggleStats {
-                        toolButton(statsShown ? "chart.bar.fill" : "chart.bar",
-                                   label: statsShown ? "Hide stats" : "Show stats") {
-                            activeTool = nil
-                            showToolsMenu = false
-                            showControls()
-                            onToggleStats()
-                        }
-                    }
-                    if let onChooseChannel {
-                        toolButton("list.bullet", label: "Choose another channel") {
-                            activeTool = nil
-                            showToolsMenu = false
-                            showControls()
-                            onChooseChannel()
-                        }
-                    }
-                }
-                .padding(.horizontal, 6)
-                .lineupPlayerControlGlass(Capsule())
-            }
-
+        HStack(alignment: .bottom, spacing: 8) {
             control("lock.open", label: "Lock screen") {
                 activeTool = nil
                 showToolsMenu = false
+                activeTopRightPopover = nil
                 activeDrawerTab = nil
                 hideControlsTask?.cancel()
                 controlsVisible = false
@@ -597,26 +567,48 @@ struct MobileGuidePlayer: View {
                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
                 activeTool = nil
                 showToolsMenu = false
+                activeTopRightPopover = nil
                 showControls()
                 MobileScreenLock.shared.toggleLandscape()
             }
 
-            MobileLiveRightToolbar(
-                isLandscape: verticalSizeClass == .compact,
-                activeTool: $activeTool,
-                showToolsMenu: $showToolsMenu,
-                sleepActive: sleepOption != .off
-            ) {
-                if activeTool != nil || showToolsMenu {
-                    activeDrawerTab = nil
-                    activeTopRightPopover = nil
-                    hideControlsTask?.cancel()
-                    controlsVisible = true
-                } else {
-                    showControls()
+            if hasOpenBottomRightPopover {
+                MobileLiveToolPopover(
+                    controller: controller,
+                    activeTool: $activeTool,
+                    showToolsMenu: $showToolsMenu,
+                    programEnd: program?.end,
+                    sleepOption: $sleepOption,
+                    onOpenSubtitleAppearance: { showSubtitleAppearance = true },
+                    onSelectSleep: { applySleepTimer($0) },
+                    onDismiss: {
+                        withAnimation(.spring(response: 0.24, dampingFraction: 0.88)) {
+                            activeTool = nil
+                            showToolsMenu = false
+                        }
+                        scheduleAutoHide()
+                    }
+                )
+            } else {
+                MobileLiveRightToolbar(
+                    isLandscape: landscape,
+                    activeTool: $activeTool,
+                    showToolsMenu: $showToolsMenu,
+                    sleepActive: sleepOption != .off
+                ) {
+                    if activeTool != nil || showToolsMenu {
+                        activeDrawerTab = nil
+                        activeTopRightPopover = nil
+                        hideControlsTask?.cancel()
+                        controlsVisible = true
+                    } else {
+                        showControls()
+                    }
                 }
             }
         }
+        .animation(.spring(response: 0.24, dampingFraction: 0.88), value: activeTool)
+        .animation(.spring(response: 0.24, dampingFraction: 0.88), value: showToolsMenu)
     }
 
     private var currentQualityLabel: String {
@@ -696,36 +688,6 @@ struct MobileGuidePlayer: View {
             Spacer(minLength: 0)
         }
         .animation(.spring(response: 0.24, dampingFraction: 0.88), value: activeTopRightPopover)
-    }
-
-    private var toolPopoverOverlay: some View {
-        let hasTimeline = controller.catchUpSource != nil && controller.error == nil
-        return VStack {
-            Spacer(minLength: 0)
-            HStack {
-                Spacer(minLength: 0)
-                MobileLiveToolPopover(
-                    controller: controller,
-                    activeTool: $activeTool,
-                    showToolsMenu: $showToolsMenu,
-                    programEnd: program?.end,
-                    sleepOption: $sleepOption,
-                    onOpenSubtitleAppearance: { showSubtitleAppearance = true },
-                    onSelectSleep: { applySleepTimer($0) },
-                    onDismiss: {
-                        withAnimation(.spring(response: 0.24, dampingFraction: 0.88)) {
-                            activeTool = nil
-                            showToolsMenu = false
-                        }
-                        scheduleAutoHide()
-                    }
-                )
-            }
-        }
-        .padding(.trailing, 24 + screenInsets.trailing)
-        .padding(.bottom, screenInsets.bottom + (hasTimeline ? 182 : 126))
-        .animation(.spring(response: 0.24, dampingFraction: 0.88), value: activeTool)
-        .animation(.spring(response: 0.24, dampingFraction: 0.88), value: showToolsMenu)
     }
 
     private func applySleepTimer(_ option: MobileLiveSleepOption) {

@@ -179,19 +179,8 @@ struct MobileLiveToolPopover: View {
         }
         .frame(width: 248)
         .padding(.vertical, 10)
-        .background {
-            RoundedRectangle(cornerRadius: 24, style: .continuous)
-                .fill(.ultraThinMaterial)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 24, style: .continuous)
-                        .fill(Color.black.opacity(0.42))
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 24, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.18), lineWidth: 1)
-                )
-                .shadow(color: .black.opacity(0.45), radius: 20, y: 10)
-        }
+        .lineupPlayerPanelGlass(RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .shadow(color: .black.opacity(0.35), radius: 20, y: 10)
         .environment(\.colorScheme, .dark)
         .foregroundStyle(LineupStyle.mediaText)
         .transition(.scale(scale: 0.94, anchor: .bottomTrailing).combined(with: .opacity))

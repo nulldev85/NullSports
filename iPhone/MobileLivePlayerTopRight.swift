@@ -245,7 +245,7 @@ struct MobileLiveTopRightControls: View {
                 MobileLiveGlassSliderCapsule(
                     symbol: "sun.max",
                     value: brightness.brightness,
-                    width: 156,
+                    width: 172,
                     accessibilityLabel: "Screen brightness",
                     onChange: { brightness.setBrightness($0) },
                     onEditingChanged: onEditingSlider
@@ -254,7 +254,7 @@ struct MobileLiveTopRightControls: View {
                 MobileLiveGlassSliderCapsule(
                     symbol: volume.speakerSymbol,
                     value: volume.volume,
-                    width: 156,
+                    width: 172,
                     accessibilityLabel: "Volume",
                     onSymbolTap: {
                         UIImpactFeedbackGenerator(style: .light).impactOccurred()
@@ -404,19 +404,8 @@ struct MobileLiveQualityPopover: View {
         }
         .padding(.vertical, 8)
         .frame(width: 288)
-        .background {
-            RoundedRectangle(cornerRadius: 24, style: .continuous)
-                .fill(.ultraThinMaterial)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 24, style: .continuous)
-                        .fill(Color.black.opacity(0.42))
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 24, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.18), lineWidth: 1)
-                )
-                .shadow(color: .black.opacity(0.48), radius: 22, y: 12)
-        }
+        .lineupPlayerPanelGlass(RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .shadow(color: .black.opacity(0.38), radius: 22, y: 12)
         .environment(\.colorScheme, .dark)
         .foregroundStyle(LineupStyle.mediaText)
         .transition(.scale(scale: 0.94, anchor: .top).combined(with: .opacity))
