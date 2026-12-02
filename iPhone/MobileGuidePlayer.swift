@@ -175,9 +175,6 @@ struct MobileGuidePlayer: View {
                     }
                     if activeDrawerTab == nil {
                         transport
-                        if expanded && !hasOpenPopover && (onStepChannel != nil || (lastChannelName != nil && onLastChannel != nil)) {
-                            channelButtons
-                        }
                     }
                     if expanded { expandedFoot }
                     if expanded && activeTopRightPopover != nil { topRightPopoverOverlay }
@@ -413,29 +410,57 @@ struct MobileGuidePlayer: View {
         }
     }
 
-    /// A ZStack-centered sibling of the top bar, not nested in it, so it lands
-    /// dead-center on screen, matching every other player. On a channel the
-    /// provider records, ten seconds back and on sit either side of play.
+    /// Centered transport cluster: previous channel (or back 10s in replay),
+    /// large play/pause, and next channel (or forward 10s in replay).
     @ViewBuilder
     private var transport: some View {
         if !controller.loading && controller.error == nil {
+            let inReplay = controller.catchUp != nil
             LineupGlassGroup {
                 HStack(spacing: MobilePlayerLayout.channelTransportSpacing(expanded: expanded)) {
-                    if controller.catchUpSource != nil {
-                        control("gobackward.10", label: "Back 10 seconds", size: expanded ? 56 : nil) {
+                    if expanded {
+                        control(inReplay ? "gobackward.10" : "backward.end.fill",
+                                label: inReplay ? "Back 10 seconds" : "Previous channel",
+                                size: 54) {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            showControls()
+                            if inReplay {
+                                controller.skip(by: -CatchUpPolicy.skip)
+                            } else {
+                                onStepChannel?(-1)
+                            }
+                        }
+                        .disabled(!inReplay && onStepChannel == nil)
+                        .opacity(!inReplay && onStepChannel == nil ? 0.4 : 1)
+                    } else if controller.catchUpSource != nil {
+                        control("gobackward.10", label: "Back 10 seconds", size: nil) {
                             showControls()
                             controller.skip(by: -CatchUpPolicy.skip)
                         }
                     }
+
                     control(controller.showsPauseControl ? "pause.fill" : "play.fill",
                             label: controller.showsPauseControl ? "Pause" : "Play", size: expanded ? 72 : 42) {
                         controller.toggle()
                         showControls()
                     }
-                    if controller.catchUpSource != nil {
-                        // Live there is nowhere further on to go; only a
-                        // recording has.
-                        control("goforward.10", label: "Forward 10 seconds", size: expanded ? 56 : nil) {
+
+                    if expanded {
+                        control(inReplay ? "goforward.10" : "forward.end.fill",
+                                label: inReplay ? "Forward 10 seconds" : "Next channel",
+                                size: 54) {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            showControls()
+                            if inReplay {
+                                controller.skip(by: CatchUpPolicy.skip)
+                            } else {
+                                onStepChannel?(1)
+                            }
+                        }
+                        .disabled(!inReplay && onStepChannel == nil)
+                        .opacity(!inReplay && onStepChannel == nil ? 0.4 : 1)
+                    } else if controller.catchUpSource != nil {
+                        control("goforward.10", label: "Forward 10 seconds", size: nil) {
                             showControls()
                             controller.skip(by: CatchUpPolicy.skip)
                         }

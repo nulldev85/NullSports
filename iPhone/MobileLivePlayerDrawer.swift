@@ -10,56 +10,117 @@ enum MobileLiveDrawerTab: String, CaseIterable, Identifiable {
     case replay = "Replay"
 
     var id: Self { self }
-}
 
-/// Horizontal row of glass capsule pills anchored at the bottom-left of the
-/// expanded iOS Live TV player. Tapping any pill activates its drawer; tapping
-/// the active pill again collapses it.
-struct MobileLiveDrawerPillBar: View {
-    @Binding var activeTab: MobileLiveDrawerTab?
-    let onInteraction: () -> Void
-
-    var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 10) {
-                ForEach(MobileLiveDrawerTab.allCases) { tab in
-                    let selected = activeTab == tab
-                    Button {
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                        withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
-                            activeTab = selected ? nil : tab
-                        }
-                        onInteraction()
-                    } label: {
-                        Text(tab.rawValue)
-                            .font(.inter(14, selected ? .bold : .semibold))
-                            .foregroundStyle(selected ? LineupStyle.onHighlight : LineupStyle.mediaText)
-                            .padding(.horizontal, 17)
-                            .frame(height: 36)
-                            .background {
-                                if selected {
-                                    Capsule().fill(LineupStyle.highlight)
-                                }
-                            }
-                            .modifier(UnselectedPillGlass(selected: selected))
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(selected ? .isSelected : [])
-                }
-            }
-            .padding(.vertical, 2)
+    var symbol: String {
+        switch self {
+        case .info: "info.circle"
+        case .matches: "sportscourt"
+        case .favorites: "heart"
+        case .recent: "clock"
+        case .replay: "clock.arrow.circlepath"
         }
-        .fixedSize(horizontal: false, vertical: true)
     }
 }
 
-private struct UnselectedPillGlass: ViewModifier {
-    let selected: Bool
-    func body(content: Content) -> some View {
-        if selected {
-            content
+/// Horizontal row of glass capsule pills anchored at the bottom-left when idle;
+/// when a tab is selected, transforms into Lineup's native icon-over-label
+/// segmented tab bar with sliding accent plate and trailing close button.
+struct MobileLiveDrawerPillBar: View {
+    @Binding var activeTab: MobileLiveDrawerTab?
+    let onInteraction: () -> Void
+    @Namespace private var tabSelection
+
+    var body: some View {
+        if activeTab != nil {
+            HStack(spacing: 8) {
+                HStack(spacing: 2) {
+                    ForEach(MobileLiveDrawerTab.allCases) { tab in
+                        let selected = activeTab == tab
+                        Button {
+                            UISelectionFeedbackGenerator().selectionChanged()
+                            withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+                                activeTab = tab
+                            }
+                            onInteraction()
+                        } label: {
+                            VStack(spacing: 4) {
+                                Image(systemName: tab.symbol)
+                                    .font(.system(size: 14.5, weight: .semibold, design: .rounded))
+                                    .foregroundStyle(selected ? LineupStyle.highlight : Color.white.opacity(0.58))
+                                Text(tab.rawValue)
+                                    .font(.inter(10, selected ? .bold : .semibold))
+                                    .foregroundStyle(selected ? .white : Color.white.opacity(0.62))
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.72)
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 8)
+                            .padding(.horizontal, 2)
+                            .background {
+                                if selected {
+                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                        .fill(LineupStyle.highlight.opacity(0.18))
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                                .strokeBorder(LineupStyle.highlight.opacity(0.45), lineWidth: 1)
+                                        )
+                                        .matchedGeometryEffect(id: "liveDrawerTab", in: tabSelection)
+                                }
+                            }
+                            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(selected ? .isSelected : [])
+                    }
+                }
+                .padding(3.5)
+                .background(Color.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 15, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.10), lineWidth: 0.85)
+                )
+
+                Button {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    withAnimation(.spring(response: 0.26, dampingFraction: 0.88)) {
+                        activeTab = nil
+                    }
+                    onInteraction()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 13, weight: .bold, design: .rounded))
+                        .foregroundStyle(.white)
+                        .frame(width: 36, height: 36)
+                        .background(Color.white.opacity(0.12), in: Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Close")
+            }
+            .fixedSize(horizontal: false, vertical: true)
         } else {
-            content.lineupPlayerControlGlass(Capsule())
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 10) {
+                    ForEach(MobileLiveDrawerTab.allCases) { tab in
+                        Button {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
+                                activeTab = tab
+                            }
+                            onInteraction()
+                        } label: {
+                            Text(tab.rawValue)
+                                .font(.inter(14, .semibold))
+                                .foregroundStyle(LineupStyle.mediaText)
+                                .padding(.horizontal, 17)
+                                .frame(height: 36)
+                                .lineupPlayerControlGlass(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+            .fixedSize(horizontal: false, vertical: true)
         }
     }
 }
