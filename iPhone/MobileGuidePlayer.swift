@@ -10,6 +10,7 @@ import SwiftUI
 /// place: no new surface, no new layout, and full screen stays full screen.
 struct MobileGuidePlayer: View {
     @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Environment(SportsLibrary.self) private var library
     @ObservedObject var controller: MobilePlaybackController
     let stream: XtreamStream
     let program: CurrentProgram?
@@ -66,6 +67,12 @@ struct MobileGuidePlayer: View {
     @State private var activeDrawerTab: MobileLiveDrawerTab? = nil
     @State private var activeTool: MobileLiveToolKind? = nil
     @State private var showToolsMenu = false
+    @State private var activeTopRightPopover: MobileLiveTopRightPopover? = nil
+    @State private var editingTopRightSlider = false
+    @StateObject private var volumeController = MobileSystemVolumeController()
+    @StateObject private var brightnessController = MobileScreenBrightnessController()
+    @AppStorage("Lineup.mobile.autoSwitchQualityOnFreeze.v1") private var autoSwitchQualityOnFreeze = true
+    @State private var autoSwitchedStreamIDs: Set<Int> = []
     @State private var showSubtitleAppearance = false
     @State private var sleepOption: MobileLiveSleepOption = .off
     @State private var sleepTask: Task<Void, Never>?
@@ -153,7 +160,8 @@ struct MobileGuidePlayer: View {
                         }
                     }
                     if expanded { expandedFoot }
-                    if expanded && hasOpenPopover { toolPopoverOverlay }
+                    if expanded && hasOpenBottomRightPopover { toolPopoverOverlay }
+                    if expanded && activeTopRightPopover != nil { topRightPopoverOverlay }
                 }
             }
             .foregroundStyle(LineupStyle.mediaText)
@@ -197,9 +205,27 @@ struct MobileGuidePlayer: View {
         }
         .foregroundStyle(LineupStyle.text)
         .background(LineupStyle.background)
-        .onChange(of: stream.id) { _, _ in showControls() }
+        .onChange(of: stream.id) { _, _ in
+            showControls()
+        }
+        .onChange(of: controller.error) { _, newError in
+            guard newError != nil, expanded, autoSwitchQualityOnFreeze,
+                  controller.failover == nil, let onSelectChannel else { return }
+            autoSwitchedStreamIDs.insert(stream.id)
+            let alternates = library.qualityVersions(for: stream, liveCodec: controller.mediaInfo.videoCodec)
+                .filter { !$0.isCurrent && !autoSwitchedStreamIDs.contains($0.stream.id) }
+            if let next = alternates.first {
+                onSelectChannel(next.stream)
+            }
+        }
         .onChange(of: controller.isPlaying) { _, playing in
-            if playing { scheduleAutoHide() } else { hideControlsTask?.cancel(); controlsVisible = true }
+            if playing {
+                autoSwitchedStreamIDs.removeAll()
+                scheduleAutoHide()
+            } else {
+                hideControlsTask?.cancel()
+                controlsVisible = true
+            }
         }
         // A programme from the past played to its end closes the player, as
         // the end of a film does. Nothing else this player shows can finish.
@@ -214,6 +240,8 @@ struct MobileGuidePlayer: View {
                 activeDrawerTab = nil
                 activeTool = nil
                 showToolsMenu = false
+                activeTopRightPopover = nil
+                editingTopRightSlider = false
             }
         }
         .onChange(of: showSubtitleAppearance) { _, shown in
@@ -243,19 +271,19 @@ struct MobileGuidePlayer: View {
                     onClose()
                 }
                 Spacer(minLength: 8)
-                if !expanded, let onToggleStats {
-                    control(statsShown ? "chart.bar.fill" : "chart.bar", label: statsShown ? "Hide stats" : "Show stats") {
-                        showControls()
-                        onToggleStats()
-                    }
-                }
-                if !expanded, let onChooseChannel {
-                    control("list.bullet", label: "Choose another channel") {
-                        showControls()
-                        onChooseChannel()
-                    }
-                }
                 if !expanded {
+                    if let onToggleStats {
+                        control(statsShown ? "chart.bar.fill" : "chart.bar", label: statsShown ? "Hide stats" : "Show stats") {
+                            showControls()
+                            onToggleStats()
+                        }
+                    }
+                    if let onChooseChannel {
+                        control("list.bullet", label: "Choose another channel") {
+                            showControls()
+                            onChooseChannel()
+                        }
+                    }
                     let landscape = verticalSizeClass == .compact
                     control(landscape ? "rotate.left" : "rotate.right",
                             label: landscape ? "Switch to portrait" : "Switch to landscape") {
@@ -263,20 +291,48 @@ struct MobileGuidePlayer: View {
                         showControls()
                         MobileScreenLock.shared.toggleLandscape()
                     }
-                }
-                if controller.canOfferPictureInPicture {
-                    control("pip.enter", label: "Picture in Picture") {
-                        showControls()
-                        controller.togglePictureInPicture()
+                    if controller.canOfferPictureInPicture {
+                        control("pip.enter", label: "Picture in Picture") {
+                            showControls()
+                            controller.togglePictureInPicture()
+                        }
                     }
-                }
-                if let onExpand {
-                    control(expanded ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
-                            label: expanded ? "Return to guide" : "Expand player") {
-                        showControls()
-                        if expanded { MobileScreenLock.shared.endPlayerSession() }
-                        onExpand()
+                    if let onExpand {
+                        control("arrow.up.left.and.arrow.down.right", label: "Expand player") {
+                            showControls()
+                            onExpand()
+                        }
                     }
+                } else {
+                    MobileLiveTopRightControls(
+                        isLandscape: verticalSizeClass == .compact,
+                        qualityLabel: currentQualityLabel,
+                        activePopover: $activeTopRightPopover,
+                        brightness: brightnessController,
+                        volume: volumeController,
+                        onEditingSlider: { editing in
+                            editingTopRightSlider = editing
+                            if editing {
+                                activeTool = nil
+                                showToolsMenu = false
+                                hideControlsTask?.cancel()
+                                controlsVisible = true
+                            } else {
+                                scheduleAutoHide()
+                            }
+                        },
+                        onInteract: {
+                            if activeTopRightPopover != nil {
+                                activeDrawerTab = nil
+                                activeTool = nil
+                                showToolsMenu = false
+                                hideControlsTask?.cancel()
+                                controlsVisible = true
+                            } else {
+                                showControls()
+                            }
+                        }
+                    )
                 }
             }
             } details: {
@@ -434,6 +490,7 @@ struct MobileGuidePlayer: View {
                 if activeDrawerTab != nil {
                     activeTool = nil
                     showToolsMenu = false
+                    activeTopRightPopover = nil
                     hideControlsTask?.cancel()
                     controlsVisible = true
                 } else {
@@ -552,6 +609,7 @@ struct MobileGuidePlayer: View {
             ) {
                 if activeTool != nil || showToolsMenu {
                     activeDrawerTab = nil
+                    activeTopRightPopover = nil
                     hideControlsTask?.cancel()
                     controlsVisible = true
                 } else {
@@ -561,8 +619,83 @@ struct MobileGuidePlayer: View {
         }
     }
 
-    private var hasOpenPopover: Bool {
+    private var currentQualityLabel: String {
+        SportsLibrary.shortQualityBadge(height: controller.videoHeight ?? 0, fallbackName: stream.name) ?? "HD"
+    }
+
+    private var hasOpenBottomRightPopover: Bool {
         activeTool != nil || showToolsMenu
+    }
+
+    private var hasOpenPopover: Bool {
+        hasOpenBottomRightPopover || activeTopRightPopover != nil
+    }
+
+    private var topRightPopoverOverlay: some View {
+        VStack {
+            switch activeTopRightPopover {
+            case .quality:
+                MobileLiveQualityPopover(
+                    versions: library.qualityVersions(for: stream, liveCodec: controller.mediaInfo.videoCodec),
+                    autoSwitchOnFreeze: $autoSwitchQualityOnFreeze,
+                    onSelectVersion: { version in
+                        autoSwitchedStreamIDs.removeAll()
+                        onSelectChannel?(version.stream)
+                    },
+                    onDismiss: {
+                        withAnimation(.spring(response: 0.24, dampingFraction: 0.88)) {
+                            activeTopRightPopover = nil
+                        }
+                        scheduleAutoHide()
+                    }
+                )
+                .padding(.top, screenInsets.top + 64)
+            case .brightness:
+                HStack {
+                    Spacer(minLength: 0)
+                    MobileLiveGlassSliderCapsule(
+                        symbol: "sun.max",
+                        value: brightnessController.brightness,
+                        width: 210,
+                        accessibilityLabel: "Screen brightness",
+                        onChange: { brightnessController.setBrightness($0) },
+                        onEditingChanged: { editing in
+                            editingTopRightSlider = editing
+                            if editing { hideControlsTask?.cancel() } else { scheduleAutoHide() }
+                        }
+                    )
+                }
+                .padding(.top, screenInsets.top + 72)
+                .padding(.trailing, 24 + screenInsets.trailing)
+                .transition(.scale(scale: 0.94, anchor: .topTrailing).combined(with: .opacity))
+            case .volume:
+                HStack {
+                    Spacer(minLength: 0)
+                    MobileLiveGlassSliderCapsule(
+                        symbol: volumeController.speakerSymbol,
+                        value: volumeController.volume,
+                        width: 210,
+                        accessibilityLabel: "Volume",
+                        onSymbolTap: {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            volumeController.toggleMute()
+                        },
+                        onChange: { volumeController.setVolume($0) },
+                        onEditingChanged: { editing in
+                            editingTopRightSlider = editing
+                            if editing { hideControlsTask?.cancel() } else { scheduleAutoHide() }
+                        }
+                    )
+                }
+                .padding(.top, screenInsets.top + 72)
+                .padding(.trailing, 24 + screenInsets.trailing)
+                .transition(.scale(scale: 0.94, anchor: .topTrailing).combined(with: .opacity))
+            case nil:
+                EmptyView()
+            }
+            Spacer(minLength: 0)
+        }
+        .animation(.spring(response: 0.24, dampingFraction: 0.88), value: activeTopRightPopover)
     }
 
     private var toolPopoverOverlay: some View {
@@ -668,13 +801,13 @@ struct MobileGuidePlayer: View {
 
     // MARK: Gestures
 
-    private var canSwipe: Bool { expanded && activeDrawerTab == nil && !hasOpenPopover && onStepChannel != nil && !MobileScreenLock.shared.isLocked }
+    private var canSwipe: Bool { expanded && activeDrawerTab == nil && !hasOpenPopover && !editingTopRightSlider && onStepChannel != nil && !MobileScreenLock.shared.isLocked }
 
     private var channelSwipe: some Gesture {
         DragGesture(minimumDistance: 18, coordinateSpace: .named("GuidePlayer"))
             .onEnded { value in
                 guard !timelineBounds.contains(value.startLocation),
-                      !editingTimeline, !controller.isScrubbing, let onStepChannel,
+                      !editingTimeline, !editingTopRightSlider, !controller.isScrubbing, let onStepChannel,
                       let swipe = MobileChannelSwipe.direction(width: Double(value.translation.width),
                                                                height: Double(value.translation.height))
                 else { return }
@@ -691,6 +824,7 @@ struct MobileGuidePlayer: View {
             withAnimation(.spring(response: 0.24, dampingFraction: 0.88)) {
                 activeTool = nil
                 showToolsMenu = false
+                activeTopRightPopover = nil
             }
             scheduleAutoHide()
             return
@@ -717,10 +851,10 @@ struct MobileGuidePlayer: View {
 
     private func scheduleAutoHide() {
         hideControlsTask?.cancel()
-        guard controller.isPlaying, !editingTimeline, activeDrawerTab == nil, !hasOpenPopover, !showSubtitleAppearance else { return }
+        guard controller.isPlaying, !editingTimeline, !editingTopRightSlider, activeDrawerTab == nil, !hasOpenPopover, !showSubtitleAppearance else { return }
         hideControlsTask = Task {
             do { try await Task.sleep(for: .seconds(4)) } catch { return }
-            guard !Task.isCancelled, !editingTimeline, activeDrawerTab == nil, !hasOpenPopover, !showSubtitleAppearance else { return }
+            guard !Task.isCancelled, !editingTimeline, !editingTopRightSlider, activeDrawerTab == nil, !hasOpenPopover, !showSubtitleAppearance else { return }
             controlsVisible = false
         }
     }

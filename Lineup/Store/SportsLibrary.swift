@@ -5118,4 +5118,196 @@ final class SportsLibrary {
         restoreRecentChannels()
         if activeProfile != nil { await bootstrap() }
     }
+
+    // MARK: - Cross-Playlist Channel Quality Versions
+
+    struct ChannelQualityVersion: Identifiable, Hashable {
+        let id: String
+        let stream: XtreamStream
+        let providerID: UUID?
+        let providerName: String?
+        let categoryName: String?
+        let qualityBadge: String?
+        let fpsLabel: String?
+        let codecLabel: String?
+        let hasCatchUp: Bool
+        let isCurrent: Bool
+        let rankHeight: Int
+        let rankFPS: Int
+
+        var subtitleLine: String {
+            var parts: [String] = []
+            if let categoryName, !categoryName.isEmpty {
+                parts.append(categoryName)
+            } else if let providerName, !providerName.isEmpty {
+                parts.append(providerName)
+            }
+            if let qualityBadge, !qualityBadge.isEmpty { parts.append(qualityBadge) }
+            if let fpsLabel, !fpsLabel.isEmpty { parts.append(fpsLabel) }
+            if let codecLabel, !codecLabel.isEmpty { parts.append(codecLabel) }
+            return parts.joined(separator: " · ")
+        }
+    }
+
+    /// Finds every quality version of `current` across all connected playlists,
+    /// ranked highest resolution/frame-rate first.
+    func qualityVersions(for current: XtreamStream, liveCodec: String? = nil) -> [ChannelQualityVersion] {
+        let targetKey = Self.canonicalChannelKey(for: current.name)
+        let targetEPG = current.epgChannelID?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let hasTargetEPG = targetEPG.map { !$0.isEmpty } ?? false
+
+        struct Candidate {
+            let stream: XtreamStream
+            let sourceLibrary: SportsLibrary
+            let providerID: UUID?
+            let providerName: String?
+            let categoryName: String?
+            let isCurrent: Bool
+        }
+
+        var candidates: [Candidate] = []
+        var seenKeys = Set<String>()
+
+        func consider(_ stream: XtreamStream, library: SportsLibrary, isCurrent: Bool) {
+            let source = library.playbackSource(for: stream)
+            let provID = source.library.activeProfile?.id
+            let dedupKey = "\(provID?.uuidString ?? "local")-\(stream.playbackStreamID)"
+            guard seenKeys.insert(dedupKey).inserted else { return }
+
+            let provName = library.providerName(for: stream) ?? source.library.activeProfile?.name
+            let catName = stream.categoryID.flatMap { id in
+                library.categories.first(where: { $0.id == id })?.categoryName
+                    ?? source.library.categories.first(where: { $0.id == id })?.categoryName
+            }
+            candidates.append(Candidate(
+                stream: stream,
+                sourceLibrary: source.library,
+                providerID: provID,
+                providerName: provName,
+                categoryName: catName,
+                isCurrent: isCurrent
+            ))
+        }
+
+        func matches(_ stream: XtreamStream) -> Bool {
+            if stream.id == current.id && stream.playbackStreamID == current.playbackStreamID { return true }
+            if hasTargetEPG,
+               let epg = stream.epgChannelID?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+               !epg.isEmpty, epg == targetEPG {
+                return true
+            }
+            guard !targetKey.isEmpty else { return false }
+            return Self.canonicalChannelKey(for: stream.name) == targetKey
+        }
+
+        // Always include the currently playing stream first.
+        consider(current, library: self, isCurrent: true)
+
+        // Search all streams in this library (which already spans every enabled
+        // playlist when running on the combined guide).
+        for stream in streams where matches(stream) {
+            consider(stream, library: self, isCurrent: stream.id == current.id)
+        }
+
+        // Also search any other loaded connected provider contexts so single-
+        // provider screens still surface versions across every connected playlist.
+        let root = providerRoot
+        if combinedRoot == nil {
+            for profile in root.enabledProfiles {
+                guard let context = root.providerContexts[profile.id], context !== self else { continue }
+                for stream in context.streams where matches(stream) {
+                    consider(stream, library: context, isCurrent: false)
+                }
+            }
+        }
+
+        let multipleProviders = Set(candidates.compactMap(\.providerID)).count > 1
+
+        let versions: [ChannelQualityVersion] = candidates.map { item in
+            let verified = ChannelQualityStore.shared.quality(
+                for: item.stream,
+                serverURL: item.sourceLibrary.activeProfile?.serverURL
+            )
+            let named = LiveChannelQuality(name: item.stream.name)
+
+            let height = verified?.shortEdge ?? named.height
+            let fps = verified?.roundedHighFPS ?? (named.frameRate > 0 ? named.frameRate : nil)
+            let badge = Self.shortQualityBadge(height: height, fallbackName: item.stream.name)
+            let fpsLabel = fps.map { "\($0) fps" }
+            let codec = (item.isCurrent ? liveCodec : nil) ?? Self.inferredCodecLabel(from: item.stream.name)
+
+            var displayCategory = item.categoryName
+            if multipleProviders, let prov = item.providerName, !prov.isEmpty {
+                if let cat = displayCategory, !cat.isEmpty {
+                    displayCategory = "\(prov) · \(cat)"
+                } else {
+                    displayCategory = prov
+                }
+            }
+
+            return ChannelQualityVersion(
+                id: "\(item.providerID?.uuidString ?? "local")-\(item.stream.id)",
+                stream: item.stream,
+                providerID: item.providerID,
+                providerName: item.providerName,
+                categoryName: displayCategory,
+                qualityBadge: badge,
+                fpsLabel: fpsLabel,
+                codecLabel: codec,
+                hasCatchUp: item.stream.hasCatchUp,
+                isCurrent: item.isCurrent,
+                rankHeight: height,
+                rankFPS: fps ?? 0
+            )
+        }
+
+        return versions.sorted { lhs, rhs in
+            if lhs.rankHeight != rhs.rankHeight { return lhs.rankHeight > rhs.rankHeight }
+            if lhs.rankFPS != rhs.rankFPS { return lhs.rankFPS > rhs.rankFPS }
+            if lhs.isCurrent != rhs.isCurrent { return lhs.isCurrent }
+            if lhs.hasCatchUp != rhs.hasCatchUp { return lhs.hasCatchUp }
+            return lhs.stream.name.localizedCaseInsensitiveCompare(rhs.stream.name) == .orderedAscending
+        }
+    }
+
+    static func shortQualityBadge(height: Int, fallbackName: String? = nil) -> String? {
+        if height >= 2100 { return "4K" }
+        if height >= 1000 { return "FHD" }
+        if height >= 680 { return "HD" }
+        if height > 0 { return "SD" }
+        guard let fallbackName else { return nil }
+        let named = LiveChannelQuality(name: fallbackName)
+        if named.height >= 2100 { return "4K" }
+        if named.height >= 1000 { return "FHD" }
+        if named.height >= 680 { return "HD" }
+        if named.height > 0 { return "SD" }
+        return nil
+    }
+
+    private static func inferredCodecLabel(from name: String) -> String? {
+        let upper = name.uppercased()
+        if upper.contains("HEVC") || upper.contains("H265") || upper.contains("H.265") || upper.contains("X265") {
+            return "HEVC"
+        }
+        if upper.contains("AV1") { return "AV1" }
+        return nil
+    }
+
+    private static func canonicalChannelKey(for rawName: String) -> String {
+        var text = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Strip leading country/region prefixes like "US:", "USA |", "UK -", "EN |"
+        if let range = text.range(of: #"^(?:[A-Z]{2,3}\s*[:|\-]\s*)+"#, options: [.regularExpression, .caseInsensitive]) {
+            text.removeSubrange(range)
+        }
+        let noiseTokens: Set<String> = [
+            "4k", "8k", "uhd", "fhd", "fullhd", "hd", "sd", "hevc", "h265", "x265", "h264", "av1",
+            "hdr", "hdr10", "dv", "raw", "vip", "backup", "low", "hq", "60fps", "50fps", "30fps",
+            "60hz", "50hz", "2160p", "1080p", "720p", "480p", "2160p60", "1080p60", "720p60",
+            "us", "usa", "uk", "ca", "en"
+        ]
+        let tokens = text.lowercased()
+            .components(separatedBy: CharacterSet.alphanumerics.inverted)
+            .filter { !$0.isEmpty && !noiseTokens.contains($0) }
+        return tokens.joined(separator: " ")
+    }
 }
