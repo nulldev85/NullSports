@@ -64,6 +64,8 @@ struct MediaServersView: View {
     #if !os(tvOS)
     @State private var collectionsOpen = false
     @State private var downloadsOpen = false
+    /// A title chosen in the player's More Like This, opened on top.
+    @State private var openedTitle: MediaItem?
     @State private var choosingProfile: MediaServerProfile?
     @State private var newCollectionName = ""
     /// The colour of what is being looked at, behind every page in the tab.
@@ -184,6 +186,11 @@ struct MediaServersView: View {
             }
             .modifier(ClearLibraryHeader())
             .navigationDestination(isPresented: $collectionsOpen) { MobileLibraryCollectionsView() }
+            // A title chosen in the player's More Like This.
+            .navigationDestination(item: $openedTitle) { MediaBrowseDestination(item: $0) }
+            .onReceive(NotificationCenter.default.publisher(for: .lineupOpenLibraryTitle)) { note in
+                if let title = note.object as? MediaItem { openedTitle = title }
+            }
             .navigationDestination(isPresented: $downloadsOpen) { MobileSiloDownloadsScreen() }
             .toolbar {
                 LineupToolbarItem(placement: .primaryAction) {

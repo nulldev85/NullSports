@@ -118,6 +118,9 @@ extension Notification.Name {
     /// An episode ended with nothing after it: the Library goes back to its
     /// front page.
     static let lineupReturnToLibraryFront = Notification.Name("Lineup.returnToLibraryFront")
+    /// A title chosen in the player's More Like This: the Library tab opens
+    /// its page. The notification's object is the `MediaItem`.
+    static let lineupOpenLibraryTitle = Notification.Name("Lineup.openLibraryTitle")
     /// Search Library, chosen in Settings: the Library opens its search.
     static let lineupOpenLibrarySearch = Notification.Name("Lineup.openLibrarySearch")
 }
@@ -145,6 +148,8 @@ struct MediaSourcePicker: View {
     private enum Advance {
         case playNext(MediaItem)
         case reachedEnd
+        /// A title chosen in More Like This: its page, in the Library.
+        case openTitle(MediaItem)
     }
 
     /// The one server asked for streams, when the title was opened from that
@@ -241,6 +246,12 @@ struct MediaSourcePicker: View {
                 }
             } else if playedOnlySource {
                 dismiss()
+            }
+        case .openTitle(let title)?:
+            dismiss()
+            // Once this screen has gone, so the page opens where it can be seen.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                NotificationCenter.default.post(name: .lineupOpenLibraryTitle, object: title)
             }
         case nil:
             if playedOnlySource { dismiss() }
@@ -623,7 +634,8 @@ struct MediaSourcePicker: View {
                              // title chosen there plays next, as Next Episode
                              // does.
                              discoveryItem: ["Movie", "Episode"].contains(item.type) ? trackedItem : nil,
-                             playOther: { other in advance = .playNext(other) })
+                             playOther: { other in advance = .playNext(other) },
+                             openTitle: { other in advance = .openTitle(other) })
             .environment(media)
             .onAppear { media.beginPlaybackSession(for: trackedItem, id: sessionID, startsOver: fromBeginning,
                                                    nativeSilo: nativeSilo, mediaSourceID: source.sourceID,

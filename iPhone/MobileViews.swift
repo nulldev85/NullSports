@@ -44,6 +44,10 @@ struct MainView: View {
         .tint(.white)
         .mobileNavigationChrome(selection: $tab, liquidGlass: navigationGlass,
                                 fullscreen: inlinePlayerFullscreen)
+        // A title chosen in the player's More Like This opens in the Library.
+        .onReceive(NotificationCenter.default.publisher(for: .lineupOpenLibraryTitle)) { _ in
+            tab = MobileNavigationTab.library.rawValue
+        }
         // Provider refresh feedback belongs to TV Guide alone.
         .overlay(alignment: .top) {
             if tab == MobileNavigationTab.guide.rawValue && !inlinePlayerFullscreen {

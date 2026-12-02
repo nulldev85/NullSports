@@ -6,6 +6,15 @@ import SwiftUI
 enum MobilePlayerDiscoveryTab: String, CaseIterable, Identifiable {
     case info = "Info", next = "Next", cast = "Cast", similar = "More Like This"
     var id: Self { self }
+
+    var symbol: String {
+        switch self {
+        case .info: "info.circle"
+        case .next: "play.square.stack"
+        case .cast: "person.2"
+        case .similar: "square.stack"
+        }
+    }
 }
 
 struct MobilePlayerDiscoveryPanel: View {
@@ -17,8 +26,10 @@ struct MobilePlayerDiscoveryPanel: View {
     let badges: [String]
     let nextEpisode: MobileNextEpisodeOffer?
     let startOver: () -> Void
-    /// Plays another title in place of this one.
+    /// Plays an episode in place of this one.
     let play: (MediaItem) -> Void
+    /// Leaves the player for a suggestion's page, where its streams are.
+    let openTitle: (MediaItem) -> Void
     let close: () -> Void
 
     @State private var tab: MobilePlayerDiscoveryTab = .similar
@@ -29,7 +40,7 @@ struct MobilePlayerDiscoveryPanel: View {
     @State private var similar: [MediaItem]?
     /// A More Like This title being found in the library.
     @State private var opening: String?
-    @State private var notice: String?
+    @Namespace private var tabSelection
 
     private var isEpisode: Bool { item.type == "Episode" }
     private var tabs: [MobilePlayerDiscoveryTab] {
@@ -53,23 +64,17 @@ struct MobilePlayerDiscoveryPanel: View {
     private var panel: some View {
         let shape = UnevenRoundedRectangle(topLeadingRadius: 26, topTrailingRadius: 26, style: .continuous)
         return VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 10) {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 10) {
-                        ForEach(tabs) { choice in
-                            Button { tab = choice } label: {
-                                Text(choice.rawValue)
-                                    .font(.inter(15, .semibold))
-                                    .foregroundStyle(.white)
-                                    .padding(.horizontal, 16).frame(height: 38)
-                                    .background(tab == choice ? LineupStyle.highlight : Color.white.opacity(0.1),
-                                                in: Capsule())
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityAddTraits(tab == choice ? .isSelected : [])
-                        }
-                    }
+            // The options menu's own tab bar, so the player's two menus match.
+            HStack(spacing: 6) {
+                HStack(spacing: 2) {
+                    ForEach(tabs) { choice in tabButton(choice) }
                 }
+                .padding(3.5)
+                .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 15, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.09), lineWidth: 0.85)
+                )
                 Button(action: close) {
                     Image(systemName: "xmark")
                         .font(.system(size: 13, weight: .bold, design: .rounded))
@@ -80,7 +85,7 @@ struct MobilePlayerDiscoveryPanel: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("Close")
             }
-            .padding(.horizontal, 18).padding(.top, 18)
+            .padding(.horizontal, 12).padding(.top, 14)
 
             ScrollView {
                 Group {
@@ -97,18 +102,45 @@ struct MobilePlayerDiscoveryPanel: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(Color(red: 0.035, green: 0.037, blue: 0.045).opacity(0.97), in: shape)
-        .overlay(alignment: .bottom) {
-            if let notice {
-                Text(notice)
-                    .font(.inter(13.5, .semibold)).foregroundStyle(.white)
-                    .padding(.horizontal, 14).padding(.vertical, 10)
-                    .background(Color.black.opacity(0.85), in: Capsule())
-                    .padding(.bottom, 24)
-                    .transition(.opacity)
-            }
-        }
-        .animation(.easeOut(duration: 0.2), value: notice)
         .ignoresSafeArea(edges: .bottom)
+    }
+
+    /// As the options menu draws its tabs: icon over name, the chosen one in
+    /// the accent with a tinted plate that slides between them.
+    private func tabButton(_ choice: MobilePlayerDiscoveryTab) -> some View {
+        let selected = tab == choice
+        return Button {
+            UISelectionFeedbackGenerator().selectionChanged()
+            withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) { tab = choice }
+        } label: {
+            VStack(spacing: 4) {
+                Image(systemName: choice.symbol)
+                    .font(.system(size: 14.5, weight: .semibold, design: .rounded))
+                    .foregroundStyle(selected ? LineupStyle.highlight : Color.white.opacity(0.58))
+                Text(choice.rawValue)
+                    .font(.inter(10, selected ? .bold : .semibold))
+                    .foregroundStyle(selected ? .white : Color.white.opacity(0.62))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.72)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 8)
+            .padding(.horizontal, 2)
+            .background {
+                if selected {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(LineupStyle.highlight.opacity(0.18))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .strokeBorder(LineupStyle.highlight.opacity(0.45), lineWidth: 1)
+                        )
+                        .matchedGeometryEffect(id: "discoveryTab", in: tabSelection)
+                }
+            }
+            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        }
+        .buttonStyle(DiscoveryTabPressStyle())
+        .accessibilityAddTraits(selected ? [.isSelected] : [])
     }
 
     // MARK: Info
@@ -335,22 +367,19 @@ struct MobilePlayerDiscoveryPanel: View {
         .padding(.vertical, 14)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
-        .accessibilityHint("Plays this title")
+        .accessibilityHint("Opens this title's page")
     }
 
-    /// A suggestion plays when your servers have it; otherwise says so.
+    /// A suggestion opens its page, as one does from a title's own page: the
+    /// copy on your servers when there is one, its streams and requests
+    /// there. Played straight from here, a suggestion found no streams.
     private func open(_ title: MediaItem) {
         guard opening == nil else { return }
         opening = title.libraryKey
         Task { @MainActor in
             defer { opening = nil }
-            if let copy = await media.libraryCopy(of: title) {
-                play(copy)
-            } else {
-                notice = "\(title.name) isn't in your library"
-                try? await Task.sleep(for: .seconds(2.4))
-                notice = nil
-            }
+            let copy = await media.libraryCopy(of: title)
+            openTitle(copy ?? title)
         }
     }
 
@@ -407,5 +436,14 @@ private struct StarLabelStyle: LabelStyle {
             configuration.icon.foregroundStyle(Color(red: 1.0, green: 0.80, blue: 0.25))
             configuration.title
         }
+    }
+}
+
+private struct DiscoveryTabPressStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.94 : 1)
+            .opacity(configuration.isPressed ? 0.78 : 1)
+            .animation(.interactiveSpring(response: 0.16, dampingFraction: 0.74), value: configuration.isPressed)
     }
 }

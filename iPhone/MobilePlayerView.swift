@@ -65,8 +65,10 @@ struct MobilePlayerView: View {
     /// A Library film or episode: offers More Like This -- what is playing,
     /// the episodes after it, its cast and titles like it.
     var discoveryItem: MediaItem? = nil
-    /// Plays another title in place of this one, from More Like This.
+    /// Plays another episode in place of this one, from More Like This.
     var playOther: ((MediaItem) -> Void)? = nil
+    /// Leaves the player for a suggestion's page, from More Like This.
+    var openTitle: ((MediaItem) -> Void)? = nil
     @State private var discoveryOpen = false
     /// Sent away for this episode: it does not come back.
     @State private var nextEpisodeDeclined = false
@@ -316,6 +318,11 @@ struct MobilePlayerView: View {
                 play: { other in
                     reportProgress(force: true)
                     playOther?(other)
+                    exit()
+                },
+                openTitle: { other in
+                    reportProgress(force: true)
+                    openTitle?(other)
                     exit()
                 },
                 close: closeDiscovery)
