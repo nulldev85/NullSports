@@ -23,36 +23,39 @@ struct MobileLiveAirPlayButton: UIViewRepresentable {
 
 struct MobileLiveTopLeftControls: View {
     @ObservedObject var controller: MobilePlaybackController
+    var compact: Bool = false
     let onClose: () -> Void
     let onStartMultiview: (() -> Void)?
     let onInteract: () -> Void
 
     var body: some View {
-        HStack(spacing: 8) {
+        let buttonSize: CGFloat = compact ? 40 : 44
+        let itemWidth: CGFloat = compact ? 36 : 42
+        HStack(spacing: compact ? 6 : 8) {
             Button {
                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
                 onClose()
             } label: {
                 Image(systemName: "xmark")
-                    .font(.system(size: 17, weight: .bold, design: .rounded))
+                    .font(.system(size: compact ? 16 : 17, weight: .bold, design: .rounded))
                     .foregroundStyle(LineupStyle.mediaText)
-                    .frame(width: 44, height: 44)
+                    .frame(width: buttonSize, height: buttonSize)
                     .contentShape(Circle())
             }
             .buttonStyle(MobilePlayerButtonStyle())
             .lineupPlayerControlGlass(Circle())
             .accessibilityLabel("Close player")
 
-            HStack(spacing: 2) {
+            HStack(spacing: compact ? 0 : 2) {
                 Button {
                     UIImpactFeedbackGenerator(style: .light).impactOccurred()
                     onInteract()
                     controller.togglePictureInPicture()
                 } label: {
                     Image(systemName: "pip.enter")
-                        .font(.system(size: 16, weight: .semibold, design: .rounded))
+                        .font(.system(size: compact ? 15 : 16, weight: .semibold, design: .rounded))
                         .foregroundStyle(LineupStyle.mediaText)
-                        .frame(width: 42, height: 42)
+                        .frame(width: itemWidth, height: buttonSize)
                         .contentShape(Circle())
                 }
                 .buttonStyle(MobilePlayerButtonStyle())
@@ -66,9 +69,9 @@ struct MobileLiveTopLeftControls: View {
                     onStartMultiview?()
                 } label: {
                     Image(systemName: "plus.rectangle.on.rectangle")
-                        .font(.system(size: 16, weight: .semibold, design: .rounded))
+                        .font(.system(size: compact ? 15 : 16, weight: .semibold, design: .rounded))
                         .foregroundStyle(LineupStyle.mediaText)
-                        .frame(width: 42, height: 42)
+                        .frame(width: itemWidth, height: buttonSize)
                         .contentShape(Circle())
                 }
                 .buttonStyle(MobilePlayerButtonStyle())
@@ -77,11 +80,11 @@ struct MobileLiveTopLeftControls: View {
                 .accessibilityLabel("Multiview")
 
                 MobileLiveAirPlayButton()
-                    .frame(width: 42, height: 42)
+                    .frame(width: itemWidth, height: buttonSize)
                     .accessibilityLabel("AirPlay")
             }
-            .padding(.horizontal, 6)
-            .frame(height: 44)
+            .padding(.horizontal, compact ? 4 : 6)
+            .frame(height: buttonSize)
             .lineupPlayerControlGlass(Capsule())
         }
     }

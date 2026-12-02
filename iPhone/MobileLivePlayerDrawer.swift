@@ -49,6 +49,7 @@ struct MobileLiveDrawerPillBar: View {
             }
             .padding(.vertical, 2)
         }
+        .fixedSize(horizontal: false, vertical: true)
     }
 }
 
@@ -80,6 +81,7 @@ struct MobileLiveDrawerContent: View {
     @State private var loadingReplay = false
     @State private var replayLoadedForStreamID: Int?
     @State private var selectedReplayDay: Date?
+    @AppStorage(SportsVisibility.storageKey) private var hiddenLeaguesRaw = ""
 
     var body: some View {
         Group {
@@ -147,17 +149,18 @@ struct MobileLiveDrawerContent: View {
 
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
-                        ForEach(controller.mediaInfo.badges, id: \.self) { badge in
+                        ForEach(MobileGuidePlayer.formatBadges(videoHeight: controller.videoHeight, mediaInfo: controller.mediaInfo), id: \.self) { badge in
                             Text(badge)
-                                .font(.interDigits(10.5, .bold))
-                                .foregroundStyle(.white.opacity(0.84))
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 3)
-                                .background(Color.white.opacity(0.10), in: Capsule())
-                                .overlay(Capsule().strokeBorder(Color.white.opacity(0.18), lineWidth: 0.7))
+                                .font(.interDigits(11, .semibold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 3.5)
+                                .background(Color.black.opacity(0.45), in: Capsule())
+                                .overlay(Capsule().strokeBorder(Color.white.opacity(0.28), lineWidth: 0.9))
                         }
                     }
                 }
+                .fixedSize(horizontal: false, vertical: true)
             }
 
             // NOW badge + Program title
@@ -223,8 +226,9 @@ struct MobileLiveDrawerContent: View {
     // MARK: - 2. Matches Tab
 
     private var matchedGames: [(game: SportsGame, channel: XtreamStream)] {
+        let hidden = SportsVisibility.hidden(hiddenLeaguesRaw)
         let all = library.gamesByLeague.values.flatMap { $0 }
-        let liveOrUpcoming = all.filter { $0.isLive || $0.isUpcoming }
+        let liveOrUpcoming = all.filter { ($0.isLive || $0.isUpcoming) && !hidden.contains($0.league) }
         var seen: Set<String> = []
         var items: [(game: SportsGame, channel: XtreamStream)] = []
         for game in liveOrUpcoming {
@@ -253,6 +257,7 @@ struct MobileLiveDrawerContent: View {
                 }
                 .padding(.vertical, 2)
             }
+            .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -383,6 +388,7 @@ struct MobileLiveDrawerContent: View {
                 }
                 .padding(.vertical, 2)
             }
+            .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -555,6 +561,7 @@ struct MobileLiveDrawerContent: View {
                         }
                     }
                 }
+                .fixedSize(horizontal: false, vertical: true)
 
                 // Replay programme cards for the selected day
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -565,6 +572,7 @@ struct MobileLiveDrawerContent: View {
                     }
                     .padding(.vertical, 2)
                 }
+                .fixedSize(horizontal: false, vertical: true)
             }
         }
     }

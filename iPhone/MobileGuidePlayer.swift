@@ -149,10 +149,26 @@ struct MobileGuidePlayer: View {
                     if !expanded {
                         VStack {
                             Spacer(minLength: 0)
-                            ScrollView(.horizontal, showsIndicators: false) {
-                                HStack(spacing: 6) { playbackDetails }
+                            HStack(spacing: 6) {
+                                ForEach(technicalFormatBadges, id: \.self) { badge in
+                                    Text(badge)
+                                        .font(.interDigits(11, .semibold))
+                                        .foregroundStyle(LineupStyle.mediaText)
+                                        .padding(.horizontal, 9)
+                                        .padding(.vertical, 3.5)
+                                        .background(Color.black.opacity(0.45), in: Capsule())
+                                        .overlay(Capsule().strokeBorder(Color.white.opacity(0.28), lineWidth: 0.9))
+                                }
+                                Spacer(minLength: 0)
+                                if controller.error == nil && !controller.loading {
+                                    Text(controller.catchUp == nil ? "LIVE" : "REPLAY")
+                                        .font(.inter(10.5, .bold))
+                                        .foregroundStyle(LineupStyle.onHighlight)
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 3)
+                                        .background(LineupStyle.highlight, in: Capsule())
+                                }
                             }
-                            .frame(height: previewInfoHeight)
                         }
                         .padding(10)
                     }
@@ -271,6 +287,7 @@ struct MobileGuidePlayer: View {
                 if expanded {
                     MobileLiveTopLeftControls(
                         controller: controller,
+                        compact: verticalSizeClass != .compact,
                         onClose: {
                             MobileScreenLock.shared.endPlayerSession()
                             onClose()
@@ -366,7 +383,7 @@ struct MobileGuidePlayer: View {
             }
             Spacer()
         }
-        .padding(.horizontal, expanded ? 24 : 10)
+        .padding(.horizontal, expanded ? (verticalSizeClass == .compact ? 24 : 14) : 10)
         .padding(.vertical, expanded ? 20 : 10)
         .padding(.leading, expanded ? screenInsets.leading : 0)
         .padding(.trailing, expanded ? screenInsets.trailing : 0)
@@ -523,7 +540,7 @@ struct MobileGuidePlayer: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
-        .padding(.horizontal, 24)
+        .padding(.horizontal, verticalSizeClass == .compact ? 24 : 14)
         .padding(.bottom, 20)
         .padding(.leading, screenInsets.leading)
         .padding(.trailing, screenInsets.trailing)
@@ -582,8 +599,12 @@ struct MobileGuidePlayer: View {
     }
 
     private var technicalFormatBadges: [String] {
+        Self.formatBadges(videoHeight: controller.videoHeight, mediaInfo: controller.mediaInfo)
+    }
+
+    static func formatBadges(videoHeight: Int?, mediaInfo: PlaybackMediaInfo) -> [String] {
         var result: [String] = []
-        if let height = controller.videoHeight, height > 0 {
+        if let height = videoHeight, height > 0 {
             let standardHeight: Int
             if height >= 2100 { standardHeight = 2160 }
             else if height >= 1400 { standardHeight = 1440 }
@@ -593,7 +614,7 @@ struct MobileGuidePlayer: View {
             else { standardHeight = height }
 
             var res = "\(standardHeight)p"
-            if let fps = controller.mediaInfo.frameRate, fps.isFinite, fps >= 23, fps <= 240 {
+            if let fps = mediaInfo.frameRate, fps.isFinite, fps >= 23, fps <= 240 {
                 let rounded: Int
                 if abs(fps - 60) <= 3 { rounded = 60 }
                 else if abs(fps - 50) <= 3 { rounded = 50 }
@@ -607,22 +628,22 @@ struct MobileGuidePlayer: View {
             result.append(res)
         }
 
-        if let range = controller.mediaInfo.dynamicRange, !range.isEmpty, range.lowercased() != "sdr" {
+        if let range = mediaInfo.dynamicRange, !range.isEmpty, range.lowercased() != "sdr" {
             result.append(range)
         }
 
-        if controller.mediaInfo.isDolbyAtmos {
+        if mediaInfo.isDolbyAtmos {
             result.append("DOLBY ATMOS")
         } else {
             let layout: String? = {
-                if let raw = controller.mediaInfo.audioLayout?.lowercased().trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
+                if let raw = mediaInfo.audioLayout?.lowercased().trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
                     if raw.contains("7.1") { return "7.1" }
                     if raw.contains("5.1") { return "5.1" }
                     if raw.contains("stereo") || raw == "2.0" { return "STEREO" }
                     if raw.contains("mono") || raw == "1.0" { return "MONO" }
                     return raw.uppercased()
                 }
-                if let ch = controller.mediaInfo.audioChannels {
+                if let ch = mediaInfo.audioChannels {
                     switch ch {
                     case 1: return "MONO"
                     case 2: return "STEREO"
@@ -633,7 +654,7 @@ struct MobileGuidePlayer: View {
                 }
                 return nil
             }()
-            let codec = controller.mediaInfo.audioCodec?.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+            let codec = mediaInfo.audioCodec?.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
             let audioParts = [layout, codec].compactMap { ($0?.isEmpty == false) ? $0 : nil }
             if !audioParts.isEmpty {
                 result.append(audioParts.joined(separator: " "))
@@ -767,6 +788,25 @@ struct MobileGuidePlayer: View {
                 MobileScreenLock.shared.toggleLandscape()
             }
 
+            MobileLiveRightToolbar(
+                isLandscape: landscape,
+                activeTool: $activeTool,
+                showToolsMenu: $showToolsMenu,
+                sleepActive: sleepOption != .off
+            ) {
+                if activeTool != nil || showToolsMenu {
+                    activeDrawerTab = nil
+                    activeTopRightPopover = nil
+                    hideControlsTask?.cancel()
+                    controlsVisible = true
+                } else {
+                    showControls()
+                }
+            }
+            .opacity(hasOpenBottomRightPopover ? 0 : 1)
+            .allowsHitTesting(!hasOpenBottomRightPopover)
+        }
+        .overlay(alignment: .bottomTrailing) {
             if hasOpenBottomRightPopover {
                 MobileLiveToolPopover(
                     controller: controller,
@@ -784,22 +824,6 @@ struct MobileGuidePlayer: View {
                         scheduleAutoHide()
                     }
                 )
-            } else {
-                MobileLiveRightToolbar(
-                    isLandscape: landscape,
-                    activeTool: $activeTool,
-                    showToolsMenu: $showToolsMenu,
-                    sleepActive: sleepOption != .off
-                ) {
-                    if activeTool != nil || showToolsMenu {
-                        activeDrawerTab = nil
-                        activeTopRightPopover = nil
-                        hideControlsTask?.cancel()
-                        controlsVisible = true
-                    } else {
-                        showControls()
-                    }
-                }
             }
         }
         .animation(.spring(response: 0.24, dampingFraction: 0.88), value: activeTool)

@@ -216,7 +216,8 @@ struct MobileLiveTopRightControls: View {
     let onInteract: () -> Void
 
     var body: some View {
-        HStack(spacing: 8) {
+        let buttonSize: CGFloat = isLandscape ? 44 : 40
+        HStack(spacing: isLandscape ? 8 : 6) {
             Button {
                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
                 withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
@@ -225,11 +226,11 @@ struct MobileLiveTopRightControls: View {
                 onInteract()
             } label: {
                 Text(qualityLabel)
-                    .font(.system(size: qualityLabel.count > 2 ? 12 : 13, weight: .semibold, design: .rounded))
+                    .font(.system(size: qualityLabel.count > 2 ? 11.5 : 13, weight: .semibold, design: .rounded))
                     .foregroundStyle(LineupStyle.mediaText)
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
-                    .frame(width: 44, height: 44)
+                    .frame(width: buttonSize, height: buttonSize)
                     .background {
                         if activePopover == .quality {
                             Circle().fill(Color.white.opacity(0.18))
@@ -273,9 +274,9 @@ struct MobileLiveTopRightControls: View {
                     onInteract()
                 } label: {
                     Image(systemName: "sun.max")
-                        .font(.system(size: 17, weight: .semibold, design: .rounded))
+                        .font(.system(size: 16, weight: .semibold, design: .rounded))
                         .foregroundStyle(LineupStyle.mediaText)
-                        .frame(width: 44, height: 44)
+                        .frame(width: buttonSize, height: buttonSize)
                         .background {
                             if activePopover == .brightness {
                                 Circle().fill(Color.white.opacity(0.18))
@@ -295,9 +296,9 @@ struct MobileLiveTopRightControls: View {
                     onInteract()
                 } label: {
                     Image(systemName: volume.speakerSymbol)
-                        .font(.system(size: 17, weight: .semibold, design: .rounded))
+                        .font(.system(size: 16, weight: .semibold, design: .rounded))
                         .foregroundStyle(LineupStyle.mediaText)
-                        .frame(width: 44, height: 44)
+                        .frame(width: buttonSize, height: buttonSize)
                         .background {
                             if activePopover == .volume {
                                 Circle().fill(Color.white.opacity(0.18))
