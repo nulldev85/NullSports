@@ -64,8 +64,12 @@ struct MediaServersView: View {
     #if !os(tvOS)
     @State private var collectionsOpen = false
     @State private var downloadsOpen = false
+    /// A title chosen in the player's More Like This, opened on top.
+    @State private var openedTitle: MediaItem?
     @State private var choosingProfile: MediaServerProfile?
     @State private var newCollectionName = ""
+    /// The colour of what is being looked at, behind every page in the tab.
+    @State private var libraryTint = MobileLibraryTint()
     #endif
     /// Bumped to take the phone's Library back to its front page: an episode
     /// that ended with nothing after it leads there.
@@ -118,6 +122,7 @@ struct MediaServersView: View {
                 searchingLibrary = false
                 frontPage &+= 1
             }
+            .environment(\.mobileLibraryTint, libraryTint)
             #endif
     }
 
@@ -174,13 +179,18 @@ struct MediaServersView: View {
                                         onAddServer: media.hasAnySource ? nil : { addingServer = true })
                 }
             }
-            .background(LineupStyle.background.ignoresSafeArea())
+            .mobileLibraryGround()
             .overlay {
                 MobileDropdownLayer(isPresented: optionsOpen, title: "Library", symbol: "rectangle.stack",
                                     sections: optionsSections) { setOptions(false) }
             }
             .modifier(ClearLibraryHeader())
             .navigationDestination(isPresented: $collectionsOpen) { MobileLibraryCollectionsView() }
+            // A title chosen in the player's More Like This.
+            .navigationDestination(item: $openedTitle) { MediaBrowseDestination(item: $0) }
+            .onReceive(NotificationCenter.default.publisher(for: .lineupOpenLibraryTitle)) { note in
+                if let title = note.object as? MediaItem { openedTitle = title }
+            }
             .navigationDestination(isPresented: $downloadsOpen) { MobileSiloDownloadsScreen() }
             .toolbar {
                 LineupToolbarItem(placement: .primaryAction) {
@@ -832,12 +842,17 @@ struct MediaCatalogsScreen: View {
     #if !os(tvOS)
     @State private var phoneScrollActivity = MobileLibraryScrollActivity()
     @Environment(\.mobileUsesVerticalBars) private var verticalBars
+    /// The tab's page colour, which the hero sets to its title's. Its colour
+    /// is not read here, so a change of colour doesn't redraw the shelves.
+    @Environment(\.mobileLibraryTint) private var libraryTint
     #endif
     #if os(tvOS)
     @StateObject private var tvPreview = TVMediaPreviewState()
     @StateObject private var browseRows = TVLibraryBrowseRows()
     @Environment(\.tvTabIsActive) private var tabIsActive
     @Environment(\.tvTabBar) private var tabBar
+    /// How far down the screen starts under the tab bar (`tvTabStripInset`).
+    @Environment(\.tvTabStripInset) private var tabStripInset
     @Environment(\.playMedia) private var playMedia
     /// Where the remote is: the hero's Play, or a card in the shelf row. The
     /// focus engine moves it; the screen adds only what the engine cannot --
@@ -937,20 +952,10 @@ struct MediaCatalogsScreen: View {
                     #endif
                 } else {
                     #if os(tvOS)
-                    // The phone's Library: every shelf in one column, in the
-                    // viewer's order, each its own row of cards. Up and down
-                    // move between shelves, left and right along one, and
-                    // nothing behind them changes as the remote moves.
-                    ScrollView(.vertical) {
-                        LazyVStack(alignment: .leading, spacing: 48) {
-                            // Lineup's Library, or one server's own.
-                            TVServerLibrarySwitcher()
-                            libraryShelves
-                        }
-                        .padding(.top, 24)
-                        .padding(.bottom, 80)
-                    }
-                    .scrollClipDisabled()
+                    // One shelf at a time along the foot, the title the
+                    // remote is on filling the screen above it, told from the
+                    // top left. Up and down bring in the shelf before or after.
+                    tvBrowser
                     #else
                     // With side tabs the hero's artwork and every shelf's
                     // panel run on into the margin the tabs sit in.
@@ -959,7 +964,8 @@ struct MediaCatalogsScreen: View {
                             LazyVStack(alignment: .leading, spacing: catalogSpacing) {
                                 if let heroCatalog = media.heroCatalog {
                                     MediaLibraryHero(catalog: heroCatalog, onOpen: openHeroItem,
-                                                     scrollActivity: phoneScrollActivity, artworkMargins: margins)
+                                                     scrollActivity: phoneScrollActivity, artworkMargins: margins,
+                                                     tint: libraryTint)
                                 }
                                 if let onAddServer {
                                     MobileAddServerPrompt(action: onAddServer)
@@ -983,6 +989,12 @@ struct MediaCatalogsScreen: View {
                     // sit under the clock instead, so the page keeps clear of
                     // it.
                     .ignoresSafeArea(edges: headsWithShelf ? [] : .top)
+                    // The hero's title's colour, from under the clock to
+                    // under the tab bar, blending as the hero moves on.
+                    .mobileLibraryGround()
+                    .onChange(of: media.heroCatalog == nil) { _, gone in
+                        if gone { libraryTint?.show(nil) }
+                    }
                     #endif
                 }
             }
@@ -1199,7 +1211,7 @@ struct MediaCatalogsScreen: View {
                     .foregroundStyle(LineupStyle.lightPurple.opacity(0.58)).frame(height: 64)
                     .padding(.horizontal, horizontalPadding)
             } else {
-                let shape = MediaArtShape.forItems(catalog.items)
+                let shape = MediaArtShape.forItems(catalog.items, landscape: media.landscapePosters)
                 #if !os(tvOS)
                 MobileLibraryShelf(items: catalog.items, shape: shape, onSelect: openHeroItem)
                 #else
@@ -1258,10 +1270,22 @@ struct MediaCatalogsScreen: View {
     }
 
     #if os(tvOS)
-    /// The Library no longer previews the card under the remote: doing so
-    /// fetched every focused title's full record from its server and swapped
-    /// a full-screen backdrop for it, at every press.
-    private func preview(_ item: MediaItem, when focused: Bool) {}
+    /// The title under the remote fills the screen. Not at every press: the
+    /// preview changes once the remote rests on a title, a swipe across a row
+    /// changes nothing on the way, and the title's full record is asked for
+    /// only after that, once, and kept (`TVMediaPreviewState.focus`). The
+    /// neighbours' artwork is fetched ahead (`tvFocusChanged`).
+    private func preview(_ item: MediaItem, when focused: Bool) {
+        tvPreview.focus(item, focused: focused) { item in try? await media.details(of: item) }
+    }
+
+    /// What the screen shows before the remote has rested anywhere: the
+    /// featured title, or the first title in the first shelf.
+    private func showFirstPreview(in shelves: [TVLibraryShelf]) {
+        tvPreview.setInitial(heroItem ?? shelves.first?.items.first(where: {
+            StreamingService.service(for: $0) == nil
+        }))
+    }
 
     private func rotateLibraryPreview() async {
         let candidates = heroItems
@@ -1358,22 +1382,22 @@ struct MediaCatalogsScreen: View {
     private var tvBrowser: some View {
         let shelves = tvShelves
         let index = min(shelfIndex, max(0, shelves.count - 1))
-        let rowShape = shelves.indices.contains(index) ? MediaArtShape.forItems(shelves[index].items) : .poster
-        let blockHeight = shelves.isEmpty ? 0 : tvShelfBlockHeight(for: rowShape)
+        let rowShape = shelves.indices.contains(index) ? MediaArtShape.forItems(shelves[index].items, landscape: media.landscapePosters) : .poster
+        let blockHeight = shelves.isEmpty ? 0
+            : tvShelfBlockHeight(for: rowShape, watching: Self.usesWatchingCards(shelves[index].id))
         return GeometryReader { bounds in
             let heroHeight = max(0, bounds.size.height - blockHeight)
             let compact = heroHeight < 560
             VStack(spacing: 0) {
-                VStack(spacing: compact ? 12 : 24) {
+                VStack(alignment: .leading, spacing: compact ? 12 : 24) {
+                    // Lineup's Library, or one server's own.
+                    TVServerLibrarySwitcher()
                     TVMediaLibraryPreview(item: tvPreview.item, steady: true, compact: compact)
                         .allowsHitTesting(false)
-                    if !heroItems.isEmpty {
-                        heroRow.lineupFocusRegion()
-                    }
                 }
                 .padding(.vertical, 16)
-                .frame(maxWidth: .infinity)
-                .frame(height: heroHeight, alignment: .center)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(height: heroHeight, alignment: .topLeading)
                 .clipped()
                 if !shelves.isEmpty {
                     shelfBlock(shelves[index], index: index, count: shelves.count)
@@ -1384,17 +1408,30 @@ struct MediaCatalogsScreen: View {
                 }
             }
         }
+        // The screen runs up behind the tab bar; what is on it starts below.
+        .padding(.top, tabStripInset)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
         // Behind, as a background: whatever the artwork and the words about
         // it measure, they are drawn in the screen's frame and can never
         // resize it. In the stack, a picture or a block of words taller than
         // the screen made the stack taller, and the whole screen -- shelf,
         // Play and artwork -- jumped as the remote moved between titles.
-        .background { TVMediaLibraryCanvas(preview: tvPreview) }
+        // Behind, as a background: whatever the artwork and the words about
+        // it measure, they are drawn in the screen's frame and can never
+        // resize it. The screen starts under the tab bar
+        // (`TVTabBarState.libraryFullBleed`), so the artwork reaches the top.
+        .background { TVMediaLibraryCanvas(preview: tvPreview).ignoresSafeArea() }
         // Only the artwork may run behind the top navigation. Focusable
         // Library content must retain its top safe area.
         .ignoresSafeArea(.container, edges: [.horizontal, .bottom])
-        .onAppear { tabBar?.reset() }
+        .onAppear {
+            tabBar?.reset()
+            tabBar?.libraryFullBleed = true
+            showFirstPreview(in: shelves)
+        }
+        .onDisappear { tabBar?.libraryFullBleed = false }
+        .onChange(of: heroItems.first?.libraryKey) { _, _ in showFirstPreview(in: tvShelves) }
+        .onChange(of: shelves.first?.items.first?.libraryKey) { _, _ in showFirstPreview(in: tvShelves) }
         .onChange(of: tvFocus) { previous, place in
             if place == .shelfAbove { cameUpFromRow(previous) } else { tvFocusChanged(to: place) }
         }
@@ -1452,7 +1489,7 @@ struct MediaCatalogsScreen: View {
         let shelves = tvShelves
         guard !shelves.isEmpty else { return }
         func fetch(_ shelf: TVLibraryShelf, _ window: ClosedRange<Int>) {
-            let shape = MediaArtShape.forItems(shelf.items)
+            let shape = MediaArtShape.forItems(shelf.items, landscape: media.landscapePosters)
             for slot in window where shelf.items.indices.contains(slot) {
                 let art = MediaItemCard.art(for: shelf.items[slot], shape: shape, in: media)
                 LineupArt.prefetch(art.url, pixels: art.pixels)
@@ -1489,10 +1526,12 @@ struct MediaCatalogsScreen: View {
     /// The row's height: its heading, the tallest card it can hold with that
     /// card's two lines of title, and the last of those resting a few points
     /// above the screen's edge.
-    private func tvShelfBlockHeight(for shape: MediaArtShape) -> CGFloat {
-        let width = cardWidth(shape)
-        let art = width / shape.ratio
-        let caption: CGFloat = 10 + 56
+    private func tvShelfBlockHeight(for shape: MediaArtShape, watching: Bool = false) -> CGFloat {
+        // Continue Watching's and Up Next's cards count their own title and
+        // episode lines in their height.
+        let width = watching ? ContinueWatchingCard.shelfWidth : cardWidth(shape)
+        let art = watching ? ContinueWatchingCard.height(for: width) : width / shape.ratio
+        let caption: CGFloat = watching ? 0 : 10 + 56
         let heading: CGFloat = 34 + 14
         return Self.tvShelfTop + heading + 16 + art + caption + 18
     }
@@ -1547,7 +1586,7 @@ struct MediaCatalogsScreen: View {
 
     @ViewBuilder
     private func shelfBlock(_ shelf: TVLibraryShelf, index: Int, count: Int) -> some View {
-        let shape = MediaArtShape.forItems(shelf.items)
+        let shape = MediaArtShape.forItems(shelf.items, landscape: media.landscapePosters)
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .firstTextBaseline, spacing: 14) {
                 TVShelfTitle(title: shelf.title, symbol: Self.shelfSymbol(shelf.id))
@@ -1563,16 +1602,6 @@ struct MediaCatalogsScreen: View {
                     }
                 }
                 Spacer()
-                // Where this shelf is among them, and that up and down move
-                // through the rest.
-                HStack(spacing: 10) {
-                    Image(systemName: "chevron.up").opacity(index > 0 ? 1 : 0.3)
-                    Text("\(index + 1) of \(count)").font(.interDigits(15, .semibold))
-                    Image(systemName: "chevron.down").opacity(index < count - 1 ? 1 : 0.3)
-                }
-                .font(.system(size: 13, weight: .bold, design: .rounded))
-                .foregroundStyle(LineupStyle.lightPurple.opacity(0.55))
-                .accessibilityHidden(true)
             }
             .id(shelf.id)
             .transition(.opacity.combined(with: .offset(y: shelfStepDown ? 18 : -18)))
@@ -1587,7 +1616,8 @@ struct MediaCatalogsScreen: View {
                         // them and the one the remote is on stays put.
                         ForEach(Array(shelf.items.enumerated()), id: \.offset) { slot, item in
                             tvCard(item, slot: slot, shelf: shelf, shape: shape)
-                                .frame(width: cardWidth(shape))
+                                .frame(width: Self.usesWatchingCards(shelf.id)
+                                       ? ContinueWatchingCard.shelfWidth : cardWidth(shape))
                                 .id(slot)
                         }
                         if let catalog = shelf.catalog {
@@ -1620,9 +1650,16 @@ struct MediaCatalogsScreen: View {
     /// Between the hero's Play and the shelf's heading.
     private static let tvShelfTop: CGFloat = 10
 
+
     private func tvCard(_ item: MediaItem, slot: Int, shelf: TVLibraryShelf, shape: MediaArtShape) -> some View {
         let focused = tvFocus == .card(slot)
-        return MediaItemCard(item: item, shape: shape)
+        return Group {
+            if Self.usesWatchingCards(shelf.id) {
+                ContinueWatchingCard(item: item, width: ContinueWatchingCard.shelfWidth)
+            } else {
+                MediaItemCard(item: item, shape: shape)
+            }
+        }
             // Every card in the row is built, so focus can land on any of
             // them; only those near where the remote is fetch their art.
             .environment(\.lineupArtDeferred, !Self.artWindow(around: column(in: shelf)).contains(slot))
@@ -1876,13 +1913,13 @@ struct MediaCatalogsScreen: View {
             PhoneShelfHeader(title: title, symbol: Self.shelfSymbol(id), divided: false) { EmptyView() }
             #endif
             #if !os(tvOS)
-            let shape = MediaArtShape.forItems(items, shelfID: id)
-            MobileLibraryShelf(items: items, shape: shape, showsResumeProgress: id == LibraryShelfOrder.continueWatching) { item in
+            let shape = MediaArtShape.forItems(items, shelfID: id, landscape: media.landscapePosters)
+            MobileLibraryShelf(items: items, shape: shape, showsResumeProgress: Self.usesWatchingCards(id)) { item in
                 if let page = pageItem(for: item, opensPages: opensPages) { pushed = page }
                 else { heroPlayableItem = item }
             }
             #else
-            let shape = MediaArtShape.forItems(items)
+            let shape = MediaArtShape.forItems(items, landscape: media.landscapePosters)
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(alignment: .top, spacing: itemSpacing) {
                     ForEach(items, id: \.libraryKey) { trackedItem in
@@ -1891,7 +1928,11 @@ struct MediaCatalogsScreen: View {
                                 #if os(tvOS)
                                 TVSelectable(drawsFocusChrome: false, action: { pushed = page },
                                              onFocusChange: { focused in preview(trackedItem, when: focused) }) {
-                                    MediaItemCard(item: trackedItem, shape: shape)
+                                    if Self.usesWatchingCards(id) {
+                                        ContinueWatchingCard(item: trackedItem, width: ContinueWatchingCard.shelfWidth)
+                                    } else {
+                                        MediaItemCard(item: trackedItem, shape: shape)
+                                    }
                                 }
                                 .tvHoldMenu(trackedItem.name, symbol: "play.circle") { media.tvCardChoices(for: trackedItem) }
                                 #else
@@ -1910,7 +1951,7 @@ struct MediaCatalogsScreen: View {
                                 #endif
                             }
                         }
-                        .frame(width: cardWidth(shape))
+                        .frame(width: Self.usesWatchingCards(id) ? ContinueWatchingCard.shelfWidth : cardWidth(shape))
                     }
                 }
                 .padding(.vertical, 8)
@@ -2065,9 +2106,15 @@ struct MediaCatalogsScreen: View {
     }
     // A still is landscape, so the same width that suits a poster would leave it
     // a sliver. Each shape gets the width that reads at its own proportions.
+    /// Continue Watching and Up Next: the wide cards with the title's logo
+    /// and the time left.
+    static func usesWatchingCards(_ id: String?) -> Bool {
+        id == LibraryShelfOrder.continueWatching || id == LibraryShelfOrder.upNext
+    }
+
     private func cardWidth(_ shape: MediaArtShape) -> CGFloat {
         #if os(tvOS)
-        shape == .poster ? 230 : 360
+        shape == .poster ? 200 : 320
         #else
         shape == .poster ? 150 : 232
         #endif
@@ -2159,6 +2206,9 @@ struct TVShelfTitle: View {
 #endif
 
 /// Details use the same dark panels as the updated app presentations.
+/// A detail page's section -- Cast, Similar, Episodes and the rest -- sits
+/// straight on the page's colour, as the Library's rows do. Boxed, each one
+/// was a dark slab over the colour.
 struct PhoneDetailPanel: ViewModifier {
     var bottom: CGFloat = 6
     func body(content: Content) -> some View {
@@ -2167,9 +2217,6 @@ struct PhoneDetailPanel: ViewModifier {
         #else
         content.padding(.bottom, bottom)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(LineupPresentationStyle.card, in: LineupPanelStyle.shape)
-            .overlay(LineupPanelStyle.shape.strokeBorder(LineupPresentationStyle.border, lineWidth: 0.7))
-            .padding(.horizontal, LineupPanelStyle.margin)
         #endif
     }
 }

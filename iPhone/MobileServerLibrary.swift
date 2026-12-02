@@ -141,7 +141,7 @@ private struct MobileServerLibraryContent: View {
         }
         }
         .tint(LineupStyle.text)
-        .background(LineupStyle.background.ignoresSafeArea())
+        .mobileLibraryGround()
         // Everything opened from here, and anything opened from that, is
         // played from this server alone.
         .navigationDestination(item: $pushed) { item in
@@ -663,7 +663,7 @@ struct MobileServerLibraryRowScreen: View {
             }
         }
         .tint(LineupStyle.text)
-        .background(LineupStyle.background.ignoresSafeArea())
+        .mobileLibraryGround()
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .navigationDestination(item: $pushed) { item in

@@ -1447,7 +1447,10 @@ private struct MobileMatchupRow: View, Equatable {
         VStack(spacing: 11) {
             // Top Broadcast Meta Strip
             HStack(spacing: 6) {
-                SportsMark(league: game.league, competition: game.competition, size: 16)
+                SportsMark(league: game.league, competition: game.competition, size: 20)
+                    // A little bigger, drawn into the room the old size took, so the
+                    // card keeps its height.
+                    .padding(.vertical, -2)
                 Text((game.competition?.name ?? game.league.shortName).uppercased())
                     .font(.inter(10, .heavy)).tracking(0.75)
                     .foregroundStyle(Color.white.opacity(0.68))
@@ -1614,15 +1617,7 @@ private struct MobileMatchupRow: View, Equatable {
         .padding(.horizontal, 14).padding(.top, 11).padding(.bottom, 13)
         .background {
             ZStack {
-                shape.fill(Color(red: 0.068, green: 0.072, blue: 0.090).opacity(isFinal ? 0.84 : 0.94))
-                // Signature dual team-color gradient colliding cleanly across the card
-                shape.fill(
-                    LinearGradient(
-                        colors: [awayColor.opacity(isFinal ? 0.16 : 0.30), homeColor.opacity(isFinal ? 0.16 : 0.30)],
-                        startPoint: .leading,
-                        endPoint: .trailing
-                    )
-                )
+                SportsCardWash(away: awayColor, home: homeColor, strength: isFinal ? 0.55 : 1)
                 // Ghosted corner watermark crests reusing the exact cached 38pt crest
                 // scaled up so there is zero extra image decode during scrolling.
                 if !isEvent {
@@ -1641,28 +1636,6 @@ private struct MobileMatchupRow: View, Equatable {
                             }
                         }
                         .allowsHitTesting(false)
-                }
-                // Subtle top glass specular sheen
-                VStack(spacing: 0) {
-                    LinearGradient(colors: [Color.white.opacity(0.08), .clear],
-                                   startPoint: .top, endPoint: .bottom)
-                        .frame(height: 36)
-                    Spacer(minLength: 0)
-                }
-                // Split team-color lower-third accent ribbon
-                VStack(spacing: 0) {
-                    Spacer(minLength: 0)
-                    LinearGradient(
-                        stops: [
-                            .init(color: awayColor.opacity(isFinal ? 0.35 : 0.82), location: 0),
-                            .init(color: awayColor.opacity(isFinal ? 0.25 : 0.62), location: 0.46),
-                            .init(color: homeColor.opacity(isFinal ? 0.25 : 0.62), location: 0.54),
-                            .init(color: homeColor.opacity(isFinal ? 0.35 : 0.82), location: 1)
-                        ],
-                        startPoint: .leading,
-                        endPoint: .trailing
-                    )
-                    .frame(height: 2.5)
                 }
             }
             .clipShape(shape)
@@ -1712,8 +1685,9 @@ private struct MobileMatchupRow: View, Equatable {
                             endRadius: 26
                         )
                     )
+                    // The card's own size: only the crest inside grows.
                     .frame(width: 50, height: 50)
-                TeamBadge(url: logo, fallback: String(name.prefix(3)).uppercased(), size: 38, tight: true)
+                TeamBadge(url: logo, fallback: String(name.prefix(3)).uppercased(), size: 46, tight: true)
             }
 
             HStack(spacing: 3) {

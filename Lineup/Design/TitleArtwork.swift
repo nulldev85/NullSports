@@ -22,6 +22,7 @@ final class LineupTitleArtwork: ObservableObject {
     }()
     @Published private var loaded: Loaded?
     private var generation = UUID()
+    private var keepsFirst = false
 
     static func cacheKey(for item: MediaItem, catalogEnabled: Bool) -> String {
         let raw = item.withMetadata(nil)
@@ -30,6 +31,23 @@ final class LineupTitleArtwork: ObservableObject {
 
     static func ready(for cacheKey: String) -> UIImage? { cached(cacheKey)?.image }
 
+    /// The logo each title first showed with `keepsFirst`, kept for the
+    /// session by title rather than by request: a request's key moves as a
+    /// title's IDs and logo address fill in, and a card then started over
+    /// and changed logo again.
+    private static let settledLogos: NSCache<NSString, UIImage> = {
+        let value = NSCache<NSString, UIImage>()
+        value.countLimit = 160
+        return value
+    }()
+
+    static func settled(for key: String) -> UIImage? { settledLogos.object(forKey: key as NSString) }
+
+    static func settle(_ image: UIImage, for key: String) {
+        guard settledLogos.object(forKey: key as NSString) == nil else { return }
+        settledLogos.setObject(image, forKey: key as NSString)
+    }
+
     private static func cached(_ key: String) -> Cached? {
         guard let value = cache.object(forKey: key as NSString), value.expires > Date() else { return nil }
         return value
@@ -37,12 +55,17 @@ final class LineupTitleArtwork: ObservableObject {
 
     func image(for key: String) -> UIImage? { loaded?.key == key ? loaded?.image : nil }
 
-    func load(key: String, pixels: Int, server: URL?, cacheKey: String? = nil,
+    /// - Parameter keepsFirst: once a logo is showing, it stays for as long
+    ///   as the view does, rather than giving way to a better source's that
+    ///   arrives later -- a row scrolled past, where a logo changing under
+    ///   the finger looks broken. The better one is still kept for next time.
+    func load(key: String, pixels: Int, server: URL?, cacheKey: String? = nil, keepsFirst: Bool = false,
               fanart: @escaping @MainActor () async -> URL?,
               tmdb: @escaping @MainActor () async -> URL?,
               fetch: @escaping @MainActor (URL, Int) async -> UIImage? = LineupArt.load) async {
         guard !Task.isCancelled else { return }
         let token = UUID(); generation = token
+        self.keepsFirst = keepsFirst
         if let cacheKey, let held = Self.cached(cacheKey) {
             let rank = held.rank == 0 && held.url != server ? Int.max : held.rank
             loaded = Loaded(key: key, image: held.image, rank: rank)
@@ -70,7 +93,10 @@ final class LineupTitleArtwork: ObservableObject {
     }
 
     private func publish(_ image: UIImage, key: String, rank: Int, url: URL, cacheKey: String?) {
-        loaded = Loaded(key: key, image: image, rank: rank)
+        // Shown already and kept: the better logo goes to the cache only.
+        if !(keepsFirst && loaded?.key == key) {
+            loaded = Loaded(key: key, image: image, rank: rank)
+        }
         guard let cacheKey, Self.cached(cacheKey).map({ rank <= $0.rank }) ?? true else { return }
         let cost = (image.cgImage?.bytesPerRow ?? 0) * (image.cgImage?.height ?? 0)
         Self.cache.setObject(Cached(image: image, rank: rank, url: url), forKey: cacheKey as NSString, cost: cost)
@@ -84,13 +110,29 @@ struct LineupTitleLogo<Fallback: View>: View {
     let width: CGFloat
     let height: CGFloat
     var alignment: Alignment = .leading
+    /// Until there is a logo, takes only the room its fallback needs rather
+    /// than the logo's height -- a player's title line, say, which the logo
+    /// replaces when there is one.
+    var collapsesWhenMissing = false
+    /// The soft shadow that lifts a logo off a picture. A card that already
+    /// darkens behind its logo turns it off: redrawn for every card in a
+    /// row being scrolled, it is what made the row stutter.
+    var shadowed = true
+    /// See `LineupTitleArtwork.load(keepsFirst:)`.
+    var keepsFirst = false
+    /// What the kept logo is kept under: a card's own entry, so it holds even
+    /// when the title it shows moves from an episode to its show.
+    var keepKey: String? = nil
     @ViewBuilder var fallback: () -> Fallback
     @StateObject private var artwork = LineupTitleArtwork()
 
     init(item: MediaItem, width: CGFloat, height: CGFloat, alignment: Alignment = .leading,
-         @ViewBuilder fallback: @escaping () -> Fallback) {
+         collapsesWhenMissing: Bool = false, shadowed: Bool = true, keepsFirst: Bool = false,
+         keepKey: String? = nil, @ViewBuilder fallback: @escaping () -> Fallback) {
         self.item = item; self.width = width; self.height = height
-        self.alignment = alignment; self.fallback = fallback
+        self.alignment = alignment; self.collapsesWhenMissing = collapsesWhenMissing
+        self.shadowed = shadowed; self.keepsFirst = keepsFirst; self.keepKey = keepKey
+        self.fallback = fallback
     }
 
     private var cacheKey: String { LineupTitleArtwork.cacheKey(for: item, catalogEnabled: media.fanartEnabled) }
@@ -101,22 +143,27 @@ struct LineupTitleLogo<Fallback: View>: View {
     }
 
     var body: some View {
-        let image = artwork.image(for: requestID) ?? LineupTitleArtwork.ready(for: cacheKey)
+        let found = artwork.image(for: requestID) ?? LineupTitleArtwork.ready(for: cacheKey)
             ?? LineupArt.ready(media.logoURL(for: item), pixels: LineupTitleArtwork.pixels)
+        // Once a logo has shown, it is the one: no second change.
+        let image = keepsFirst ? (LineupTitleArtwork.settled(for: keepKey ?? cacheKey) ?? found) : found
         ZStack(alignment: alignment) {
             fallback().opacity(image == nil ? 1 : 0)
             if let image {
                 Image(uiImage: image).resizable().scaledToFit().frame(width: width, height: height, alignment: alignment)
-                    .shadow(color: .black.opacity(0.65), radius: 8, y: 3)
+                    .shadow(color: .black.opacity(shadowed ? 0.65 : 0), radius: shadowed ? 8 : 0, y: shadowed ? 3 : 0)
                     .id(ObjectIdentifier(image)).transition(.opacity)
             }
-        }.frame(width: width, height: height, alignment: alignment)
+        }.frame(width: width, height: collapsesWhenMissing && image == nil ? nil : height, alignment: alignment)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: image.map { ObjectIdentifier($0) })
+        .onChange(of: image.map { ObjectIdentifier($0) }, initial: true) {
+            if keepsFirst, let image { LineupTitleArtwork.settle(image, for: keepKey ?? cacheKey) }
+        }
         .accessibilityElement(children: .ignore).accessibilityLabel(item.name)
         .task(id: requestID) {
             let subject = item, enabled = media.fanartEnabled
             await artwork.load(key: requestID, pixels: LineupTitleArtwork.pixels,
-                server: media.logoURL(for: subject), cacheKey: cacheKey,
+                server: media.logoURL(for: subject), cacheKey: cacheKey, keepsFirst: keepsFirst,
                 fanart: { enabled ? await media.fastFanartLogo(for: subject) : nil },
                 tmdb: { enabled ? await media.tmdbTitleLogo(for: subject) : nil })
         }

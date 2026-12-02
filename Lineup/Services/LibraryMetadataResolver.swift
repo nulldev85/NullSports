@@ -100,6 +100,7 @@ actor LibraryMetadataResolver {
     private let cacheURL: URL?
     private let titleLogoCache: TitleLogoURLCache
     private var titleLogoLoads: [String: Task<URL?, Never>] = [:]
+    private var textlessPosterLoads: [String: Task<URL?, Never>] = [:]
     private var restored = false
     private var cache: [String: Entry] = [:]
     private var inFlight: [String: Task<LibraryMetadata?, Never>] = [:]
@@ -232,6 +233,34 @@ actor LibraryMetadataResolver {
         guard let logo = TMDBTitleLogoPolicy.logo(data, expectedID: numericID) else { return nil }
         await titleLogoCache.remember(logo, for: logoKey)
         return logo
+    }
+
+    /// The title's textless key art, for the iPhone Library's hero. The same
+    /// images request as the TMDB logo, so it shares that response's cache,
+    /// and the URL is kept across launches like a logo's.
+    func textlessPoster(for item: MediaItem) async -> URL? {
+        guard ["Movie", "Series"].contains(item.type), credentials.contains(.tmdb) else { return nil }
+        let key = "tmdb-poster|" + LibraryMetadataIdentity.requestKey(item, source: .tmdb)
+        if let task = textlessPosterLoads[key] { return await task.value }
+        let task = Task { await self.resolveTextlessPoster(for: item, key: key) }
+        textlessPosterLoads[key] = task
+        let result = await task.value
+        textlessPosterLoads[key] = nil
+        return result
+    }
+
+    private func resolveTextlessPoster(for item: MediaItem, key: String) async -> URL? {
+        if let remembered = await titleLogoCache.logo(for: key) { return remembered }
+        let resolvedID: String?
+        do { resolvedID = try await tmdbID(item) }
+        catch { return nil }
+        guard let resolvedID, let numericID = Int(resolvedID), numericID > 0 else { return nil }
+        let kind = item.isSeries ? "tv" : "movie"
+        guard let data = try? await tmdbCatalogData("\(kind)/\(numericID)/images",
+            query: ["include_image_language": "en-US,null"], lifetime: 86_400),
+              let poster = TMDBTextlessPosterPolicy.poster(data, expectedID: numericID) else { return nil }
+        await titleLogoCache.remember(poster, for: key)
+        return poster
     }
 
     /// On-demand display data. Credits are tied to a verified external title ID

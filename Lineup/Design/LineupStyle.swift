@@ -1234,3 +1234,27 @@ struct LineupGroupHeading: ViewModifier {
         #endif
     }
 }
+
+/// A game card's ground: near-black, each team's colour glowing in from its
+/// own side and falling away toward the middle and the foot, so the crests
+/// and the score sit on dark. One look for every game card, phone and TV.
+struct SportsCardWash: View {
+    let away: Color
+    let home: Color
+    /// Below 1 for a game that's over, above it for a card under the remote.
+    var strength: Double = 1
+
+    var body: some View {
+        ZStack {
+            Color(red: 0.035, green: 0.037, blue: 0.047)
+            LinearGradient(stops: [
+                .init(color: away.opacity(0.50 * strength), location: 0),
+                .init(color: away.opacity(0.16 * strength), location: 0.30),
+                .init(color: .clear, location: 0.50),
+                .init(color: home.opacity(0.16 * strength), location: 0.70),
+                .init(color: home.opacity(0.50 * strength), location: 1)
+            ], startPoint: .leading, endPoint: .trailing)
+            LinearGradient(colors: [.clear, .black.opacity(0.42)], startPoint: .center, endPoint: .bottom)
+        }
+    }
+}

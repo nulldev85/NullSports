@@ -84,6 +84,7 @@ enum MobileFanartPolicy {
 private struct TMDBImageResponse: Decodable {
     let id: Int
     let logos: [TMDBLogoImage]?
+    let posters: [TMDBLogoImage]?
 }
 
 private struct TMDBLogoImage: Decodable {
@@ -93,6 +94,32 @@ private struct TMDBLogoImage: Decodable {
     let height: Int?
     let vote_average: Double?
     let vote_count: Int?
+}
+
+/// A title's key art with no words on it: TMDB's posters filed under no
+/// language. The iPhone Library's hero draws it tall behind the title's own
+/// logo, where a wide backdrop runs out of picture a third of the way down.
+enum TMDBTextlessPosterPolicy {
+    static func poster(_ data: Data, expectedID: Int) -> URL? {
+        guard data.count <= 2_000_000,
+              let response = try? JSONDecoder().decode(TMDBImageResponse.self, from: data),
+              response.id == expectedID else { return nil }
+        let candidates = (response.posters ?? []).compactMap { image -> (URL, Double, Int)? in
+            // Words on it -- any language -- would sit under the logo.
+            guard image.iso_639_1 == nil, let path = image.file_path,
+                  let width = image.width, let height = image.height,
+                  (500...8000).contains(width), height > width, height <= 12_000,
+                  let url = TMDBTitleLogoPolicy.imageURL(path) else { return nil }
+            let rating = image.vote_average.flatMap { $0.isFinite ? $0 : nil } ?? 0
+            let votes = min(1_000_000, max(0, image.vote_count ?? 0))
+            return (url, rating, votes)
+        }
+        return candidates.sorted {
+            if $0.1 != $1.1 { return $0.1 > $1.1 }
+            if $0.2 != $1.2 { return $0.2 > $1.2 }
+            return $0.0.absoluteString < $1.0.absoluteString
+        }.first?.0
+    }
 }
 
 enum TMDBTitleLogoPolicy {

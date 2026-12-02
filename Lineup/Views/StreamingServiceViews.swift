@@ -416,7 +416,7 @@ struct StreamingServiceScreen: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(LineupStyle.background.ignoresSafeArea())
+        .libraryPageGround()
         .foregroundStyle(LineupStyle.lightPurple)
         .onAppear {
             // A service with only shows opens on its shows.
@@ -596,7 +596,7 @@ struct StreamingServicesScreen: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(LineupStyle.background.ignoresSafeArea())
+        .libraryPageGround()
         .foregroundStyle(LineupStyle.lightPurple)
         .navigationDestination(item: $pushed) { item in MediaBrowseDestination(item: item) }
         #if !os(tvOS)

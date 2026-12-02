@@ -328,7 +328,7 @@ enum MobileFeaturedGamePicker {
 
 /// Stadium Glass marquee hero card at the top of the Sports tab (both live
 /// spotlight and upcoming headliner) with dual team-color stadium wash,
-/// ghosted corner crests, monumental scoreboard, and split bottom ribbon.
+/// ghosted corner crests and monumental scoreboard on a dark team-colour wash.
 struct MobileFeaturedGameHero: View {
     let game: SportsGame
     var awayFollowed = false
@@ -356,7 +356,10 @@ struct MobileFeaturedGameHero: View {
         VStack(spacing: 14) {
             // Top Broadcast Header
             HStack(spacing: 7) {
-                SportsMark(league: game.league, competition: game.competition, size: 18)
+                SportsMark(league: game.league, competition: game.competition, size: 22)
+                    // A little bigger, drawn into the room the old size took, so the
+                    // card keeps its height.
+                    .padding(.vertical, -2)
                 Text((game.competition?.name ?? game.league.shortName).uppercased())
                     .font(.inter(10.5, .heavy)).tracking(0.85)
                     .foregroundStyle(Color.white.opacity(0.82))
@@ -532,15 +535,7 @@ struct MobileFeaturedGameHero: View {
         .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 15)
         .background {
             ZStack {
-                shape.fill(Color(red: 0.06, green: 0.065, blue: 0.085))
-                // Signature dual team-color gradient colliding smoothly across the card
-                shape.fill(
-                    LinearGradient(
-                        colors: [awayColor.opacity(0.38), homeColor.opacity(0.38)],
-                        startPoint: .leading,
-                        endPoint: .trailing
-                    )
-                )
+                SportsCardWash(away: awayColor, home: homeColor)
                 // Ghosted corner watermark crests (strictly clipped inside Color.clear.overlay)
                 if !game.isEvent {
                     Color.clear
@@ -556,28 +551,6 @@ struct MobileFeaturedGameHero: View {
                             }
                         }
                         .allowsHitTesting(false)
-                }
-                // Stadium overhead floodlight sheen
-                VStack(spacing: 0) {
-                    LinearGradient(colors: [Color.white.opacity(0.11), .clear],
-                                   startPoint: .top, endPoint: .bottom)
-                        .frame(height: 62)
-                    Spacer(minLength: 0)
-                }
-                // Split team-color lower-third broadcast ribbon
-                VStack(spacing: 0) {
-                    Spacer(minLength: 0)
-                    LinearGradient(
-                        stops: [
-                            .init(color: awayColor.opacity(0.92), location: 0),
-                            .init(color: awayColor.opacity(0.75), location: 0.46),
-                            .init(color: homeColor.opacity(0.75), location: 0.54),
-                            .init(color: homeColor.opacity(0.92), location: 1)
-                        ],
-                        startPoint: .leading,
-                        endPoint: .trailing
-                    )
-                    .frame(height: 3)
                 }
             }
             .clipShape(shape)
@@ -608,8 +581,9 @@ struct MobileFeaturedGameHero: View {
                             endRadius: 32
                         )
                     )
+                    // The card's own size: only the crest inside grows.
                     .frame(width: 64, height: 64)
-                TeamBadge(url: logo, fallback: String(name.prefix(3)).uppercased(), size: 48, tight: true)
+                TeamBadge(url: logo, fallback: String(name.prefix(3)).uppercased(), size: 56, tight: true)
             }
             HStack(spacing: 3) {
                 mobileRankedName(name, rank: rank, size: 13.5)

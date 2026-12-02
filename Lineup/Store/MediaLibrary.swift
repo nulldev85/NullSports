@@ -174,6 +174,17 @@ final class MediaLibrary {
         }
     }
     static let serverPostersKey = "Lineup.library.serverPosters.v1"
+    /// The Library's shelves of films and shows drawn as wide landscape cards
+    /// -- each title's landscape art, else its backdrop under its logo --
+    /// instead of portrait posters.
+    @ObservationIgnored private var _landscapePosters: Bool = false
+    var landscapePosters: Bool {
+        get { access(keyPath: \.landscapePosters); return _landscapePosters }
+        set {
+            withMutation(keyPath: \.landscapePosters) { _landscapePosters = newValue }
+            defaults.set(newValue, forKey: "Lineup.library.landscapePosters.v1")
+        }
+    }
     @ObservationIgnored private var _betterPostersTemplate: String = MobileBetterPosters.defaultTemplate
     var betterPostersTemplate: String {
         get { access(keyPath: \.betterPostersTemplate); return _betterPostersTemplate }
@@ -572,6 +583,7 @@ final class MediaLibrary {
         _fanartEnabled = defaults.object(forKey: "Lineup.library.fanart.v1") as? Bool ?? true
         _betterPostersEnabled = defaults.bool(forKey: "Lineup.library.betterPosters.v1")
         _serverPostersEnabled = defaults.object(forKey: Self.serverPostersKey) as? Bool ?? true
+        _landscapePosters = defaults.bool(forKey: "Lineup.library.landscapePosters.v1")
         if let template = defaults.string(forKey: "Lineup.library.betterPostersTemplate.v1"), MobileBetterPosters.validTemplate(template) {
             _betterPostersTemplate = template
         }
@@ -1537,6 +1549,11 @@ final class MediaLibrary {
 
     func tmdbTitleLogo(for item: MediaItem) async -> URL? {
         await metadataResolver.titleLogo(for: item)
+    }
+
+    /// The title's key art without words, for the iPhone Library's hero.
+    func textlessPoster(for item: MediaItem) async -> URL? {
+        await metadataResolver.textlessPoster(for: displayItem(item))
     }
 
     func castCredits(for item: MediaItem) async -> [LibraryCastMember] {
@@ -4127,6 +4144,48 @@ final class MediaLibrary {
         if let backdrop = item.backdropURL { return LineupArt.resolvedURL(backdrop) }
         guard item.hasBackdrop, let profile = profile(for: item) else { return nil }
         return try? client(for: profile).artworkURL(for: item, type: "backdrop", maxWidth: width)
+    }
+
+    /// A title's landscape art: the server's Thumb image, custom key art that
+    /// usually carries the title on it -- for an episode, its show's. Nil when
+    /// the server has none, and the backdrop serves instead.
+    func landscapeURL(for item: MediaItem, width: Int = 1280) -> URL? {
+        let item = displayItem(item)
+        guard let profile = profile(for: item) else { return nil }
+        if item.type == "Episode" {
+            guard let series = series(of: item) else { return nil }
+            guard item.seriesThumbImageTag != nil || seriesLandscapes[series.libraryKey] == true else { return nil }
+            return try? client(for: profile).artworkURL(for: series, type: "thumb", maxWidth: width)
+        }
+        guard item.imageTags?["Thumb"] != nil else { return nil }
+        return try? client(for: profile).artworkURL(for: item, type: "thumb", maxWidth: width)
+    }
+
+    /// Whether an episode's show has landscape art, asked of the server once
+    /// for an episode that didn't say -- an Up Next entry saved before Lineup
+    /// read landscape art, which a resume list's fresh entry always says.
+    /// Absent until known.
+    private(set) var seriesLandscapes: [String: Bool] = [:]
+    @ObservationIgnored private var seriesLandscapeLookups: Set<String> = []
+
+    /// Nil while it isn't known yet whether the episode's show has landscape
+    /// art, so a card can wait rather than show one picture and then another.
+    func knowsLandscape(for episode: MediaItem) -> Bool {
+        let episode = displayItem(episode)
+        guard episode.type == "Episode", episode.seriesThumbImageTag == nil,
+              let series = series(of: episode) else { return true }
+        return seriesLandscapes[series.libraryKey] != nil
+    }
+
+    func resolveLandscape(for episode: MediaItem) async {
+        let episode = displayItem(episode)
+        guard episode.type == "Episode", episode.seriesThumbImageTag == nil,
+              let series = series(of: episode) else { return }
+        let key = series.libraryKey
+        guard seriesLandscapes[key] == nil, seriesLandscapeLookups.insert(key).inserted else { return }
+        defer { seriesLandscapeLookups.remove(key) }
+        let whole = try? await details(of: series)
+        seriesLandscapes[key] = whole?.imageTags?["Thumb"] != nil
     }
 
     func logoURL(for item: MediaItem, width: Int = 800) -> URL? {

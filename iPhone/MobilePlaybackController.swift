@@ -1604,9 +1604,12 @@ final class MobilePlaybackController: ObservableObject {
         return subtitlePreferences.language.isEmpty ? [] : [subtitlePreferences.language]
     }
 
+    /// The show's kept sound, else the language chosen in Settings, else
+    /// English where there is a choice.
     private var preferredAudioLanguages: [String] {
         let kept = isLive ? nil : showTracks?.audio?.language
-        return (kept.map { [$0] } ?? []) + ["en", "eng"]
+        let chosen = isLive ? [] : PlaybackAudioPreference.codes(PlaybackAudioPreference.language(defaults))
+        return (kept.map { [$0] } ?? chosen) + ["en", "eng"]
     }
 
     func selectAudioTrack(_ track: MobileTrackOption) {

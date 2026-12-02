@@ -101,8 +101,8 @@ struct LiveLeagueFilter: View {
     }
 }
 
-/// A chip's face. Focus fills it cleanly with a bright rim matching the rest
-/// of tvOS's frosted controls.
+/// A chip's face. Under the remote it looks as a tab does in the tab bar:
+/// a light glass capsule with a white edge, its text and symbol kept.
 struct LiveChipLabel: View {
     @Environment(\.lineupTVSelectableFocused) private var focused
     let symbol: String
@@ -117,24 +117,23 @@ struct LiveChipLabel: View {
             } else {
                 Image(systemName: symbol)
                     .font(.system(size: 16, weight: .bold, design: .rounded))
-                    .foregroundStyle(focused ? Color.black : LineupStyle.highlight)
+                    .foregroundStyle(LineupStyle.highlight)
                     .frame(width: 32, height: 32)
-                    .background(focused ? Color.black.opacity(0.10) : LineupStyle.highlight.opacity(0.18),
-                                in: Circle())
+                    .background(LineupStyle.highlight.opacity(0.18), in: Circle())
             }
             Text(title)
                 .font(.inter(20, .bold))
-                .foregroundStyle(focused ? Color.black : Color.white.opacity(0.92))
+                .foregroundStyle(Color.white.opacity(focused ? 0.98 : 0.92))
                 .lineLimit(1)
             if let trailing {
                 Image(systemName: trailing)
                     .font(.system(size: 14, weight: .bold, design: .rounded))
-                    .foregroundStyle(focused ? Color.black.opacity(0.70) : Color.white.opacity(0.60))
+                    .foregroundStyle(Color.white.opacity(focused ? 0.85 : 0.60))
             }
         }
         .padding(.leading, league == nil ? 10 : 18).padding(.trailing, 20).frame(height: 52)
-        .background(focused ? Color.white : LineupPanelStyle.fill, in: Capsule())
-        .overlay(Capsule().strokeBorder(focused ? Color.clear : Color.white.opacity(0.12), lineWidth: 1))
+        .background(focused ? Color.white.opacity(0.20) : LineupPanelStyle.fill, in: Capsule())
+        .overlay(Capsule().strokeBorder(Color.white.opacity(focused ? 0.50 : 0.12), lineWidth: focused ? 1.5 : 1))
         .lineupShadow(.lifted, on: focused)
         .animation(.spring(response: 0.22, dampingFraction: 0.8), value: focused)
     }

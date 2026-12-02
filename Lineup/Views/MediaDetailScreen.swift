@@ -106,7 +106,14 @@ struct MediaDetailScreen: View {
             detailContent
             #endif
         }
+        #if os(tvOS)
         .background(detailGround.ignoresSafeArea())
+        #else
+        // In the Library tab, the colour of this title's artwork, for this
+        // page and every page opened from it.
+        .mobileLibraryGround()
+        .mobileLibraryTint(from: heroURL, title: item.libraryKey)
+        #endif
         .foregroundStyle(detailText)
         #if !os(tvOS)
         .overlayPreferenceValue(MediaSeasonMenuAnchor.self) { anchor in
@@ -438,8 +445,23 @@ struct MediaDetailScreen: View {
             #if os(tvOS)
             .clipped()
             #else
+            // The picture itself fades away into the page's colour behind
+            // it: one layer of colour, so there is never a seam.
+            // Over the lower half, eased, so it reads as the picture
+            // dissolving rather than a band where it stops.
+            .mask {
+                LinearGradient(stops: [
+                    .init(color: .black, location: 0.45),
+                    .init(color: .black.opacity(0.8), location: 0.58),
+                    .init(color: .black.opacity(0.5), location: 0.7),
+                    .init(color: .black.opacity(0.22), location: 0.82),
+                    .init(color: .black.opacity(0.06), location: 0.92),
+                    .init(color: .clear, location: 1)
+                ], startPoint: .top, endPoint: .bottom)
+            }
             .mobileLibraryArtworkZoom()
             #endif
+            #if os(tvOS)
             // The art has to end somewhere, and a hard edge across the screen
             // reads as a seam. It fades into the page instead -- over a long
             // way, and through a middle stop, because a two-stop fade over a
@@ -452,6 +474,7 @@ struct MediaDetailScreen: View {
                 ], startPoint: .top, endPoint: .bottom)
                     .frame(height: fadeHeight)
             }
+            #endif
             #if os(tvOS)
             // Focus needs a home at the top of the scroll view. Otherwise
             // tvOS chooses Play below the hero and scrolls the whole page on
@@ -691,7 +714,7 @@ struct MediaDetailScreen: View {
             #if os(tvOS)
             seasonHeading.padding(.horizontal, horizontalPadding).lineupFocusRegion()
             #else
-            PhoneShelfHeader(title: selectedSeason?.name ?? "Episodes", symbol: "list.number") {
+            PhoneShelfHeader(title: selectedSeason?.name ?? "Episodes", symbol: "list.number", divided: false) {
                 HStack(spacing: 12) {
                     if let server = media.siloServer(of: subject),
                        let cap = siloDownloads.capability(for: server.profile.id),
@@ -991,7 +1014,8 @@ struct MediaDetailScreen: View {
         TVShelfTitle(title: title, symbol: symbol)
             .padding(.horizontal, horizontalPadding)
         #else
-        PhoneShelfHeader(title: title, symbol: symbol) { EmptyView() }
+        // The Library's own header: no box, so no hairline under it either.
+        PhoneShelfHeader(title: title, symbol: symbol, divided: false) { EmptyView() }
         #endif
     }
 

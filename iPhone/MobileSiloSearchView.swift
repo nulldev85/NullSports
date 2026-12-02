@@ -79,7 +79,7 @@ struct MobileSiloSearchScreen: View {
         }
         .scrollDismissesKeyboard(.interactively)
         .scrollIndicators(.hidden)
-        .background(LineupStyle.background.ignoresSafeArea())
+        .mobileLibraryGround()
         .navigationTitle("Search \(profile.name)")
         .navigationBarTitleDisplayMode(.inline)
         .navigationDestination(item: $pushedItem) { item in

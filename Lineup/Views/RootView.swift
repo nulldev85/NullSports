@@ -116,6 +116,12 @@ final class TVTabBarState {
     /// Incremented whenever focus leaves the Settings tab downward so Settings
     /// lands on its left category sidebar instead of the sub-settings column.
     var focusSettingsSidebar = 0
+    /// The Library's shelves are showing, their artwork filling the screen:
+    /// the Library's screen then starts at the top of the screen, under the
+    /// tab bar, so the artwork reaches the top. Its artwork stopped under the
+    /// tab bar otherwise -- the navigation it sits in cuts off anything above
+    /// its own frame.
+    var libraryFullBleed = false
     @ObservationIgnored private var pagesOpen: Set<UUID> = []
 
     func pageAppeared(_ id: UUID) { pagesOpen.insert(id); sync() }
@@ -145,6 +151,19 @@ extension EnvironmentValues {
     var tvTabBar: TVTabBarState? {
         get { self[TVTabBarStateKey.self] }
         set { self[TVTabBarStateKey.self] = newValue }
+    }
+}
+
+/// How far below the top of its screen a tab's content starts, when its
+/// screen runs up behind the tab bar.
+private struct TVTabStripInsetKey: EnvironmentKey {
+    static let defaultValue: CGFloat = 0
+}
+
+extension EnvironmentValues {
+    var tvTabStripInset: CGFloat {
+        get { self[TVTabStripInsetKey.self] }
+        set { self[TVTabStripInsetKey.self] = newValue }
     }
 }
 
@@ -283,6 +302,8 @@ struct MainView: View {
     /// view kept them, so coming back to one finds it as it was left.
     @State private var opened: Set<Int>
     @FocusState private var tabFocus: Int?
+    /// The tab bar's height, for the Library's screen to run up behind it.
+    @State private var stripHeight: CGFloat = 0
     /// When the remote last left the tabs. Not observed: nothing is drawn
     /// from it.
     @State private var tabsLeft = TVTabsLeft()
@@ -317,6 +338,10 @@ struct MainView: View {
             if !tabBar.hidden {
                 TVTabStrip(tabs: Self.tabs, selection: selectedTab, focus: $tabFocus) { selectedTab = $0 }
                     .transition(.move(edge: .top).combined(with: .opacity))
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { stripHeight = $0 }
+                    // Over the tab screens: the Library's runs up behind the
+                    // tabs, and must not be drawn over them.
+                    .zIndex(1)
             }
             ZStack {
                 ForEach(Self.tabs) { tab in
@@ -454,6 +479,8 @@ struct MainView: View {
         }
     }
 
+    private var libraryUnderTabs: Bool { tabBar.libraryFullBleed && !tabBar.hidden }
+
     @ViewBuilder
     private func page(_ tag: Int) -> some View {
         switch tag {
@@ -472,6 +499,10 @@ struct MainView: View {
                 .environment(\.tvTabIsActive, selectedTab == 2)
                 .environment(\.tvPlaybackPlace, .library)
                 .lineupAccentScope(accent)
+                // Up under the tab bar while its shelves' artwork fills the
+                // screen, told how far down to start its own content.
+                .padding(.top, libraryUnderTabs ? -stripHeight : 0)
+                .environment(\.tvTabStripInset, libraryUnderTabs ? stripHeight : 0)
         case 4:
             // Everything at once -- the Library, live TV, the guide and VOD --
             // each result saying which of the other tabs it lives in.

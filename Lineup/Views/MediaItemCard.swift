@@ -371,7 +371,10 @@ enum MediaArtShape {
         return title
     }
 
-    static func forItems<C: Collection>(_ items: C, shelfID: String? = nil) -> MediaArtShape where C.Element == MediaItem {
+    /// - Parameter landscape: the Library's Landscape Posters setting: a
+    ///   row of films and shows is drawn wide instead of as posters.
+    static func forItems<C: Collection>(_ items: C, shelfID: String? = nil,
+                                        landscape: Bool = false) -> MediaArtShape where C.Element == MediaItem {
         if shelfID == LibraryShelfOrder.continueWatching { return .poster }
         if items.isEmpty { return .poster }
         if items.allSatisfy(\.isAudiobook) { return .square }
@@ -381,6 +384,7 @@ enum MediaArtShape {
         if items.allSatisfy({ !$0.isPlayable && !$0.hasDetailPage && ($0.primaryImageAspectRatio ?? 0) > 1.2 }) {
             return .still
         }
+        if landscape, items.allSatisfy({ ["Movie", "Series"].contains($0.type) }) { return .still }
         return items.contains(where: { $0.type != "Episode" }) ? .poster : .still
     }
 }
@@ -597,7 +601,12 @@ struct MediaItemCard: View {
                 MobileRatedPoster(url: shape.isPoster ? media.betterPosterURL(for: item) : nil,
                                   fallback: art.url,
                                   secondaryFallback: media.fallbackPosterURL(for: item),
-                                  pixels: art.pixels) { loaded, isLoading in
+                                  pixels: art.pixels,
+                                  // Set once: the poster this card first
+                                  // shows is the one it keeps.
+                                  settleKey: [originalItem.libraryKey, "\(shape)", "\(art.pixels)",
+                                              "\(media.betterPostersEnabled)", media.betterPostersTemplate,
+                                              "\(media.serverPostersEnabled)"].joined(separator: "|")) { loaded, isLoading in
                     if let image = loaded {
                         image.resizable().scaledToFill()
                     } else {
@@ -607,8 +616,27 @@ struct MediaItemCard: View {
                     }
                 }
                 #endif
+                // A wide film or show on its backdrop: its logo, low left,
+                // over a soft shade, as landscape art carries its title.
+                if Self.drawsLandscapeLogo(item, shape: shape, in: media) {
+                    LinearGradient(colors: [.clear, .black.opacity(0.6)], startPoint: .center, endPoint: .bottom)
+                    LineupTitleLogo(item: item, width: landscapeLogoSize.width, height: landscapeLogoSize.height,
+                                    alignment: .bottomLeading, shadowed: false, keepsFirst: true,
+                                    keepKey: "landscape|" + originalItem.libraryKey) { EmptyView() }
+                        .padding(landscapeLogoSize.inset)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                        .allowsHitTesting(false)
+                }
             }
         }
+    }
+
+    private var landscapeLogoSize: (width: CGFloat, height: CGFloat, inset: CGFloat) {
+        #if os(tvOS)
+        (170, 52, 16)
+        #else
+        (112, 34, 10)
+        #endif
     }
 
 
@@ -639,7 +667,9 @@ struct MediaItemCard: View {
                     scale: CGFloat = UITraitCollection.current.displayScale) -> (url: URL?, pixels: Int) {
         let size = MobileLibraryArtworkSize(width: artWidth(shape), ratio: shape.ratio, scale: scale)
         let url: URL?
-        if shape.isPoster, item.type == "Episode" {
+        if let wide = landscapeArt(for: item, shape: shape, width: size.width, in: media) {
+            url = wide
+        } else if shape.isPoster, item.type == "Episode" {
             url = media.seriesPosterURL(for: item, width: size.width)
                 ?? media.series(of: item).flatMap { media.imageURL(for: $0, width: size.width) }
                 ?? media.imageURL(for: item, width: size.width)
@@ -658,6 +688,20 @@ struct MediaItemCard: View {
         #endif
     }
 
+    /// A film or show drawn wide (Landscape Posters): its landscape art, else
+    /// its backdrop -- never its portrait poster cut down to its middle.
+    @MainActor private static func landscapeArt(for item: MediaItem, shape: MediaArtShape, width: Int,
+                                                in media: MediaLibrary) -> URL? {
+        guard shape == .still, ["Movie", "Series"].contains(item.type) else { return nil }
+        return media.landscapeURL(for: item, width: width) ?? media.backdropURL(for: item, width: width)
+    }
+
+    /// A wide film or show on its backdrop, which -- unlike landscape art --
+    /// carries no title: the title's logo goes over it.
+    @MainActor static func drawsLandscapeLogo(_ item: MediaItem, shape: MediaArtShape, in media: MediaLibrary) -> Bool {
+        shape == .still && ["Movie", "Series"].contains(item.type) && media.landscapeURL(for: item) == nil
+    }
+
     private static func artWidth(_ shape: MediaArtShape) -> CGFloat {
         #if os(tvOS)
         shape == .poster ? 310 : 460
@@ -668,6 +712,7 @@ struct MediaItemCard: View {
 
     private static func artworkURL(for item: MediaItem, shape: MediaArtShape, in media: MediaLibrary) -> URL? {
         let width = Int(artWidth(shape))
+        if let wide = landscapeArt(for: item, shape: shape, width: width, in: media) { return wide }
         if shape.isPoster, item.type == "Episode" {
             return media.seriesPosterURL(for: item, width: width)
                 ?? media.series(of: item).flatMap { media.imageURL(for: $0, width: width) }
@@ -858,5 +903,211 @@ struct MediaProgressTrack: View {
             }
             .frame(height: thickness)
         }
+    }
+}
+
+/// A Continue Watching card: the title's wide picture fading to black, a red
+/// bar for how far in, and the title's logo beside how long is left. An
+/// episode shows its show's picture and logo, with its number by the time.
+struct ContinueWatchingCard: View {
+    @Environment(MediaLibrary.self) private var media
+    #if os(tvOS)
+    @Environment(\.lineupTVSelectableFocused) private var focused
+    #endif
+    let item: MediaItem
+    let width: CGFloat
+
+    #if os(tvOS)
+    /// About two posters wide, and a little shorter than one: the same
+    /// footprint as the posters around it, turned landscape.
+    static let shelfWidth: CGFloat = 380
+    private static let radius: CGFloat = 18
+    private static let inset: CGFloat = 16
+    private static let barHeight: CGFloat = 6
+    private static let textSize: CGFloat = 19
+    private static let titleSize: CGFloat = 22
+    private static let captionGap: CGFloat = 12
+    private static let titleLine: CGFloat = 28
+    private static let subtitleLine: CGFloat = 24
+    #else
+    static let shelfWidth: CGFloat = 300
+    private static let radius: CGFloat = 16
+    private static let inset: CGFloat = 12
+    private static let barHeight: CGFloat = 5
+    private static let textSize: CGFloat = 14
+    private static let titleSize: CGFloat = 16
+    private static let captionGap: CGFloat = 8
+    private static let titleLine: CGFloat = 21
+    private static let subtitleLine: CGFloat = 18
+    #endif
+
+    /// The card's height for a width: a 16:9 picture, the bar and where the
+    /// viewer is on one line along its foot, then the title and the episode's
+    /// name under it.
+    static func height(for width: CGFloat) -> CGFloat {
+        (width * 9 / 16 + captionGap + titleLine + subtitleLine).rounded()
+    }
+
+    private var shown: MediaItem { media.displayItem(item) }
+    private var subject: MediaItem { Self.subject(for: item, in: media) }
+
+    /// What each card settled on this session. Worked out again as metadata
+    /// and shows arrive, an episode's card went from its own picture to its
+    /// show's while it was on screen -- art changing under a finger
+    /// scrolling the row. Once found, a card keeps it.
+    @MainActor private static var keptSubjects: [String: MediaItem] = [:]
+    @MainActor private static var keptPictures: [String: (url: URL, landscape: Bool)] = [:]
+
+    /// Whose picture and logo: an episode's show, or the title itself.
+    @MainActor static func subject(for item: MediaItem, in media: MediaLibrary) -> MediaItem {
+        if let kept = keptSubjects[item.libraryKey] { return kept }
+        let shown = media.displayItem(item)
+        guard shown.type == "Episode" else { return shown }
+        guard let series = media.series(of: shown) else { return shown }
+        keptSubjects[item.libraryKey] = series
+        return series
+    }
+
+    @MainActor static func pictureURL(for item: MediaItem, width: CGFloat, in media: MediaLibrary) -> URL? {
+        picture(for: item, width: width, in: media).url
+    }
+
+    /// The card's picture, and whether it is the title's own landscape art --
+    /// the server's Thumb, custom art that carries the title, so the card
+    /// draws no logo of its own over it.
+    @MainActor static func picture(for item: MediaItem, width: CGFloat,
+                                   in media: MediaLibrary) -> (url: URL?, landscape: Bool) {
+        if let kept = keptPictures[item.libraryKey] { return (kept.url, kept.landscape) }
+        let shown = media.displayItem(item)
+        // Whether the show has landscape art isn't known yet: nothing rather
+        // than its backdrop now and its landscape art a moment later.
+        guard media.knowsLandscape(for: shown) else { return (nil, false) }
+        let pixels = Int(width * 2)
+        if let landscape = media.landscapeURL(for: shown, width: pixels) {
+            keptPictures[item.libraryKey] = (landscape, true)
+            return (landscape, true)
+        }
+        let subject = Self.subject(for: item, in: media)
+        let url = media.backdropURL(for: subject, width: pixels)
+            ?? media.backdropURL(for: shown, width: pixels)
+            ?? media.imageURL(for: shown, width: pixels)
+        // An episode's own picture stands in only until its show is known.
+        if let url, subject.libraryKey != shown.libraryKey || shown.type != "Episode" {
+            keptPictures[item.libraryKey] = (url, false)
+        }
+        return (url, false)
+    }
+
+
+    /// What sits beside the bar: "S05E15 · 10m left", "1h 2m left" for a
+    /// film, or just "S05E15" for an episode not started yet.
+    private func pictureLine(_ playback: MediaCardPlayback?) -> String? {
+        guard playback?.watched != true else { return nil }
+        var parts: [String] = []
+        if shown.type == "Episode", let code = shown.episodeCode { parts.append(code) }
+        if let playback, playback.fraction > 0, !playback.label.isEmpty { parts.append(playback.label) }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    /// Under the card: the show, or the film.
+    private var title: String { shown.type == "Episode" ? (shown.seriesName ?? subject.name) : shown.name }
+
+    /// Under the title: the episode's name; a film's year.
+    private var subtitle: String? {
+        if shown.type == "Episode" {
+            let name = shown.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            return name.isEmpty ? nil : name
+        }
+        return shown.productionYear.map(String.init)
+    }
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: Self.radius, style: .continuous)
+        let playback = media.cardPlayback(for: item, asShow: false)
+        let line = pictureLine(playback)
+        let picture = Self.picture(for: item, width: width, in: media)
+        let pictureHeight = (width * 9 / 16).rounded()
+        VStack(alignment: .leading, spacing: Self.captionGap) {
+            ZStack(alignment: .bottom) {
+                LineupArtView(url: picture.url, width: width) { image in
+                    if let image {
+                        image.resizable().scaledToFill()
+                    } else {
+                        LinearGradient(colors: [LineupStyle.raised, LineupStyle.surface],
+                                       startPoint: .topLeading, endPoint: .bottomTrailing)
+                    }
+                }
+                .frame(width: width, height: pictureHeight)
+                .clipped()
+                // Only the foot darkens, under the one line there.
+                LinearGradient(stops: [.init(color: .clear, location: 0.55),
+                                       .init(color: .black.opacity(0.72), location: 1)],
+                               startPoint: .top, endPoint: .bottom)
+                // The bar and where the viewer is, on one line.
+                HStack(spacing: Self.inset * 0.8) {
+                    if let started = playback?.fraction, started > 0, playback?.watched != true {
+                        Capsule().fill(Color.white.opacity(0.3))
+                            .frame(height: Self.barHeight)
+                            .overlay(alignment: .leading) {
+                                GeometryReader { track in
+                                    Capsule().fill(Color.white)
+                                        .frame(width: track.size.width * min(1, max(0.03, started)))
+                                }
+                            }
+                            .frame(maxWidth: .infinity)
+                    } else {
+                        Spacer(minLength: 0)
+                    }
+                    if let line {
+                        Text(line)
+                            .font(.interDigits(Self.textSize, .bold))
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+                            .fixedSize()
+                            .shadow(color: .black.opacity(0.4), radius: 4, y: 1)
+                    }
+                }
+                .padding(.horizontal, Self.inset)
+                .padding(.bottom, Self.inset * 0.85)
+            }
+            .frame(width: width, height: pictureHeight)
+            // An episode the server does not have yet: the day it airs.
+            .overlay(alignment: .topLeading) {
+                if let label = shown.upcomingLabel {
+                    Text(label)
+                        .font(.inter(Self.textSize * 0.75, .heavy)).tracking(LineupPanelStyle.headerTracking)
+                        .foregroundStyle(LineupStyle.text)
+                        .padding(.horizontal, Self.textSize * 0.6).padding(.vertical, Self.textSize * 0.3)
+                        .background(LineupPanelStyle.fill.opacity(0.92), in: Capsule())
+                        .padding(Self.inset * 0.8)
+                }
+            }
+            .clipShape(shape)
+            .overlay(shape.stroke(Color.white.opacity(0.08), lineWidth: 1))
+            #if os(tvOS)
+            .lineupFocusLayer(focused, in: shape)
+            #endif
+
+            VStack(alignment: .leading, spacing: 0) {
+                Text(title)
+                    .font(.inter(Self.titleSize, .bold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                    .frame(height: Self.titleLine, alignment: .leading)
+                Text(subtitle ?? " ")
+                    .font(.inter(Self.textSize, .medium))
+                    .foregroundStyle(Color.white.opacity(0.56))
+                    .lineLimit(1)
+                    .frame(height: Self.subtitleLine, alignment: .leading)
+            }
+            .frame(width: width, alignment: .leading)
+        }
+        .frame(width: width, height: Self.height(for: width), alignment: .top)
+        // Up Next saved before Lineup read landscape art: whether the show
+        // has some, asked once.
+        .task(id: item.libraryKey) { await media.resolveLandscape(for: shown) }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel([title, shown.type == "Episode" ? shown.name : nil].compactMap { $0 }.joined(separator: ", "))
+        .accessibilityValue(line ?? "")
     }
 }

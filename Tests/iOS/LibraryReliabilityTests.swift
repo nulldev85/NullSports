@@ -121,6 +121,10 @@ final class LibraryReliabilityTests: XCTestCase {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let previous = scene.windows.first { $0.isKeyWindow }
         let window = UIWindow(windowScene: scene)
+        // Settings fits a large phone on one screen; on a short one -- an
+        // iPhone SE's worth of room -- it scrolls, and that list is the one
+        // that must hold still.
+        window.frame = CGRect(x: 0, y: 0, width: scene.screen.bounds.width, height: 520)
         window.rootViewController = UIHostingController(rootView: MainView(initialTab: .settings)
             .environment(library).environment(media).environmentObject(CloudSettingsSync.shared)
             .environment(\.scenePhase, .active).preferredColorScheme(.dark))

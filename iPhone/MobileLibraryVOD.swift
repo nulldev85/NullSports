@@ -123,7 +123,7 @@ struct MobileProviderVODView: View {
         // Wide or not is decided as the size changes, not worked out again
         // on every redraw.
         .onGeometryChange(for: Bool.self) { $0.size.width >= Self.splitWidth } action: { wide = $0 }
-        .background(LineupPresentationStyle.ground.ignoresSafeArea())
+        .mobileLibraryGround()
         .navigationTitle(provider.name)
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(LineupPresentationStyle.ground, for: .navigationBar)

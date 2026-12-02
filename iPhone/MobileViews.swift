@@ -44,6 +44,10 @@ struct MainView: View {
         .tint(.white)
         .mobileNavigationChrome(selection: $tab, liquidGlass: navigationGlass,
                                 fullscreen: inlinePlayerFullscreen)
+        // A title chosen in the player's More Like This opens in the Library.
+        .onReceive(NotificationCenter.default.publisher(for: .lineupOpenLibraryTitle)) { _ in
+            tab = MobileNavigationTab.library.rawValue
+        }
         // Provider refresh feedback belongs to TV Guide alone.
         .overlay(alignment: .top) {
             if tab == MobileNavigationTab.guide.rawValue && !inlinePlayerFullscreen {
@@ -976,6 +980,14 @@ struct MobileAccountView: View {
     @AppStorage(AppSearchGenre.visibilityKey) private var showsSearchGenres = true
     @AppStorage(SportsVisibility.storageKey) private var hiddenSports = ""
     @AppStorage(CollegeFootballRankings.Poll.storageKey) private var collegePoll = CollegeFootballRankings.Poll.ap.rawValue
+    @AppStorage(MediaStreamRow.serverFormatKey) private var serverStreamFormat = true
+    @AppStorage(MediaStreamRow.badgesAboveKey) private var badgesAbove = false
+    /// The player's glow around the picture, as YouTube's ambient mode.
+    @AppStorage("Lineup.player.ambient.v1") private var ambientMode = true
+    @AppStorage(PlaybackAudioPreference.key) private var audioLanguage = ""
+    @AppStorage(MobileSubtitlePreferences.languageKey) private var subtitleLanguage = ""
+    @State private var choosingAudioLanguage = false
+    @State private var choosingSubtitleLanguage = false
     @State private var choosingAccent = false
     @State private var settingUpTV = false
     // The Library's options, which its dropdown used to hold.
@@ -1024,10 +1036,7 @@ struct MobileAccountView: View {
                 LazyVStack(alignment: .leading, spacing: 20) {
                     settingsMasthead
                     sourcesOverview
-                    librarySection
-                    sportsSection
-                    appearanceSection
-                    systemSection
+                    categoriesSection
                     versionFooter
                 }
                 .padding(.horizontal, LineupPanelStyle.margin)
@@ -1037,6 +1046,7 @@ struct MobileAccountView: View {
             .background { MobileSettingsBackdrop() }
             .lineupPresentation()
             .navigationTitle("Settings")
+            .navigationDestination(for: SettingsPage.self) { settingsDestination($0) }
             .modifier(MobileSettingsClearHeader())
             .task {
                 media.loadShelvesIfNeeded()
@@ -1273,11 +1283,149 @@ struct MobileAccountView: View {
         .contentShape(shape)
     }
 
+    // MARK: - Categories
+
+    /// Everything past the sources, as six rows that each open a page of
+    /// their own: the whole of Settings on one screen, nothing to scroll.
+    private var categoriesSection: some View {
+        let accent = LineupAccent.accent(forHex: accentHex)
+        let teams = library.followedTeams.count
+        return settingsGroup("PREFERENCES") {
+            NavigationLink(value: SettingsPage.library) {
+                cardRow("Library", symbol: "rectangle.stack.fill",
+                        tint: Color(red: 0.96, green: 0.36, blue: 0.42),
+                        value: media.libraryRows.isEmpty ? nil : "\(media.libraryRows.count) shelves")
+            }
+            .buttonStyle(.plain)
+
+            cardDivider
+            NavigationLink { LibraryMetadataSettingsView().environment(media) } label: {
+                cardRow("Artwork & Metadata", symbol: "text.book.closed.fill",
+                        tint: Color(red: 0.24, green: 0.74, blue: 0.90),
+                        value: media.metadataSource.title)
+            }
+            .buttonStyle(.plain)
+
+            cardDivider
+            NavigationLink(value: SettingsPage.playback) {
+                cardRow(title: "Playback", symbol: "play.rectangle.fill",
+                        tint: LineupStyle.highlight, showsChevron: true) {
+                    PlaybackEngineText((MobilePlaybackPreference(rawValue: playbackEngine) ?? .aether).title, size: 12.5)
+                        .font(.inter(12.5, .semibold))
+                        .foregroundStyle(Color.white.opacity(0.62))
+                        .lineLimit(1)
+                        .padding(.horizontal, 9).padding(.vertical, 4)
+                        .background(Color.white.opacity(0.07), in: Capsule())
+                }
+            }
+            .buttonStyle(.plain)
+
+            cardDivider
+            NavigationLink(value: SettingsPage.sports) {
+                cardRow("Sports & Live TV", symbol: "sportscourt.fill",
+                        tint: Color(red: 0.18, green: 0.78, blue: 0.46),
+                        value: teams == 0 ? nil : (teams == 1 ? "1 team" : "\(teams) teams"))
+            }
+            .buttonStyle(.plain)
+
+            cardDivider
+            NavigationLink(value: SettingsPage.appearance) {
+                cardRow("Appearance", symbol: "paintpalette.fill", tint: accent.color, value: accent.name)
+            }
+            .buttonStyle(.plain)
+
+            cardDivider
+            NavigationLink(value: SettingsPage.system) {
+                cardRow("System", symbol: "gearshape.fill",
+                        tint: Color(red: 0.58, green: 0.62, blue: 0.72),
+                        value: cloud.status)
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    /// A category's page. Built only when its row is opened, each in a frame
+    /// of its own: built together inside the list of rows, the six pages were
+    /// one value too large for the main thread's stack, and Settings -- and
+    /// with it the app, at launch -- crashed on iOS 27.3.
+    private enum SettingsPage: Hashable {
+        case library, playback, sports, appearance, system
+    }
+
+    private func settingsDestination(_ page: SettingsPage) -> AnyView {
+        switch page {
+        case .library: libraryPage()
+        case .playback: playbackPage()
+        case .sports: sportsPage()
+        case .appearance: appearancePage()
+        case .system: systemPage()
+        }
+    }
+
+    @inline(never) private func libraryPage() -> AnyView {
+        AnyView(settingsPage("Library") {
+            librarySection
+            shelvesSection
+        })
+    }
+
+    @inline(never) private func playbackPage() -> AnyView {
+        AnyView(settingsPage("Playback") {
+            playbackSection
+            languagesSection
+            streamsSection
+        }
+        .lineupChoices("Audio Language", symbol: "waveform", isPresented: $choosingAudioLanguage) {
+            PlaybackAudioPreference.languages.map { code, name in
+                MobileMenuItem(name, id: "audio-" + code, isSelected: PlaybackAudioPreference.language() == code) {
+                    audioLanguage = code
+                }
+            }
+        }
+        .lineupChoices("Subtitle Language", symbol: "captions.bubble", isPresented: $choosingSubtitleLanguage) {
+            MobileSubtitlePreferences.languages.map { code, name in
+                MobileMenuItem(name, id: "subtitles-" + code, isSelected: MobileSubtitlePreferences().language == code) {
+                    // As the player's own subtitle settings save it, so
+                    // online subtitle search follows it too.
+                    var preferences = MobileSubtitlePreferences()
+                    preferences.language = code
+                    preferences.save(to: .standard)
+                }
+            }
+        })
+    }
+
+    @inline(never) private func sportsPage() -> AnyView {
+        AnyView(settingsPage("Sports & Live TV") { sportsSection })
+    }
+
+    @inline(never) private func appearancePage() -> AnyView {
+        AnyView(settingsPage("Appearance") { appearanceSection })
+    }
+
+    @inline(never) private func systemPage() -> AnyView {
+        AnyView(settingsPage("System") { systemSection })
+    }
+
+    /// One category's page, in Settings' own cards and backdrop.
+    private func settingsPage<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) { content() }
+                .padding(.horizontal, LineupPanelStyle.margin)
+                .padding(.top, 8)
+                .padding(.bottom, 32)
+        }
+        .background { MobileSettingsBackdrop() }
+        .lineupPresentation()
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
     // MARK: - Sections
 
     private var librarySection: some View {
         let jellyfin = media.profiles.filter { $0.brand == .jellyfin }
-        return settingsGroup("LIBRARY & SHELVES",
+        return settingsGroup("LIBRARY",
                              footer: "Switch between Lineup's Library and each server's own from the pill at the top of the Library tab.") {
             NavigationLink {
                 MobileLibrarySettingsView().environment(media)
@@ -1295,33 +1443,6 @@ struct MobileAccountView: View {
             }
             .buttonStyle(.plain)
 
-            cardDivider
-            Button { choosingShelf = true } label: {
-                cardRow("Add Shelf", symbol: "plus.rectangle.on.rectangle",
-                        tint: Color(red: 0.22, green: 0.78, blue: 0.56))
-            }
-            .buttonStyle(.plain)
-            .disabled(!media.hasAnySource)
-            .opacity(media.hasAnySource ? 1 : 0.42)
-
-            cardDivider
-            Button { reorderingShelves = true } label: {
-                cardRow("Edit Shelves", symbol: "arrow.up.arrow.down",
-                        tint: Color(red: 0.36, green: 0.64, blue: 1.0))
-            }
-            .buttonStyle(.plain)
-            .disabled(media.libraryRows.count < 2)
-            .opacity(media.libraryRows.count < 2 ? 0.42 : 1)
-
-            cardDivider
-            NavigationLink { MobileRemoveShelvesView().environment(media) } label: {
-                cardRow("Remove Shelf", symbol: "minus.rectangle",
-                        tint: Color(red: 0.95, green: 0.40, blue: 0.40))
-            }
-            .buttonStyle(.plain)
-            .disabled(media.removableShelves.isEmpty && !media.showsCollectionsRow)
-            .opacity(media.removableShelves.isEmpty && !media.showsCollectionsRow ? 0.42 : 1)
-
             if !media.providerVODChoices.isEmpty {
                 cardDivider
                 NavigationLink { MobileVODProviderView().environment(media) } label: {
@@ -1333,16 +1454,6 @@ struct MobileAccountView: View {
                 }
                 .buttonStyle(.plain)
             }
-
-            cardDivider
-            NavigationLink {
-                LibraryMetadataSettingsView().environment(media)
-            } label: {
-                cardRow("Metadata", symbol: "text.book.closed.fill",
-                        tint: Color(red: 0.24, green: 0.74, blue: 0.90),
-                        value: media.metadataSource.title)
-            }
-            .buttonStyle(.plain)
 
             cardDivider
             NavigationLink {
@@ -1393,6 +1504,123 @@ struct MobileAccountView: View {
                 }
                 .buttonStyle(.plain)
             }
+        }
+    }
+
+    private var shelvesSection: some View {
+        settingsGroup("SHELVES", footer: "Add a shelf from your servers or catalogs, change the order the Library shows them in, or take one away.") {
+            Button { choosingShelf = true } label: {
+                cardRow("Add Shelf", symbol: "plus.rectangle.on.rectangle",
+                        tint: Color(red: 0.22, green: 0.78, blue: 0.56))
+            }
+            .buttonStyle(.plain)
+            .disabled(!media.hasAnySource)
+            .opacity(media.hasAnySource ? 1 : 0.42)
+
+            cardDivider
+            Button { reorderingShelves = true } label: {
+                cardRow("Reorder Shelves", symbol: "arrow.up.arrow.down",
+                        tint: Color(red: 0.36, green: 0.64, blue: 1.0))
+            }
+            .buttonStyle(.plain)
+            .disabled(media.libraryRows.count < 2)
+            .opacity(media.libraryRows.count < 2 ? 0.42 : 1)
+
+            cardDivider
+            NavigationLink { MobileRemoveShelvesView().environment(media) } label: {
+                cardRow("Remove Shelf", symbol: "minus.rectangle",
+                        tint: Color(red: 0.95, green: 0.40, blue: 0.40))
+            }
+            .buttonStyle(.plain)
+            .disabled(media.removableShelves.isEmpty && !media.showsCollectionsRow)
+            .opacity(media.removableShelves.isEmpty && !media.showsCollectionsRow ? 0.42 : 1)
+        }
+    }
+
+    /// The engine, and how Library playback treats intros, recaps and
+    /// credits: once inside Metadata, where no one looked for them.
+    private var playbackSection: some View {
+        settingsGroup("PLAYBACK",
+                      footer: "Skip Intro and Skip Recap use matching community timestamps from IntroDB for Library playback; nothing skips automatically. Next Episode keeps Lineup's own episode choice. Post-credit notices appear only when a movie has matching scene data. Ambient Mode spreads the picture's colours softly into the black around it.") {
+            NavigationLink { MobilePlaybackSettingsView() } label: {
+                cardRow(title: "Playback Engine", symbol: "play.rectangle.fill",
+                        tint: LineupStyle.highlight, showsChevron: true) {
+                    PlaybackEngineText((MobilePlaybackPreference(rawValue: playbackEngine) ?? .aether).title, size: 12.5)
+                        .font(.inter(12.5, .semibold))
+                        .foregroundStyle(Color.white.opacity(0.68))
+                        .lineLimit(1)
+                        .padding(.horizontal, 9).padding(.vertical, 4)
+                        .background(Color.white.opacity(0.07), in: Capsule())
+                }
+            }
+            .buttonStyle(.plain)
+
+            cardDivider
+            cardToggleRow("Skip Intro", symbol: "forward.end.fill",
+                          tint: Color(red: 0.36, green: 0.64, blue: 1.0), isOn: Bindable(media).introDBEnabled)
+            cardDivider
+            cardToggleRow("Skip Recap", symbol: "backward.end.fill",
+                          tint: Color(red: 0.48, green: 0.62, blue: 0.98), isOn: Bindable(media).recapSkippingEnabled)
+            cardDivider
+            cardToggleRow("Next Episode During Credits", symbol: "play.rectangle.on.rectangle",
+                          tint: Color(red: 0.22, green: 0.78, blue: 0.56), isOn: Bindable(media).creditsPromptEnabled)
+            cardDivider
+            cardToggleRow("Post-Credit Scene Notices", symbol: "film.stack",
+                          tint: Color(red: 0.98, green: 0.68, blue: 0.22), isOn: Bindable(media).postCreditsNoticeEnabled)
+            cardDivider
+            cardToggleRow("Ambient Mode", symbol: "sparkles.tv",
+                          tint: Color(red: 0.62, green: 0.52, blue: 0.96), isOn: $ambientMode)
+            cardDivider
+            Link(destination: URL(string: "https://introdb.app")!) {
+                cardRow(title: "Timestamps by IntroDB", symbol: "link",
+                        tint: Color(red: 0.58, green: 0.62, blue: 0.72), showsChevron: false) {
+                    Image(systemName: "arrow.up.right")
+                        .font(.system(size: 11.5, weight: .bold, design: .rounded))
+                        .foregroundStyle(Color.white.opacity(0.28))
+                }
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    /// What a movie or episode starts with. A show keeps what was picked
+    /// while watching it, over these.
+    private var languagesSection: some View {
+        let subtitles = MobileSubtitlePreferences.languages.first { $0.0 == subtitleLanguage }?.1 ?? "Player Default"
+        return settingsGroup("LANGUAGES",
+                             footer: "What a movie or episode starts with. A show remembers the audio and subtitles you pick while watching it, and uses those instead.") {
+            Button { choosingAudioLanguage = true } label: {
+                cardRow("Audio", symbol: "waveform",
+                        tint: Color(red: 0.36, green: 0.64, blue: 1.0),
+                        value: PlaybackAudioPreference.name(for: audioLanguage))
+            }
+            .buttonStyle(.plain)
+            cardDivider
+            Button { choosingSubtitleLanguage = true } label: {
+                cardRow("Subtitles", symbol: "captions.bubble.fill",
+                        tint: Color(red: 0.24, green: 0.78, blue: 0.74),
+                        value: subtitles)
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private var streamsSection: some View {
+        let badges = StreamBadgeStore.shared.count
+        return settingsGroup("STREAMS",
+                             footer: "Server's Stream Format uses the text from your AIOStreams formatter. Add packs in Stream Badges to show matching badges on each stream.") {
+            cardToggleRow("Server's Stream Format", symbol: "text.alignleft",
+                          tint: Color(red: 0.24, green: 0.78, blue: 0.74), isOn: $serverStreamFormat)
+            cardDivider
+            cardToggleRow("Badges Above Stream Text", symbol: "arrow.up.to.line",
+                          tint: Color(red: 0.36, green: 0.64, blue: 1.0), isOn: $badgesAbove)
+            cardDivider
+            NavigationLink { StreamBadgeSettingsView() } label: {
+                cardRow("Stream Badges", symbol: "tag.fill",
+                        tint: Color(red: 0.96, green: 0.56, blue: 0.22),
+                        value: badges > 0 ? badges.formatted() : nil)
+            }
+            .buttonStyle(.plain)
         }
     }
 
@@ -1453,7 +1681,7 @@ struct MobileAccountView: View {
         let footerText = MobileNavigationStyle.supportsGlass
             ? "Off uses Lineup’s rectangular navigation bar. On uses Apple’s Liquid Glass."
             : "Lineup’s rectangular navigation bar is enabled. Liquid Glass requires iOS 26 or later."
-        return settingsGroup("APPEARANCE & NAVIGATION", footer: footerText) {
+        return settingsGroup("APPEARANCE", footer: footerText) {
             Button { choosingAccent = true } label: {
                 cardRow(title: "Accent Color", symbol: "paintpalette.fill",
                         tint: accent.color, showsChevron: true) {
@@ -1494,21 +1722,7 @@ struct MobileAccountView: View {
     }
 
     private var systemSection: some View {
-        settingsGroup("PLAYBACK & SYSTEM") {
-            NavigationLink { MobilePlaybackSettingsView() } label: {
-                cardRow(title: "Playback Engine", symbol: "play.rectangle.fill",
-                        tint: LineupStyle.highlight, showsChevron: true) {
-                    PlaybackEngineText((MobilePlaybackPreference(rawValue: playbackEngine) ?? .aether).title, size: 12.5)
-                        .font(.inter(12.5, .semibold))
-                        .foregroundStyle(Color.white.opacity(0.68))
-                        .lineLimit(1)
-                        .padding(.horizontal, 9).padding(.vertical, 4)
-                        .background(Color.white.opacity(0.07), in: Capsule())
-                }
-            }
-            .buttonStyle(.plain)
-
-            cardDivider
+        settingsGroup("SYSTEM") {
             cardRow(title: "iCloud Sync", symbol: "icloud.fill",
                     tint: Color(red: 0.28, green: 0.66, blue: 1.0),
                     showsChevron: false) {

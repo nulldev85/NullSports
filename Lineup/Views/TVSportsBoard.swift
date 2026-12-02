@@ -471,7 +471,9 @@ struct TVSportsBoard: View {
     }
 }
 
-/// Horizontal sport rail pill with unmistakable Apple TV focus & active states.
+/// Horizontal sport rail pill. Under the remote it looks as a tab does in the
+/// tab bar -- a light glass capsule with a white edge, its text and logo kept --
+/// rather than turning solid white.
 private struct TVSportRailPill: View {
     @Environment(\.lineupTVSelectableFocused) private var focused
     let title: String
@@ -489,43 +491,44 @@ private struct TVSportRailPill: View {
             } else if let symbol {
                 Image(systemName: symbol)
                     .font(.system(size: 16, weight: .bold, design: .rounded))
-                    .foregroundStyle(focused ? Color.black : (selected ? tint : tint.opacity(0.9)))
+                    .foregroundStyle(selected || focused ? tint : tint.opacity(0.9))
             }
 
             Text(title)
                 .font(.inter(20, focused || selected ? .heavy : .semibold))
-                .foregroundStyle(focused ? Color.black : Color.white.opacity(selected ? 0.98 : 0.84))
+                .foregroundStyle(Color.white.opacity(focused || selected ? 0.98 : 0.84))
                 .lineLimit(1)
 
             if liveCount > 0 {
                 Circle()
-                    .fill(focused ? Color.black.opacity(0.70) : LineupStyle.liveDot)
+                    .fill(LineupStyle.liveDot)
                     .frame(width: 8, height: 8)
             }
 
             if let trailingSymbol {
                 Image(systemName: trailingSymbol)
                     .font(.system(size: 14, weight: .bold))
-                    .foregroundStyle(focused ? Color.black.opacity(0.70) : Color.white.opacity(0.60))
+                    .foregroundStyle(Color.white.opacity(focused ? 0.85 : 0.60))
             }
         }
         .padding(.horizontal, 20)
         .frame(height: 52)
+        // Focused, the tab bar's own look: the same fill and edge as a tab
+        // under the remote.
         .background(
             focused
-                ? Color.white
+                ? Color.white.opacity(0.20)
                 : (selected ? tint.opacity(0.24) : Color.white.opacity(0.08)),
             in: Capsule()
         )
         .overlay(
             Capsule().strokeBorder(
                 focused
-                    ? Color.clear
+                    ? Color.white.opacity(0.50)
                     : (selected ? tint.opacity(0.65) : Color.white.opacity(0.14)),
-                lineWidth: selected ? 1.6 : 1
+                lineWidth: focused ? 1.5 : (selected ? 1.6 : 1)
             )
         )
-        .shadow(color: focused ? Color.white.opacity(0.26) : .clear, radius: 12)
         .animation(.spring(response: 0.22, dampingFraction: 0.8), value: focused)
     }
 }
@@ -597,7 +600,10 @@ private struct TVFeaturedGameHero: View {
         VStack(spacing: 18) {
             // Top Broadcast Bar
             HStack(spacing: 12) {
-                SportsMark(league: game.league, competition: game.competition, size: 30)
+                SportsMark(league: game.league, competition: game.competition, size: 36)
+                    // A little bigger, drawn into the room the old size took, so the
+                    // card keeps its height.
+                    .padding(.vertical, -3)
                 Text((game.competition?.name ?? liveLeagueName(game.league)).uppercased())
                     .font(.inter(16, .heavy)).tracking(1.4)
                     .foregroundStyle(Color.white.opacity(0.84))
@@ -753,14 +759,7 @@ private struct TVFeaturedGameHero: View {
         .frame(maxWidth: .infinity)
         .background {
             ZStack {
-                shape.fill(Color(red: 0.06, green: 0.065, blue: 0.085))
-                shape.fill(
-                    LinearGradient(
-                        colors: [awayColor.opacity(focused ? 0.44 : 0.34), homeColor.opacity(focused ? 0.44 : 0.34)],
-                        startPoint: .leading,
-                        endPoint: .trailing
-                    )
-                )
+                SportsCardWash(away: awayColor, home: homeColor, strength: focused ? 1.2 : 1)
                 if !game.isEvent {
                     Color.clear
                         .overlay {
@@ -775,26 +774,6 @@ private struct TVFeaturedGameHero: View {
                             }
                         }
                         .allowsHitTesting(false)
-                }
-                VStack(spacing: 0) {
-                    LinearGradient(colors: [Color.white.opacity(focused ? 0.14 : 0.09), .clear],
-                                   startPoint: .top, endPoint: .bottom)
-                        .frame(height: 84)
-                    Spacer(minLength: 0)
-                }
-                VStack(spacing: 0) {
-                    Spacer(minLength: 0)
-                    LinearGradient(
-                        stops: [
-                            .init(color: awayColor.opacity(0.95), location: 0),
-                            .init(color: awayColor.opacity(0.75), location: 0.47),
-                            .init(color: homeColor.opacity(0.75), location: 0.53),
-                            .init(color: homeColor.opacity(0.95), location: 1)
-                        ],
-                        startPoint: .leading,
-                        endPoint: .trailing
-                    )
-                    .frame(height: 4)
                 }
             }
             .clipShape(shape)
@@ -824,10 +803,12 @@ private struct TVFeaturedGameHero: View {
             Text(game.isLive ? "Watch Live" : "Pregame")
                 .font(.inter(17, .heavy))
         }
-        .foregroundStyle(focused ? Color.black : Color.white)
+        .foregroundStyle(Color.white)
         .padding(.horizontal, 22).padding(.vertical, 10)
-        .background(focused ? Color.white : Color.white.opacity(0.16), in: Capsule())
-        .overlay(Capsule().strokeBorder(focused ? Color.clear : Color.white.opacity(0.24), lineWidth: 1))
+        // With the card under the remote, the tab bar's focused look: glass
+        // and a white edge rather than solid white.
+        .background(Color.white.opacity(focused ? 0.20 : 0.16), in: Capsule())
+        .overlay(Capsule().strokeBorder(Color.white.opacity(focused ? 0.50 : 0.24), lineWidth: focused ? 1.5 : 1))
     }
 
     private func heroTeam(name: String, logo: String, rank: Int?, record: String?,
@@ -874,15 +855,16 @@ private struct TVFeaturedGameHero: View {
                         endRadius: 60
                     )
                 )
+                // The hero's own size: only the crest inside grows.
                 .frame(width: 118, height: 118)
-            TeamBadge(url: logo, fallback: String(name.prefix(3)).uppercased(), size: 88, tight: true)
+            TeamBadge(url: logo, fallback: String(name.prefix(3)).uppercased(), size: 106, tight: true)
         }
     }
 }
 
 /// Modern Head-to-Head Broadcast Duel card for the tvOS Sports grid:
 /// dual team-color gradient wash, ghosted corner crests, broadcast header bar,
-/// centered logo & score duel, and split team-color lower-third ribbon.
+/// centered logo & score duel on a dark team-colour wash.
 struct TVGameCard: View, Equatable {
     @Environment(\.lineupTVSelectableFocused) private var focused
     let game: SportsGame
@@ -924,7 +906,10 @@ struct TVGameCard: View, Equatable {
         VStack(spacing: 16) {
             // Top Broadcast Meta Strip
             HStack(spacing: 8) {
-                SportsMark(league: game.league, competition: game.competition, size: 24)
+                SportsMark(league: game.league, competition: game.competition, size: 30)
+                    // A little bigger, drawn into the room the old size took, so the
+                    // card keeps its height.
+                    .padding(.vertical, -3)
                 Text((game.competition?.name ?? game.league.shortName).uppercased())
                     .font(.inter(13.5, .heavy)).tracking(0.8)
                     .foregroundStyle(Color.white.opacity(0.72))
@@ -1075,55 +1060,25 @@ struct TVGameCard: View, Equatable {
         .frame(maxWidth: .infinity, minHeight: 222, alignment: .topLeading)
         .background {
             ZStack {
-                shape.fill(Color(red: 0.068, green: 0.072, blue: 0.092))
-                // Signature dual team-color gradient colliding cleanly across the card
-                shape.fill(
-                    LinearGradient(
-                        colors: [awayColor.opacity(focused ? 0.40 : 0.28), homeColor.opacity(focused ? 0.40 : 0.28)],
-                        startPoint: .leading,
-                        endPoint: .trailing
-                    )
-                )
-                // Ghosted corner watermark crests reusing the exact cached 56pt crest
+                SportsCardWash(away: awayColor, home: homeColor, strength: focused ? 1.2 : 1)
+                // Ghosted corner watermark crests reusing the exact cached 68pt crest
                 // scaled up so there is zero extra image decode while scrolling.
                 if !game.isEvent {
                     Color.clear
                         .overlay {
                             HStack {
-                                TeamBadge(url: game.awayLogo, fallback: "", size: 56, tight: true)
-                                    .scaleEffect(2.25)
+                                TeamBadge(url: game.awayLogo, fallback: "", size: 68, tight: true)
+                                    .scaleEffect(1.85)
                                     .opacity(focused ? 0.12 : 0.08)
                                     .offset(x: -20, y: 10)
                                 Spacer()
-                                TeamBadge(url: game.homeLogo, fallback: "", size: 56, tight: true)
-                                    .scaleEffect(2.25)
+                                TeamBadge(url: game.homeLogo, fallback: "", size: 68, tight: true)
+                                    .scaleEffect(1.85)
                                     .opacity(focused ? 0.12 : 0.08)
                                     .offset(x: 20, y: 10)
                             }
                         }
                         .allowsHitTesting(false)
-                }
-                // Subtle top specular glass sheen
-                VStack(spacing: 0) {
-                    LinearGradient(colors: [Color.white.opacity(focused ? 0.14 : 0.07), .clear],
-                                   startPoint: .top, endPoint: .bottom)
-                        .frame(height: 54)
-                    Spacer(minLength: 0)
-                }
-                // Split team-color bottom broadcast ribbon
-                VStack(spacing: 0) {
-                    Spacer(minLength: 0)
-                    LinearGradient(
-                        stops: [
-                            .init(color: awayColor.opacity(0.90), location: 0),
-                            .init(color: awayColor.opacity(0.68), location: 0.46),
-                            .init(color: homeColor.opacity(0.68), location: 0.54),
-                            .init(color: homeColor.opacity(0.90), location: 1)
-                        ],
-                        startPoint: .leading,
-                        endPoint: .trailing
-                    )
-                    .frame(height: 3.5)
                 }
             }
             .clipShape(shape)
@@ -1160,8 +1115,9 @@ struct TVGameCard: View, Equatable {
                             endRadius: 38
                         )
                     )
+                    // The card's own size: only the crest inside grows.
                     .frame(width: 74, height: 74)
-                TeamBadge(url: logo, fallback: String(name.prefix(3)).uppercased(), size: 56, tight: true)
+                TeamBadge(url: logo, fallback: String(name.prefix(3)).uppercased(), size: 68, tight: true)
             }
 
             HStack(alignment: .firstTextBaseline, spacing: 5) {

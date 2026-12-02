@@ -31,7 +31,10 @@ struct MobileLibraryShelfMetrics: Equatable {
     let metadataHeight: CGFloat
     /// Art to title, and title to the line under it.
     var gaps: CGFloat = 20
-    var cardHeight: CGFloat { width / ratio + titleHeight + metadataHeight + gaps }
+    /// A card with its own height: Continue Watching's, whose title and time
+    /// sit on the picture rather than under it.
+    var fixedCardHeight: CGFloat? = nil
+    var cardHeight: CGFloat { fixedCardHeight ?? width / ratio + titleHeight + metadataHeight + gaps }
     var height: CGFloat { cardHeight + 16 }
 }
 
@@ -69,6 +72,11 @@ struct MobileLibraryShelf: View {
     }
 
     private var metrics: MobileLibraryShelfMetrics {
+        if showsResumeProgress {
+            let width = self.width ?? ContinueWatchingCard.shelfWidth
+            return MobileLibraryShelfMetrics(width: width, ratio: shape.ratio, titleHeight: 0, metadataHeight: 0,
+                gaps: 0, fixedCardHeight: ContinueWatchingCard.height(for: width))
+        }
         let width = self.width ?? (shape.isPoster ? 150 : 232)
         guard !items.isEmpty, items.allSatisfy({ MediaItemCard.isGrouping($0) }) else {
             return MobileLibraryShelfMetrics(width: width, ratio: shape.ratio,
@@ -219,11 +227,17 @@ struct MobileLibraryShelfView: UIViewRepresentable {
             let media = owner.media
             let showsResumeProgress = owner.showsResumeProgress
             cell.contentConfiguration = UIHostingConfiguration {
-                MediaItemCard(item: item, shape: shape, showsResumeProgress: showsResumeProgress)
-                    .environment(media)
-                    .frame(width: size.width, height: size.cardHeight, alignment: .topLeading)
-                    .id(item.libraryKey)
-                    .allowsHitTesting(false)
+                Group {
+                    if showsResumeProgress {
+                        ContinueWatchingCard(item: item, width: size.width)
+                    } else {
+                        MediaItemCard(item: item, shape: shape, showsResumeProgress: showsResumeProgress)
+                    }
+                }
+                .environment(media)
+                .frame(width: size.width, height: size.cardHeight, alignment: .topLeading)
+                .id(item.libraryKey)
+                .allowsHitTesting(false)
             }.margins(.all, 0)
             cell.backgroundColor = .clear
             setAccessibility(cell, item: item)
@@ -277,6 +291,12 @@ struct MobileLibraryShelfView: UIViewRepresentable {
             // Only nearby cells requested by the scroll view, rather than six
             // posters in every shelf competing with visible artwork at launch.
             for path in indexPaths.prefix(4) where items.indices.contains(path.item) {
+                if owner.showsResumeProgress {
+                    let width = owner.metrics.width
+                    LineupArt.prefetch(ContinueWatchingCard.pictureURL(for: items[path.item], width: width, in: owner.media),
+                                       pixels: LineupArt.pixels(for: width))
+                    continue
+                }
                 let art = MediaItemCard.art(for: items[path.item], shape: owner.shape, in: owner.media,
                                            scale: collectionView.traitCollection.displayScale)
                 LineupArt.prefetch(art.url, pixels: art.pixels)
