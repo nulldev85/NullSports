@@ -112,10 +112,12 @@ struct MobileGuidePlayer: View {
                     .padding(.horizontal, 16).padding(.vertical, 12)
                     .lineupPlayerPanelGlass(RoundedRectangle(cornerRadius: 20, style: .continuous))
                     .padding(.horizontal, 52)
-                } else if controller.loading {
-                    ProgressView(controller.loadingMessage).font(.inter(.caption))
-                        .padding(.horizontal, 16).padding(.vertical, 12)
-                        .lineupPlayerPanelGlass(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                } else if controller.loading && !controlsVisible && activeDrawerTab == nil && !hasOpenPopover {
+                    LineupBarsLoader(size: expanded ? 32 : 20)
+                        .frame(width: expanded ? 72 : 44, height: expanded ? 72 : 44)
+                        .lineupPlayerControlGlass(Circle(), prominent: expanded)
+                        .allowsHitTesting(false)
+                        .transition(.opacity)
                 }
                 if let notice = controller.failoverNotice {
                     VStack {
@@ -411,11 +413,13 @@ struct MobileGuidePlayer: View {
     }
 
     /// Centered transport cluster: previous channel (or back 10s in replay),
-    /// large play/pause, and next channel (or forward 10s in replay).
+    /// large play/pause (morphing into Lineup's animated 3-bar loader while
+    /// loading, buffering, or reconnecting), and next channel (or forward 10s in replay).
     @ViewBuilder
     private var transport: some View {
-        if !controller.loading && controller.error == nil {
+        if controller.error == nil {
             let inReplay = controller.catchUp != nil
+            let centerSize: CGFloat = expanded ? 72 : 42
             LineupGlassGroup {
                 HStack(spacing: MobilePlayerLayout.channelTransportSpacing(expanded: expanded)) {
                     if expanded {
@@ -439,10 +443,18 @@ struct MobileGuidePlayer: View {
                         }
                     }
 
-                    control(controller.showsPauseControl ? "pause.fill" : "play.fill",
-                            label: controller.showsPauseControl ? "Pause" : "Play", size: expanded ? 72 : 42) {
-                        controller.toggle()
-                        showControls()
+                    if controller.loading {
+                        LineupBarsLoader(size: expanded ? 32 : 20)
+                            .frame(width: centerSize, height: centerSize)
+                            .lineupPlayerControlGlass(Circle(), prominent: expanded)
+                            .allowsHitTesting(false)
+                            .accessibilityLabel(controller.loadingMessage)
+                    } else {
+                        control(controller.showsPauseControl ? "pause.fill" : "play.fill",
+                                label: controller.showsPauseControl ? "Pause" : "Play", size: centerSize) {
+                            controller.toggle()
+                            showControls()
+                        }
                     }
 
                     if expanded {
@@ -469,6 +481,7 @@ struct MobileGuidePlayer: View {
                     }
                 }
             }
+            .animation(.easeInOut(duration: 0.18), value: controller.loading)
             .transition(.opacity)
         }
     }
