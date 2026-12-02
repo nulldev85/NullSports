@@ -11,12 +11,49 @@ enum MobileRecordingSeekPolicy {
     }
 }
 
-enum MobileStreamEngine: String, Hashable {
+enum MobileStreamEngine: String, Hashable, CaseIterable, Identifiable {
     case aether, mpv
+    var id: String { rawValue }
     var title: String {
         switch self { case .aether: "AetherEngine"; case .mpv: "MPVKit" }
     }
     var supportsPictureInPicture: Bool { self != .mpv }
+}
+
+enum MobileVideoAspectMode: String, CaseIterable, Identifiable, Hashable {
+    case ratio21x9
+    case ratio4x3
+    case stretch
+    case fill
+    case original
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .ratio21x9: "21:9"
+        case .ratio4x3: "4:3"
+        case .stretch: "Stretch"
+        case .fill: "Fill"
+        case .original: "Original"
+        }
+    }
+
+    var mpvAspectOverride: String? {
+        switch self {
+        case .ratio21x9: "21:9"
+        case .ratio4x3: "4:3"
+        case .stretch, .fill, .original: nil
+        }
+    }
+
+    var forcedRatioSize: (width: Double, height: Double)? {
+        switch self {
+        case .ratio21x9: (21, 9)
+        case .ratio4x3: (4, 3)
+        case .stretch, .fill, .original: nil
+        }
+    }
 }
 
 enum MobilePlaybackPreference: String, CaseIterable, Identifiable {

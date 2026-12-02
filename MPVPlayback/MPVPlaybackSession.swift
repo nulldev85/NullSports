@@ -120,6 +120,12 @@ public final class MPVPlaybackSession {
 
     public func setPlaybackSpeed(_ rate: Double) { core.setNumber("speed", rate) }
     public func setVideoFill(_ fills: Bool) { core.setNumber("panscan", fills ? 1 : 0) }
+    public func setVideoAspect(fill: Bool, stretch: Bool, aspectOverride: String?) {
+        core.setNumber("panscan", fill ? 1 : 0)
+        core.setFlag("keepaspect", !stretch)
+        core.setString("video-aspect-override", aspectOverride ?? "-1")
+    }
+    public func setAudioDelay(_ seconds: Double) { core.setNumber("audio-delay", seconds) }
     public func setSubtitlesAtTop(_ top: Bool) { core.setNumber("sub-pos", top ? 5 : 100) }
 
     public func play() { core.setFlag("pause", false) }
@@ -349,6 +355,12 @@ private final class MPVPlaybackCore: @unchecked Sendable {
             guard let self, let context = self.context else { return }
             var number = value
             _ = mpv_set_property(context, name, MPV_FORMAT_DOUBLE, &number)
+        }
+    }
+    func setString(_ name: String, _ value: String) {
+        queue.async { [weak self] in
+            guard let self, let context = self.context else { return }
+            _ = mpv_set_property_string(context, name, value)
         }
     }
     func selectTrack(type: String, id: Int?) {

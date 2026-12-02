@@ -64,6 +64,11 @@ struct MobileGuidePlayer: View {
     var embedsProviderInMetadata = false
     @State private var controlsVisible = true
     @State private var activeDrawerTab: MobileLiveDrawerTab? = nil
+    @State private var activeTool: MobileLiveToolKind? = nil
+    @State private var showToolsMenu = false
+    @State private var showSubtitleAppearance = false
+    @State private var sleepOption: MobileLiveSleepOption = .off
+    @State private var sleepTask: Task<Void, Never>?
     @State private var editingTimeline = false
     @State private var timelineBounds = CGRect.zero
     @State private var measuredHeaderHeight: CGFloat = 76
@@ -128,7 +133,7 @@ struct MobileGuidePlayer: View {
                 if expanded && (channelBanner != nil || visibleAlert != nil) {
                     messages
                 }
-                if (controlsVisible || activeDrawerTab != nil) && !MobileScreenLock.shared.isLocked {
+                if (controlsVisible || activeDrawerTab != nil || hasOpenPopover) && !MobileScreenLock.shared.isLocked {
                     if expanded { shade }
                     topBar
                     if !expanded {
@@ -143,11 +148,12 @@ struct MobileGuidePlayer: View {
                     }
                     if activeDrawerTab == nil {
                         transport
-                        if expanded && (onStepChannel != nil || (lastChannelName != nil && onLastChannel != nil)) {
+                        if expanded && !hasOpenPopover && (onStepChannel != nil || (lastChannelName != nil && onLastChannel != nil)) {
                             channelButtons
                         }
                     }
                     if expanded { expandedFoot }
+                    if expanded && hasOpenPopover { toolPopoverOverlay }
                 }
             }
             .foregroundStyle(LineupStyle.mediaText)
@@ -206,10 +212,20 @@ struct MobileGuidePlayer: View {
             if !full {
                 MobileScreenLock.shared.unlock()
                 activeDrawerTab = nil
+                activeTool = nil
+                showToolsMenu = false
             }
+        }
+        .onChange(of: showSubtitleAppearance) { _, shown in
+            if shown { hideControlsTask?.cancel() } else { scheduleAutoHide() }
+        }
+        .sheet(isPresented: $showSubtitleAppearance) {
+            MobileSubtitleSettingsSheet(controller: controller)
         }
         .onDisappear {
             hideControlsTask?.cancel()
+            sleepTask?.cancel()
+            sleepTask = nil
             MobileScreenLock.shared.endPlayerSession()
         }
     }
@@ -423,6 +439,8 @@ struct MobileGuidePlayer: View {
 
             MobileLiveDrawerPillBar(activeTab: $activeDrawerTab) {
                 if activeDrawerTab != nil {
+                    activeTool = nil
+                    showToolsMenu = false
                     hideControlsTask?.cancel()
                     controlsVisible = true
                 } else {
@@ -484,27 +502,105 @@ struct MobileGuidePlayer: View {
         .allowsHitTesting(false)
     }
 
-    /// Live stats and another channel for the game, in one sheet of glass.
+    /// Bottom-right Liquid Glass toolbar: audio, subtitles, aspect ratio,
+    /// engine picker, and sleep timer (collapsed into `•••` in portrait),
+    /// alongside live stats and channel picker when available.
     @ViewBuilder
     private var expandedToolbar: some View {
-        if onToggleStats != nil || onChooseChannel != nil {
-            HStack(spacing: 2) {
-                if let onToggleStats {
-                    toolButton(statsShown ? "chart.bar.fill" : "chart.bar",
-                               label: statsShown ? "Hide stats" : "Show stats") {
-                        showControls()
-                        onToggleStats()
+        HStack(spacing: 8) {
+            if onToggleStats != nil || onChooseChannel != nil {
+                HStack(spacing: 2) {
+                    if let onToggleStats {
+                        toolButton(statsShown ? "chart.bar.fill" : "chart.bar",
+                                   label: statsShown ? "Hide stats" : "Show stats") {
+                            activeTool = nil
+                            showToolsMenu = false
+                            showControls()
+                            onToggleStats()
+                        }
+                    }
+                    if let onChooseChannel {
+                        toolButton("list.bullet", label: "Choose another channel") {
+                            activeTool = nil
+                            showToolsMenu = false
+                            showControls()
+                            onChooseChannel()
+                        }
                     }
                 }
-                if let onChooseChannel {
-                    toolButton("list.bullet", label: "Choose another channel") {
-                        showControls()
-                        onChooseChannel()
-                    }
+                .padding(.horizontal, 6)
+                .lineupPlayerControlGlass(Capsule())
+            }
+
+            MobileLiveRightToolbar(
+                isLandscape: verticalSizeClass == .compact,
+                activeTool: $activeTool,
+                showToolsMenu: $showToolsMenu,
+                sleepActive: sleepOption != .off
+            ) {
+                if activeTool != nil || showToolsMenu {
+                    activeDrawerTab = nil
+                    hideControlsTask?.cancel()
+                    controlsVisible = true
+                } else {
+                    showControls()
                 }
             }
-            .padding(.horizontal, 6)
-            .lineupPlayerControlGlass(Capsule())
+        }
+    }
+
+    private var hasOpenPopover: Bool {
+        activeTool != nil || showToolsMenu
+    }
+
+    private var toolPopoverOverlay: some View {
+        let hasTimeline = controller.catchUpSource != nil && controller.error == nil
+        return VStack {
+            Spacer(minLength: 0)
+            HStack {
+                Spacer(minLength: 0)
+                MobileLiveToolPopover(
+                    controller: controller,
+                    activeTool: $activeTool,
+                    showToolsMenu: $showToolsMenu,
+                    programEnd: program?.end,
+                    sleepOption: $sleepOption,
+                    onOpenSubtitleAppearance: { showSubtitleAppearance = true },
+                    onSelectSleep: { applySleepTimer($0) },
+                    onDismiss: {
+                        withAnimation(.spring(response: 0.24, dampingFraction: 0.88)) {
+                            activeTool = nil
+                            showToolsMenu = false
+                        }
+                        scheduleAutoHide()
+                    }
+                )
+            }
+        }
+        .padding(.trailing, 24 + screenInsets.trailing)
+        .padding(.bottom, screenInsets.bottom + (hasTimeline ? 182 : 126))
+        .animation(.spring(response: 0.24, dampingFraction: 0.88), value: activeTool)
+        .animation(.spring(response: 0.24, dampingFraction: 0.88), value: showToolsMenu)
+    }
+
+    private func applySleepTimer(_ option: MobileLiveSleepOption) {
+        sleepTask?.cancel()
+        sleepTask = nil
+        sleepOption = option
+        guard let fireDate = option.fireDate(programEnd: program?.end) else {
+            sleepOption = .off
+            return
+        }
+        let delay = max(1, fireDate.timeIntervalSinceNow)
+        sleepTask = Task {
+            do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+            guard !Task.isCancelled else { return }
+            await MainActor.run {
+                sleepOption = .off
+                controller.stop()
+                MobileScreenLock.shared.endPlayerSession()
+                onClose()
+            }
         }
     }
 
@@ -560,7 +656,7 @@ struct MobileGuidePlayer: View {
 
     // MARK: Gestures
 
-    private var canSwipe: Bool { expanded && activeDrawerTab == nil && onStepChannel != nil && !MobileScreenLock.shared.isLocked }
+    private var canSwipe: Bool { expanded && activeDrawerTab == nil && !hasOpenPopover && onStepChannel != nil && !MobileScreenLock.shared.isLocked }
 
     private var channelSwipe: some Gesture {
         DragGesture(minimumDistance: 18, coordinateSpace: .named("GuidePlayer"))
@@ -579,6 +675,14 @@ struct MobileGuidePlayer: View {
     // as any other video player. Paused/loading/error states stay visible
     // since there's no motion to signal that the video is still alive.
     private func toggleControls() {
+        if hasOpenPopover {
+            withAnimation(.spring(response: 0.24, dampingFraction: 0.88)) {
+                activeTool = nil
+                showToolsMenu = false
+            }
+            scheduleAutoHide()
+            return
+        }
         if activeDrawerTab != nil {
             withAnimation(.spring(response: 0.26, dampingFraction: 0.88)) {
                 activeDrawerTab = nil
@@ -601,10 +705,10 @@ struct MobileGuidePlayer: View {
 
     private func scheduleAutoHide() {
         hideControlsTask?.cancel()
-        guard controller.isPlaying, !editingTimeline, activeDrawerTab == nil else { return }
+        guard controller.isPlaying, !editingTimeline, activeDrawerTab == nil, !hasOpenPopover, !showSubtitleAppearance else { return }
         hideControlsTask = Task {
             do { try await Task.sleep(for: .seconds(4)) } catch { return }
-            guard !Task.isCancelled, !editingTimeline, activeDrawerTab == nil else { return }
+            guard !Task.isCancelled, !editingTimeline, activeDrawerTab == nil, !hasOpenPopover, !showSubtitleAppearance else { return }
             controlsVisible = false
         }
     }
