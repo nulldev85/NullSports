@@ -575,7 +575,7 @@ struct MobileGuidePlayer: View {
         .transition(.opacity)
     }
 
-    /// Channel logo, channel name, program title, and technical format pills
+    /// Channel logo, program title, and technical format pills
     /// (`2160p60`, `HDR10`, `STEREO AAC`) anchored at bottom-left.
     private var nowPlaying: some View {
         let replay = controller.catchUp
@@ -589,13 +589,6 @@ struct MobileGuidePlayer: View {
                     }
                 }
                 .frame(maxWidth: 150, maxHeight: 34, alignment: .leading)
-            }
-
-            if title != nil {
-                Text(stream.name)
-                    .font(.inter(13, .medium))
-                    .foregroundStyle(LineupStyle.mediaText.opacity(0.72))
-                    .lineLimit(1)
             }
 
             Text(title ?? stream.name)
@@ -719,14 +712,18 @@ struct MobileGuidePlayer: View {
 
                 GeometryReader { geo in
                     let clamped = min(max(currentFraction, 0), 1)
-                    let fillWidth = max(6, geo.size.width * clamped)
+                    let fillWidth = max(8, geo.size.width * clamped)
+                    let barHeight: CGFloat = editingTimeline ? 9 : 7
                     ZStack(alignment: .leading) {
                         Capsule()
-                            .fill(Color.white.opacity(0.22))
-                            .frame(height: editingTimeline ? 8 : 6)
+                            .fill(Color.black.opacity(0.45))
+                            .overlay(Capsule().strokeBorder(Color.white.opacity(0.18), lineWidth: 0.9))
+                            .frame(height: barHeight)
                         Capsule()
-                            .fill(LineupStyle.highlight)
-                            .frame(width: fillWidth, height: editingTimeline ? 8 : 6)
+                            .fill(Color.black.opacity(0.35))
+                            .overlay(Capsule().fill(LineupStyle.highlight.opacity(0.28)))
+                            .overlay(Capsule().strokeBorder(LineupStyle.highlight.opacity(0.75), lineWidth: 1))
+                            .frame(width: fillWidth, height: barHeight)
                     }
                     .frame(maxHeight: .infinity)
                     .contentShape(Rectangle())
@@ -772,12 +769,23 @@ struct MobileGuidePlayer: View {
                 } label: {
                     Text("LIVE")
                         .font(.inter(11.5, .bold))
-                        .foregroundStyle(LineupStyle.onHighlight)
-                        .padding(.horizontal, 10)
+                        .foregroundStyle(LineupStyle.mediaText)
+                        .padding(.horizontal, 11)
                         .padding(.vertical, 4)
-                        .background(
-                            (atLive ? LineupStyle.highlight : Color.white.opacity(0.24)),
-                            in: Capsule()
+                        .background {
+                            Capsule()
+                                .fill(Color.black.opacity(0.48))
+                                .overlay(
+                                    Capsule()
+                                        .fill(atLive ? LineupStyle.highlight.opacity(0.24) : Color.white.opacity(0.08))
+                                )
+                        }
+                        .overlay(
+                            Capsule()
+                                .strokeBorder(
+                                    atLive ? LineupStyle.highlight.opacity(0.72) : Color.white.opacity(0.28),
+                                    lineWidth: 1
+                                )
                         )
                         .fixedSize()
                 }
