@@ -1227,12 +1227,13 @@ struct MobileLiveView: View {
     }
 
     private func showPreview(_ stream: XtreamStream, for game: SportsGame?) {
-        setExpanded(false)
+        pickingMultiviewSecond = false
         playback.shutdown()
         playback = MobilePlaybackController()
         if let current = previewStream, current.id != stream.id { previousChannel = current }
         previewStream = stream
         previewGame = game
+        setExpanded(true)
         // Failover only exists where there is a game to verify against. Without
         // it the controller retries this channel's own URLs and stops, which is
         // the right behaviour for plain channel playback.

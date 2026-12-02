@@ -1113,7 +1113,10 @@ struct MobileGuideView: View {
             multiview = MobileMultiviewSession(tiles: tiles)
             return
         }
-        guard selectedStream?.id != stream.id else { return }
+        guard selectedStream?.id != stream.id else {
+            setExpanded(true)
+            return
+        }
         // A new selection gets a new VLC session and surface. A stopped renderer
         // from an earlier tab visit must never become the next channel's output.
         if let current = selectedStream { previousChannel = current }
@@ -1121,6 +1124,7 @@ struct MobileGuideView: View {
         playback.shutdown()
         playback = MobilePlaybackController()
         selectedStream = stream
+        setExpanded(true)
         playback.remoteHandoffTitle = stream.name
         playback.remoteHandoffSubtitle = library.guidePrograms(for: stream).first(where: \.isLive)?.title
         playback.start(urls: library.playbackURLs(for: stream), channelID: stream.id)
