@@ -255,20 +255,13 @@ struct MobileGuidePlayer: View {
                         onChooseChannel()
                     }
                 }
-                let landscape = verticalSizeClass == .compact
-                control(landscape ? "rotate.left" : "rotate.right",
-                        label: landscape ? "Switch to portrait" : "Switch to landscape") {
-                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                    showControls()
-                    MobileScreenLock.shared.toggleLandscape()
-                }
-                // The lock is for a picture that fills the screen; over the
-                // guide there is the guide itself to touch.
-                if expanded {
-                    control("lock", label: "Lock screen") {
-                        hideControlsTask?.cancel()
-                        controlsVisible = false
-                        MobileScreenLock.shared.lock()
+                if !expanded {
+                    let landscape = verticalSizeClass == .compact
+                    control(landscape ? "rotate.left" : "rotate.right",
+                            label: landscape ? "Switch to portrait" : "Switch to landscape") {
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        showControls()
+                        MobileScreenLock.shared.toggleLandscape()
                     }
                 }
                 if controller.canOfferPictureInPicture {
@@ -530,6 +523,25 @@ struct MobileGuidePlayer: View {
                 }
                 .padding(.horizontal, 6)
                 .lineupPlayerControlGlass(Capsule())
+            }
+
+            control("lock.open", label: "Lock screen") {
+                activeTool = nil
+                showToolsMenu = false
+                activeDrawerTab = nil
+                hideControlsTask?.cancel()
+                controlsVisible = false
+                MobileScreenLock.shared.lock()
+            }
+
+            let landscape = verticalSizeClass == .compact
+            control(landscape ? "rectangle.portrait.rotate" : "rectangle.landscape.rotate",
+                    label: landscape ? "Switch to portrait" : "Switch to landscape") {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                activeTool = nil
+                showToolsMenu = false
+                showControls()
+                MobileScreenLock.shared.toggleLandscape()
             }
 
             MobileLiveRightToolbar(
