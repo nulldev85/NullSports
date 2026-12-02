@@ -8,6 +8,10 @@ struct LibraryMetadataSettingsView: View {
     #if os(tvOS)
     @State private var choosingMetadata = false
     @State private var choosingEpisodes = false
+    @State private var choosingAudio = false
+    @State private var choosingSubtitles = false
+    @AppStorage(PlaybackAudioPreference.key) private var audioLanguage = ""
+    @AppStorage(MobileSubtitlePreferences.languageKey) private var subtitleLanguage = ""
     #endif
 
     private var metadataBinding: Binding<LibraryMetadataSource> {
@@ -40,6 +44,16 @@ struct LibraryMetadataSettingsView: View {
                     switchRow("Ambient Mode", symbol: "sparkles.tv", isOn: $ambientMode)
                 }
                 Text("Uses matching community timestamps from IntroDB for Library playback. Missing credit timestamps keep the normal prompt near the end. Nothing skips automatically. Ambient Mode spreads the picture's colours softly into any black around it.")
+                    .font(.inter(21)).foregroundStyle(LineupPanelStyle.quiet)
+                Text("Languages").font(.inter(30, .bold)).padding(.top, 12)
+                VStack(spacing: 16) {
+                    valueRow("Audio", symbol: "waveform",
+                             value: PlaybackAudioPreference.name(for: audioLanguage)) { choosingAudio = true }
+                    valueRow("Subtitles", symbol: "captions.bubble",
+                             value: MobileSubtitlePreferences.languages.first { $0.0 == subtitleLanguage }?.1
+                                ?? "Player Default") { choosingSubtitles = true }
+                }
+                Text("What a movie or episode starts with. A show remembers the audio and subtitles you pick while watching it, and uses those instead.")
                     .font(.inter(21)).foregroundStyle(LineupPanelStyle.quiet)
                 Text("Artwork").font(.inter(30, .bold)).padding(.top, 12)
                 VStack(spacing: 16) {
@@ -76,6 +90,21 @@ struct LibraryMetadataSettingsView: View {
         }
         .tvChoices("Episode data", symbol: "tv", isPresented: $choosingEpisodes) {
             choices(episodes: true)
+        }
+        .tvChoices("Audio Language", symbol: "waveform", isPresented: $choosingAudio) {
+            PlaybackAudioPreference.languages.map { code, name in
+                TVChoice(name, id: "audio-" + code, isSelected: audioLanguage == code) { audioLanguage = code }
+            }
+        }
+        .tvChoices("Subtitle Language", symbol: "captions.bubble", isPresented: $choosingSubtitles) {
+            MobileSubtitlePreferences.languages.map { code, name in
+                TVChoice(name, id: "subtitles-" + code, isSelected: subtitleLanguage == code) {
+                    // As the player's own subtitle settings save it.
+                    var preferences = MobileSubtitlePreferences()
+                    preferences.language = code
+                    preferences.save(to: .standard)
+                }
+            }
         }
         #else
         List {
@@ -159,6 +188,22 @@ struct LibraryMetadataSettingsView: View {
                 Text(title).font(.inter(26, .semibold))
                 Spacer()
                 Text(value.title).font(.inter(25)).foregroundStyle(LineupStyle.highlight)
+                Image(systemName: "chevron.down").font(.system(size: 19, weight: .semibold))
+            }
+            .padding(24)
+            .background(LineupPanelStyle.well, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        }
+    }
+
+    /// A setting with a value to choose: Select opens its choices.
+    private func valueRow(_ title: String, symbol: String, value: String,
+                          action: @escaping () -> Void) -> some View {
+        TVSelectable(scale: 1.015, fillRadius: 18, action: action) {
+            HStack(spacing: 20) {
+                LineupIconTile(symbol: symbol, size: 42)
+                Text(title).font(.inter(26, .semibold))
+                Spacer()
+                Text(value).font(.inter(25)).foregroundStyle(LineupStyle.highlight)
                 Image(systemName: "chevron.down").font(.system(size: 19, weight: .semibold))
             }
             .padding(24)

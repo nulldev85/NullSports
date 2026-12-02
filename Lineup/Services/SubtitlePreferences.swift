@@ -46,3 +46,31 @@ struct MobileSubtitlePreferences: Equatable {
             || (!normalizedActual.contains("-") && normalizedActual == normalizedPreferred.components(separatedBy: "-")[0])
     }
 }
+
+/// The sound a movie or episode opens with, before any choice kept for its
+/// show. Empty is Lineup's own: English where there is a choice.
+enum PlaybackAudioPreference {
+    static let key = "Lineup.audio.preferredLanguage.v1"
+    static let languages: [(String, String)] = [("", "Default")] + MobileSubtitlePreferences.languages.dropFirst()
+
+    static func language(_ defaults: UserDefaults = .standard) -> String {
+        let saved = defaults.string(forKey: key) ?? ""
+        return languages.contains { $0.0 == saved } ? saved : ""
+    }
+
+    static func name(for code: String) -> String {
+        languages.first { $0.0 == code }?.1 ?? "Default"
+    }
+
+    /// Every name an engine may give the language: "pt-br" is also "pt"
+    /// and "por", as a file's tracks are tagged either way.
+    static func codes(_ code: String) -> [String] {
+        guard !code.isEmpty else { return [] }
+        let base = String(code.split(separator: "-").first ?? Substring(code))
+        let long = ["en": ["eng"], "es": ["spa"], "fr": ["fre", "fra"], "de": ["ger", "deu"],
+                    "it": ["ita"], "pt": ["por"], "ja": ["jpn"], "ko": ["kor"], "ar": ["ara"],
+                    "hi": ["hin"], "zh": ["chi", "zho"]][base] ?? []
+        var seen = Set<String>()
+        return ([code, base] + long).filter { seen.insert($0).inserted }
+    }
+}

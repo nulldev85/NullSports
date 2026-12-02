@@ -984,6 +984,10 @@ struct MobileAccountView: View {
     @AppStorage(MediaStreamRow.badgesAboveKey) private var badgesAbove = false
     /// The player's glow around the picture, as YouTube's ambient mode.
     @AppStorage("Lineup.player.ambient.v1") private var ambientMode = true
+    @AppStorage(PlaybackAudioPreference.key) private var audioLanguage = ""
+    @AppStorage(MobileSubtitlePreferences.languageKey) private var subtitleLanguage = ""
+    @State private var choosingAudioLanguage = false
+    @State private var choosingSubtitleLanguage = false
     @State private var choosingAccent = false
     @State private var settingUpTV = false
     // The Library's options, which its dropdown used to hold.
@@ -1368,7 +1372,26 @@ struct MobileAccountView: View {
     @inline(never) private func playbackPage() -> AnyView {
         AnyView(settingsPage("Playback") {
             playbackSection
+            languagesSection
             streamsSection
+        }
+        .lineupChoices("Audio Language", symbol: "waveform", isPresented: $choosingAudioLanguage) {
+            PlaybackAudioPreference.languages.map { code, name in
+                MobileMenuItem(name, id: "audio-" + code, isSelected: PlaybackAudioPreference.language() == code) {
+                    audioLanguage = code
+                }
+            }
+        }
+        .lineupChoices("Subtitle Language", symbol: "captions.bubble", isPresented: $choosingSubtitleLanguage) {
+            MobileSubtitlePreferences.languages.map { code, name in
+                MobileMenuItem(name, id: "subtitles-" + code, isSelected: MobileSubtitlePreferences().language == code) {
+                    // As the player's own subtitle settings save it, so
+                    // online subtitle search follows it too.
+                    var preferences = MobileSubtitlePreferences()
+                    preferences.language = code
+                    preferences.save(to: .standard)
+                }
+            }
         })
     }
 
@@ -1555,6 +1578,28 @@ struct MobileAccountView: View {
                         .font(.system(size: 11.5, weight: .bold, design: .rounded))
                         .foregroundStyle(Color.white.opacity(0.28))
                 }
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    /// What a movie or episode starts with. A show keeps what was picked
+    /// while watching it, over these.
+    private var languagesSection: some View {
+        let subtitles = MobileSubtitlePreferences.languages.first { $0.0 == subtitleLanguage }?.1 ?? "Player Default"
+        return settingsGroup("LANGUAGES",
+                             footer: "What a movie or episode starts with. A show remembers the audio and subtitles you pick while watching it, and uses those instead.") {
+            Button { choosingAudioLanguage = true } label: {
+                cardRow("Audio", symbol: "waveform",
+                        tint: Color(red: 0.36, green: 0.64, blue: 1.0),
+                        value: PlaybackAudioPreference.name(for: audioLanguage))
+            }
+            .buttonStyle(.plain)
+            cardDivider
+            Button { choosingSubtitleLanguage = true } label: {
+                cardRow("Subtitles", symbol: "captions.bubble.fill",
+                        tint: Color(red: 0.24, green: 0.78, blue: 0.74),
+                        value: subtitles)
             }
             .buttonStyle(.plain)
         }

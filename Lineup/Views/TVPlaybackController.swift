@@ -1316,7 +1316,12 @@ struct PlaybackClockReader<Content: View>: View {
         } else if !subtitlePreferences.language.isEmpty {
             languages.subtitles = [subtitlePreferences.language]
         }
-        if let audio = showTracks?.audio?.language { languages.audio = [audio] }
+        if let audio = showTracks?.audio?.language {
+            languages.audio = [audio]
+        } else {
+            // The language chosen in Settings, before English.
+            languages.audio = PlaybackAudioPreference.codes(PlaybackAudioPreference.language(defaults))
+        }
         return languages
     }
 
