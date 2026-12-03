@@ -228,12 +228,20 @@ struct MobileLiveDrawerContent: View {
             if let activeTitle, !activeTitle.isEmpty {
                 HStack(spacing: 8) {
                     Text(controller.catchUp != nil ? "REPLAY" : "NOW")
-                        .font(.inter(10, .black))
-                        .tracking(0.6)
-                        .foregroundStyle(LineupStyle.onHighlight)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(LineupStyle.highlight, in: Capsule())
+                        .font(.inter(10.5, .bold))
+                        .tracking(0.5)
+                        .foregroundStyle(LineupStyle.mediaText)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 3.5)
+                        .background {
+                            Capsule()
+                                .fill(Color.black.opacity(0.48))
+                                .overlay(Capsule().fill(LineupStyle.highlight.opacity(0.24)))
+                        }
+                        .overlay(
+                            Capsule()
+                                .strokeBorder(LineupStyle.highlight.opacity(0.72), lineWidth: 1)
+                        )
 
                     Text(activeTitle)
                         .font(.inter(16, .bold))
@@ -256,13 +264,17 @@ struct MobileLiveDrawerContent: View {
                 if let progress {
                     GeometryReader { geo in
                         ZStack(alignment: .leading) {
-                            Capsule().fill(Color.white.opacity(0.20))
                             Capsule()
-                                .fill(LineupStyle.highlight)
-                                .frame(width: max(4, geo.size.width * progress))
+                                .fill(Color.black.opacity(0.45))
+                                .overlay(Capsule().strokeBorder(Color.white.opacity(0.18), lineWidth: 0.9))
+                            Capsule()
+                                .fill(Color.black.opacity(0.35))
+                                .overlay(Capsule().fill(LineupStyle.highlight.opacity(0.28)))
+                                .overlay(Capsule().strokeBorder(LineupStyle.highlight.opacity(0.75), lineWidth: 1))
+                                .frame(width: max(8, geo.size.width * progress))
                         }
                     }
-                    .frame(height: 3)
+                    .frame(height: 7)
                 }
 
                 if !activeDetail.isEmpty {
