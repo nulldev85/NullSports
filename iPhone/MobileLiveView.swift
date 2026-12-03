@@ -708,29 +708,30 @@ struct MobileLiveView: View {
                 }
 
                 if !library.followedTeams.isEmpty {
+                    let gold = Color(red: 1.0, green: 0.80, blue: 0.25)
                     Button {
                         onlyFollowed.toggle()
                     } label: {
                         HStack(spacing: 5) {
                             Image(systemName: onlyFollowed ? "star.fill" : "star")
                                 .font(.system(size: 11.5, weight: .bold, design: .rounded))
-                                .foregroundStyle(onlyFollowed ? Color.black : Color(red: 1.0, green: 0.80, blue: 0.25))
+                                .foregroundStyle(gold)
                             Text("My Teams")
-                                .font(.inter(12.5, .bold))
-                                .foregroundStyle(onlyFollowed ? Color.black : Color.white.opacity(0.88))
+                                .font(.inter(12.5, onlyFollowed ? .bold : .semibold))
+                                .foregroundStyle(onlyFollowed ? Color.white : Color.white.opacity(0.88))
                         }
                         .padding(.horizontal, 12)
                         .frame(height: 34)
                         .background(
                             onlyFollowed
-                                ? AnyShapeStyle(Color(red: 1.0, green: 0.82, blue: 0.28))
+                                ? AnyShapeStyle(gold.opacity(0.18))
                                 : AnyShapeStyle(Color.white.opacity(0.075)),
                             in: Capsule()
                         )
                         .overlay(
                             Capsule().strokeBorder(
-                                onlyFollowed ? Color.clear : Color.white.opacity(0.11),
-                                lineWidth: 0.8
+                                onlyFollowed ? gold.opacity(0.65) : Color.white.opacity(0.11),
+                                lineWidth: onlyFollowed ? 1 : 0.8
                             )
                         )
                     }
@@ -798,28 +799,28 @@ struct MobileLiveView: View {
                 } else if let symbol {
                     Image(systemName: symbol)
                         .font(.system(size: 11.5, weight: .bold, design: .rounded))
-                        .foregroundStyle(selected ? Color.black : LineupStyle.highlight)
+                        .foregroundStyle(LineupStyle.highlight)
                 }
                 Text(title)
-                    .font(.inter(12.5, selected ? .heavy : .semibold))
-                    .foregroundStyle(selected ? Color.black : Color.white.opacity(0.88))
+                    .font(.inter(12.5, selected ? .bold : .semibold))
+                    .foregroundStyle(selected ? Color.white : Color.white.opacity(0.88))
                     .lineLimit(1)
                 if liveCount > 0 {
                     Circle()
-                        .fill(selected ? Color.black.opacity(0.70) : LineupStyle.liveDot)
+                        .fill(LineupStyle.liveDot)
                         .frame(width: 6, height: 6)
                 }
             }
             .padding(.horizontal, 12)
             .frame(height: 34)
             .background(
-                selected ? Color.white : Color.white.opacity(0.075),
+                selected ? LineupStyle.highlight.opacity(0.18) : Color.white.opacity(0.075),
                 in: Capsule()
             )
             .overlay(
                 Capsule().strokeBorder(
-                    selected ? Color.clear : Color.white.opacity(0.11),
-                    lineWidth: 0.8
+                    selected ? LineupStyle.highlight.opacity(0.65) : Color.white.opacity(0.11),
+                    lineWidth: selected ? 1 : 0.8
                 )
             )
         }
