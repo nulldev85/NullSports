@@ -147,7 +147,68 @@ struct SportsScheduleClient: Sendable {
             errorMessage: errors.isEmpty ? nil : errors.joined(separator: " "))
     }
 
+    private static let directESPNPaths: [(SportsLeague, String, String)] = [
+        (.nfl, "football/nfl", "limit=100"),
+        (.ncaaf, "football/college-football", "groups=80&limit=1000"),
+        (.nba, "basketball/nba", "limit=100"),
+        (.nhl, "hockey/nhl", "limit=100"),
+        (.mlb, "baseball/mlb", "limit=100"),
+    ]
+
+    /// Fetches NFL, NCAAF, NBA, NHL, and MLB directly from ESPN's scoreboard
+    /// endpoints so live scores update in real time without depending on a
+    /// datacenter proxy IP. Falls back to the shared cache proxy only for any
+    /// league whose direct ESPN request fails.
     private func combinedSchedule(for day: String) async throws -> Snapshot {
+        var result: [SportsLeague: [SportsGame]] = [:]
+        var failed: Set<SportsLeague> = []
+
+        await withTaskGroup(of: (SportsLeague, Result<[SportsGame], Error>).self) { group in
+            for (league, path, query) in Self.directESPNPaths {
+                group.addTask {
+                    do {
+                        guard let url = URL(string: "https://site.api.espn.com/apis/site/v2/sports/\(path)/scoreboard?dates=\(day)&\(query)") else {
+                            throw ScheduleError.invalidURL
+                        }
+                        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
+                        request.setValue("application/json", forHTTPHeaderField: "Accept")
+                        let (data, response) = try await URLSession.shared.countedData(for: request)
+                        guard let http = response as? HTTPURLResponse else { throw ScheduleError.noHTTPResponse }
+                        guard http.statusCode == 200 else { throw ScheduleError.httpStatus(http.statusCode) }
+                        guard !data.isEmpty else { throw ScheduleError.emptyResponse }
+                        var games = try ExpandedSportsScheduleClient.teamGames(data: data, league: league)
+                        if league == .nfl, let redZone = NFLRedZoneSchedule.event(for: games) {
+                            games.append(redZone)
+                        }
+                        return (league, .success(games.sorted { $0.start < $1.start }))
+                    } catch {
+                        return (league, .failure(error))
+                    }
+                }
+            }
+            for await (league, outcome) in group {
+                switch outcome {
+                case .success(let games): result[league] = games
+                case .failure: failed.insert(league)
+                }
+            }
+        }
+
+        if !failed.isEmpty, let proxy = try? await proxyCombinedSchedule(for: day) {
+            for league in failed where proxy.loadedLeagues.contains(league) {
+                if let games = proxy.games[league] {
+                    result[league] = games
+                    failed.remove(league)
+                }
+            }
+        }
+
+        let loaded = Set(SportsLeague.allCases).subtracting(Self.ownFeeds).subtracting(failed)
+        let errorMessage = failed.isEmpty ? nil : "Temporarily unavailable: \(failed.map(\.shortName).sorted().joined(separator: ", "))."
+        return Snapshot(games: result, loadedLeagues: loaded, errorMessage: errorMessage)
+    }
+
+    private func proxyCombinedSchedule(for day: String) async throws -> Snapshot {
         guard let url = URL(string: "https://sports.mateomedia.link/v1/games?date=\(day)") else {
             throw ScheduleError.invalidURL
         }
