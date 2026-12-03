@@ -1,5 +1,96 @@
 import Foundation
 
+/// Shared per-URL cache, in-flight coalescing, and 403/429 circuit-breaker for
+/// direct `site.api.espn.com` scoreboard fetches so Lineup never fires request
+/// bursts (e.g. off-season leagues or repeated retries into a 403) that trip
+/// Akamai rate limiting on a user's home IP.
+actor ESPNScoreboardCache {
+    static let shared = ESPNScoreboardCache()
+
+    private struct Entry {
+        let games: [SportsGame]
+        let freshUntil: Date
+    }
+
+    private var entries: [URL: Entry] = [:]
+    private var pending: [URL: Task<[SportsGame], Error>] = [:]
+    private var rateLimitedUntil: Date?
+    private var consecutiveBlocks = 0
+
+    func isCoolingDown(now: Date = Date()) -> Bool {
+        guard let until = rateLimitedUntil else { return false }
+        if now < until { return true }
+        rateLimitedUntil = nil
+        return false
+    }
+
+    func recordHTTPStatus(_ status: Int, now: Date = Date()) {
+        if status == 403 || status == 429 {
+            consecutiveBlocks = min(consecutiveBlocks + 1, 3)
+            let backoffSeconds: TimeInterval = TimeInterval(300 * consecutiveBlocks) // 5m, 10m, 15m
+            rateLimitedUntil = now.addingTimeInterval(backoffSeconds)
+        } else if (200..<300).contains(status) {
+            consecutiveBlocks = 0
+            rateLimitedUntil = nil
+        }
+    }
+
+    func loadGames(
+        url: URL,
+        isFutureDay: Bool,
+        fetch: @escaping @Sendable (URL) async throws -> (Data, Int),
+        parse: @escaping @Sendable (Data) throws -> [SportsGame]
+    ) async throws -> [SportsGame] {
+        let now = Date()
+        if let saved = entries[url], now < saved.freshUntil {
+            return saved.games
+        }
+        if isCoolingDown(now: now) {
+            if let saved = entries[url] { return saved.games }
+            throw ScheduleError.httpStatus(403)
+        }
+        if let task = pending[url] {
+            return try await task.value
+        }
+
+        let task = Task<[SportsGame], Error> {
+            let (data, status) = try await fetch(url)
+            await self.recordHTTPStatus(status)
+            guard status == 200 else { throw ScheduleError.httpStatus(status) }
+            guard !data.isEmpty else { throw ScheduleError.emptyResponse }
+            return try parse(data)
+        }
+        pending[url] = task
+        defer { pending[url] = nil }
+
+        do {
+            let games = try await task.value
+            let done = Date()
+            let ttl = Self.cacheLifetime(for: games, isFutureDay: isFutureDay, now: done)
+            entries[url] = Entry(games: games, freshUntil: done.addingTimeInterval(ttl))
+            if entries.count > 64 {
+                entries = entries.filter { $0.value.freshUntil > done.addingTimeInterval(-3600) }
+            }
+            return games
+        } catch {
+            if let saved = entries[url], isCoolingDown() {
+                return saved.games
+            }
+            throw error
+        }
+    }
+
+    private static func cacheLifetime(for games: [SportsGame], isFutureDay: Bool, now: Date) -> TimeInterval {
+        if isFutureDay { return 3600 } // 60 min for tomorrow's slate
+        if games.isEmpty { return 1800 } // 30 min for off-season / empty days
+        let hasActiveOrImminent = games.contains {
+            $0.state == "in" || ($0.state == "pre" && $0.start < now.addingTimeInterval(900)
+                && $0.start > now.addingTimeInterval(-12 * 3600))
+        }
+        return hasActiveOrImminent ? 45 : 600 // 45s while live/starting soon, 10m when idle
+    }
+}
+
 struct SportsScheduleClient: Sendable {
     struct Snapshot: Sendable {
         let games: [SportsLeague: [SportsGame]]
@@ -156,12 +247,17 @@ struct SportsScheduleClient: Sendable {
     ]
 
     /// Fetches NFL, NCAAF, NBA, NHL, and MLB directly from ESPN's scoreboard
-    /// endpoints so live scores update in real time without depending on a
-    /// datacenter proxy IP. Falls back to the shared cache proxy only for any
-    /// league whose direct ESPN request fails.
+    /// endpoints through `ESPNScoreboardCache` (smart TTLs + 403/429 backoff)
+    /// so live scores update in real time without hammering ESPN. Falls back to
+    /// the shared cache proxy only for any league whose direct request fails.
     private func combinedSchedule(for day: String) async throws -> Snapshot {
         var result: [SportsLeague: [SportsGame]] = [:]
         var failed: Set<SportsLeague> = []
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyyMMdd"
+        let todayString = formatter.string(from: Date())
+        let isFutureDay = day > todayString
 
         await withTaskGroup(of: (SportsLeague, Result<[SportsGame], Error>).self) { group in
             for (league, path, query) in Self.directESPNPaths {
@@ -170,17 +266,25 @@ struct SportsScheduleClient: Sendable {
                         guard let url = URL(string: "https://site.api.espn.com/apis/site/v2/sports/\(path)/scoreboard?dates=\(day)&\(query)") else {
                             throw ScheduleError.invalidURL
                         }
-                        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
-                        request.setValue("application/json", forHTTPHeaderField: "Accept")
-                        let (data, response) = try await URLSession.shared.countedData(for: request)
-                        guard let http = response as? HTTPURLResponse else { throw ScheduleError.noHTTPResponse }
-                        guard http.statusCode == 200 else { throw ScheduleError.httpStatus(http.statusCode) }
-                        guard !data.isEmpty else { throw ScheduleError.emptyResponse }
-                        var games = try ExpandedSportsScheduleClient.teamGames(data: data, league: league)
-                        if league == .nfl, let redZone = NFLRedZoneSchedule.event(for: games) {
-                            games.append(redZone)
-                        }
-                        return (league, .success(games.sorted { $0.start < $1.start }))
+                        let games = try await ESPNScoreboardCache.shared.loadGames(
+                            url: url,
+                            isFutureDay: isFutureDay,
+                            fetch: { targetURL in
+                                var request = URLRequest(url: targetURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
+                                request.setValue("application/json", forHTTPHeaderField: "Accept")
+                                let (data, response) = try await URLSession.shared.countedData(for: request)
+                                guard let http = response as? HTTPURLResponse else { throw ScheduleError.noHTTPResponse }
+                                return (data, http.statusCode)
+                            },
+                            parse: { data in
+                                var parsed = try ExpandedSportsScheduleClient.teamGames(data: data, league: league)
+                                if league == .nfl, let redZone = NFLRedZoneSchedule.event(for: parsed) {
+                                    parsed.append(redZone)
+                                }
+                                return parsed.sorted { $0.start < $1.start }
+                            }
+                        )
+                        return (league, .success(games))
                     } catch {
                         return (league, .failure(error))
                     }
@@ -264,12 +368,22 @@ struct SportsScheduleClient: Sendable {
         guard let url = URL(string: "https://site.api.espn.com/apis/site/v2/sports/mma/ufc/scoreboard?dates=\(day)") else {
             throw ScheduleError.invalidURL
         }
-        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        let (data, response) = try await URLSession.shared.countedData(for: request)
-        guard let http = response as? HTTPURLResponse else { throw ScheduleError.noHTTPResponse }
-        guard http.statusCode == 200 else { throw ScheduleError.httpStatus(http.statusCode) }
-        return try Self.ufcGames(data: data)
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyyMMdd"
+        let isFutureDay = day > formatter.string(from: Date())
+        return try await ESPNScoreboardCache.shared.loadGames(
+            url: url,
+            isFutureDay: isFutureDay,
+            fetch: { targetURL in
+                var request = URLRequest(url: targetURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
+                request.setValue("application/json", forHTTPHeaderField: "Accept")
+                let (data, response) = try await URLSession.shared.countedData(for: request)
+                guard let http = response as? HTTPURLResponse else { throw ScheduleError.noHTTPResponse }
+                return (data, http.statusCode)
+            },
+            parse: { data in try Self.ufcGames(data: data) }
+        )
     }
 
     static func ufcGames(data: Data) throws -> [SportsGame] {

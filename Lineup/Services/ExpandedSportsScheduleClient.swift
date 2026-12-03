@@ -18,10 +18,17 @@ actor ExpandedSportsScheduleClient {
     init(competitions: [SportsCompetition] = SportsCompetitionCatalog.bundled.competitions,
          now: @escaping @Sendable () -> Date = { Date() },
          transport: @escaping Transport = { url in
+             if await ESPNScoreboardCache.shared.isCoolingDown() {
+                 throw ExpandedSportsError.invalidResponse
+             }
              var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
              request.setValue("application/json", forHTTPHeaderField: "Accept")
              let (data, response) = try await URLSession.shared.countedData(for: request)
-             guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
+             guard let http = response as? HTTPURLResponse else {
+                 throw ExpandedSportsError.invalidResponse
+             }
+             await ESPNScoreboardCache.shared.recordHTTPStatus(http.statusCode)
+             guard http.statusCode == 200 else {
                  throw ExpandedSportsError.invalidResponse
              }
              return data
@@ -164,10 +171,11 @@ actor ExpandedSportsScheduleClient {
         let result = try await work.value
         let time = now()
         let changesSoon = result.games.contains {
-            $0.state == "in" || ($0.state == "pre" && $0.start < time.addingTimeInterval(600)
+            $0.state == "in" || ($0.state == "pre" && $0.start < time.addingTimeInterval(900)
                 && $0.start > time.addingTimeInterval(-12 * 3600))
         }
-        cache[url] = Cached(feed: result, until: time.addingTimeInterval(changesSoon ? 20 : 300))
+        let ttl: TimeInterval = result.games.isEmpty ? 1800 : (changesSoon ? 45 : 600)
+        cache[url] = Cached(feed: result, until: time.addingTimeInterval(ttl))
         cache = cache.filter { $0.value.until > time.addingTimeInterval(-86_400) }
         return result
     }
