@@ -222,13 +222,20 @@ actor ExpandedSportsScheduleClient {
     }
 
     static func collegeBasketballGames(data: Data) throws -> [SportsGame] {
-        collegeBasketballGames(events: try events(in: data))
+        try teamGames(data: data, league: .ncaab)
     }
 
-    /// Men's college basketball, read the way the schedule service reads
-    /// college football: ESPN's ids, full team names, and each side's place
-    /// in the AP Top 25 as ESPN's own scoreboard gives it.
+    /// Standard ESPN team-sport scoreboard parser shared across pro and college
+    /// leagues (NFL, NCAAF, NBA, NHL, MLB, NCAAB).
+    static func teamGames(data: Data, league: SportsLeague) throws -> [SportsGame] {
+        teamGames(events: try events(in: data), league: league)
+    }
+
     private static func collegeBasketballGames(events: [[String: Any]]) -> [SportsGame] {
+        teamGames(events: events, league: .ncaab)
+    }
+
+    private static func teamGames(events: [[String: Any]], league: SportsLeague) -> [SportsGame] {
         events.compactMap { event in
             guard let contest = (event["competitions"] as? [[String: Any]])?.first,
                   contest["timeValid"] as? Bool != false,
@@ -241,7 +248,7 @@ actor ExpandedSportsScheduleClient {
                   knownTeam(awayTeam), knownTeam(homeTeam) else { return nil }
             let status = Self.status(contest["status"] ?? event["status"])
             let venue = contest["venue"] as? [String: Any] ?? [:]
-            var game = SportsGame(id: "ncaab-\(text(event["id"]))", league: .ncaab, start: start,
+            var game = SportsGame(id: "\(league.rawValue)-\(text(event["id"]))", league: league, start: start,
                 awayTeam: text(awayTeam["displayName"]), homeTeam: text(homeTeam["displayName"]),
                 awayAbbreviation: text(awayTeam["abbreviation"]), homeAbbreviation: text(homeTeam["abbreviation"]),
                 awayLogo: text(awayTeam["logo"]), homeLogo: text(homeTeam["logo"]),

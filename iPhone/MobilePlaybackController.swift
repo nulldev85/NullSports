@@ -77,6 +77,8 @@ final class MobilePlaybackController: ObservableObject {
         mpvSession?.setSubtitlesAtTop(top)
     }
     @Published private(set) var videoFills = false
+    @Published private(set) var videoAspectMode: MobileVideoAspectMode = .original
+    @Published private(set) var audioDelaySeconds: Double = 0
     var forwardBufferSeconds: Double? { engine == .aether ? aetherSession?.forwardBufferSeconds : mpvSession?.forwardBufferSeconds }
     var droppedFrames: Int? { engine == .aether ? aetherSession?.droppedFrames : nil }
     var networkMbps: Double? { engine == .aether ? aetherSession?.networkMbps : nil }
@@ -90,9 +92,50 @@ final class MobilePlaybackController: ObservableObject {
         mpvSession?.setPlaybackSpeed(rate)
     }
     func setVideoFill(_ fills: Bool) {
-        videoFills = fills
-        aetherSession?.setVideoFill(fills)
-        mpvSession?.setVideoFill(fills)
+        setVideoAspectMode(fills ? .fill : .original)
+    }
+    func setVideoAspectMode(_ mode: MobileVideoAspectMode) {
+        videoAspectMode = mode
+        videoFills = (mode == .fill)
+        applyVideoAspect()
+    }
+    private func applyVideoAspect() {
+        switch videoAspectMode {
+        case .original:
+            aetherSession?.setVideoGravity(.resizeAspect)
+            mpvSession?.setVideoAspect(fill: false, stretch: false, aspectOverride: nil)
+        case .fill:
+            aetherSession?.setVideoGravity(.resizeAspectFill)
+            mpvSession?.setVideoAspect(fill: true, stretch: false, aspectOverride: nil)
+        case .stretch:
+            aetherSession?.setVideoGravity(.resize)
+            mpvSession?.setVideoAspect(fill: false, stretch: true, aspectOverride: nil)
+        case .ratio4x3, .ratio21x9:
+            aetherSession?.setVideoGravity(.resize)
+            mpvSession?.setVideoAspect(fill: false, stretch: false, aspectOverride: videoAspectMode.mpvAspectOverride)
+        }
+        if engine == .aether, let ratio = videoAspectMode.forcedRatioSize {
+            videoView?.forcedAspectRatio = CGSize(width: ratio.width, height: ratio.height)
+        } else {
+            videoView?.forcedAspectRatio = nil
+        }
+    }
+    func setAudioDelay(_ seconds: Double) {
+        let clamped = (min(10, max(-10, seconds)) * 20).rounded() / 20
+        guard clamped != audioDelaySeconds else { return }
+        audioDelaySeconds = clamped
+        mpvSession?.setAudioDelay(clamped)
+    }
+    func switchEngine(to target: MobileStreamEngine) {
+        defaults.set(target.rawValue, forKey: MobilePlaybackPreference.storageKey)
+        guard target != engine else { return }
+        guard !originalURLs.isEmpty else {
+            engine = target
+            return
+        }
+        let resumeAt = isLive ? nil : progress?.position
+        start(urls: originalURLs, channelID: currentChannelID, resetFailover: false,
+              initialPosition: resumeAt, recording: sourceIsRecording)
     }
 
     private let liveQualityReporter = LivePlaybackQualityReporter()
@@ -676,6 +719,7 @@ final class MobilePlaybackController: ObservableObject {
             view.removePlayerLayer()
             if let surface = mpvSession?.surface { view.installEngineSurface(surface) }
         }
+        applyVideoAspect()
         if audioStart != nil || audioReadyToOpen { view.holdPicture(true) }
     }
 
@@ -1044,7 +1088,7 @@ final class MobilePlaybackController: ObservableObject {
                          preferredSubtitleLanguages: preferredSubtitleLanguages,
                          preferredAudioLanguages: preferredAudioLanguages)
             session.setPlaybackSpeed(isLive ? 1 : playbackSpeed)
-            session.setVideoFill(videoFills)
+            applyVideoAspect()
             session.setSubtitlesAtTop(subtitlesAtTop)
             if pausedByUser { session.pause() }
             applySubtitleAppearance()
@@ -1080,7 +1124,8 @@ final class MobilePlaybackController: ObservableObject {
                          preferredSubtitleLanguage: preferredSubtitleLanguages.first,
                          preferredAudioLanguage: preferredAudioLanguages.first)
             session.setPlaybackSpeed(isLive ? 1 : playbackSpeed)
-            session.setVideoFill(videoFills)
+            applyVideoAspect()
+            session.setAudioDelay(audioDelaySeconds)
             session.setSubtitlesAtTop(subtitlesAtTop)
             if pausedByUser { session.pause() }
             applySubtitleAppearance()
@@ -1116,14 +1161,14 @@ final class MobilePlaybackController: ObservableObject {
         if tracks != subtitleTracks { subtitleTracks = tracks }
         let selected = tracks.first { $0.engineIndex == session.selectedSubtitleIndex }?.id ?? PlaybackSubtitleTrack.off.id
         if selected != selectedSubtitleID { selectedSubtitleID = selected }
+        for subtitle in subtitles { subtitleLanguages["aether-\(subtitle.id)"] = subtitle.language }
+        let audio = session.audioTracks.map {
+            MobileTrackOption(id: "aether-audio-\($0.id)", title: $0.title, language: $0.language, engineIndex: $0.id)
+        }
+        if audio != audioTracks { audioTracks = audio }
+        let audioID = audio.first { $0.engineIndex == session.selectedAudioIndex }?.id
+        if audioID != selectedAudioID { selectedAudioID = audioID }
         if !isLive {
-            for subtitle in subtitles { subtitleLanguages["aether-\(subtitle.id)"] = subtitle.language }
-            let audio = session.audioTracks.map {
-                MobileTrackOption(id: "aether-audio-\($0.id)", title: $0.title, language: $0.language, engineIndex: $0.id)
-            }
-            if audio != audioTracks { audioTracks = audio }
-            let audioID = audio.first { $0.engineIndex == session.selectedAudioIndex }?.id
-            if audioID != selectedAudioID { selectedAudioID = audioID }
             applyShowTracks()
         }
         if session.hasPicture && session.isPlaying { confirmWorkingChannel() }
@@ -1168,13 +1213,13 @@ final class MobilePlaybackController: ObservableObject {
         if tracks != subtitleTracks { subtitleTracks = tracks }
         let selected = tracks.first { $0.engineIndex == session.selectedSubtitleIndex }?.id ?? PlaybackSubtitleTrack.off.id
         if selected != selectedSubtitleID { selectedSubtitleID = selected }
+        let audio = session.audioTracks.map {
+            MobileTrackOption(id: "mpv-audio-\($0.id)", title: $0.title, language: nil, engineIndex: $0.id)
+        }
+        if audio != audioTracks { audioTracks = audio }
+        let audioID = audio.first { $0.engineIndex == session.selectedAudioIndex }?.id
+        if audioID != selectedAudioID { selectedAudioID = audioID }
         if !isLive {
-            let audio = session.audioTracks.map {
-                MobileTrackOption(id: "mpv-audio-\($0.id)", title: $0.title, language: nil, engineIndex: $0.id)
-            }
-            if audio != audioTracks { audioTracks = audio }
-            let audioID = audio.first { $0.engineIndex == session.selectedAudioIndex }?.id
-            if audioID != selectedAudioID { selectedAudioID = audioID }
             applyShowTracks()
         }
         if session.hasVideoOut && session.isPlaying { confirmWorkingChannel() }
@@ -1488,7 +1533,6 @@ final class MobilePlaybackController: ObservableObject {
     }
 
     private func applySubtitleAppearance() {
-        guard !isLive else { return }
         switch engine {
         case .aether:
             aetherSession?.configureSubtitles(scale: subtitlePreferences.scale,
@@ -2369,17 +2413,28 @@ final class MobileVideoHost: UIView {
     }
 
     private weak var engineSurface: UIView?
+    var forcedAspectRatio: CGSize? {
+        didSet {
+            if forcedAspectRatio != oldValue { setNeedsLayout() }
+        }
+    }
+    private var rendererFrame: CGRect {
+        guard let forcedAspectRatio, forcedAspectRatio.width > 0, forcedAspectRatio.height > 0,
+              bounds.width > 0, bounds.height > 0 else { return bounds }
+        return AVMakeRect(aspectRatio: forcedAspectRatio, insideRect: bounds)
+    }
     func hasEngineSurface(_ surface: UIView) -> Bool {
         engineSurface === surface && surface.superview === self
     }
     func installEngineSurface(_ surface: UIView) {
+        let targetFrame = rendererFrame
         if engineSurface === surface, surface.superview === self {
-            if surface.frame != bounds { surface.frame = bounds }
+            if surface.frame != targetFrame { surface.frame = targetFrame }
             surface.layoutIfNeeded()
             return
         }
         removeEngineSurface()
-        surface.frame = bounds
+        surface.frame = targetFrame
         surface.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         addSubview(surface)
         engineSurface = surface
@@ -2406,11 +2461,12 @@ final class MobileVideoHost: UIView {
         // full screen resizes this host on every frame of an animation, and a
         // renderer easing towards each of those frames drags visibly behind its
         // own window.
+        let targetFrame = rendererFrame
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         for renderer in subviews {
             renderer.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-            if renderer.frame != bounds { renderer.frame = bounds }
+            if renderer.frame != targetFrame { renderer.frame = targetFrame }
         }
         CATransaction.commit()
         // The same for the AVPlayer layer, minus the implicit animation a layer

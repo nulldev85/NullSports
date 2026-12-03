@@ -65,6 +65,7 @@ public final class AetherPlaybackSession {
         if isOpen, !loading { engine.setRate(Float(rate)) }
     }
     public func setVideoFill(_ fills: Bool) { engine.videoGravity = fills ? .resizeAspectFill : .resizeAspect }
+    public func setVideoGravity(_ gravity: AVLayerVideoGravity) { engine.videoGravity = gravity }
     public func setSubtitlesAtTop(_ top: Bool) {
         canvas.subtitlesAtTop = top
         canvas.setNeedsLayout()

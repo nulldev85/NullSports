@@ -110,6 +110,7 @@ struct MobileGuideView: View {
     @State private var watchingGame: SportsGame?
     /// Two channels at once, full screen.
     @State private var multiview: MobileMultiviewSession?
+    @State private var pickingMultiviewSecond = false
     /// The channel whose past programmes are listed, and the one picked from
     /// the list, played once the list has gone.
     @State private var catchUpChannel: XtreamStream?
@@ -287,7 +288,7 @@ struct MobileGuideView: View {
                                                                 safeAreaBottom: viewport.safeAreaInsets.bottom)
             ZStack(alignment: .top) {
                 VStack(spacing: 0) {
-                    if selectedStream != nil {
+                    if selectedStream != nil && !pickingMultiviewSecond {
                         Color.clear.frame(height: videoHeight + providerHeight + metadataHeight + timelineHeight)
                     }
                     if let game {
@@ -336,6 +337,37 @@ struct MobileGuideView: View {
                 .allowsHitTesting(!fillsScreen)
                 .accessibilityHidden(fillsScreen)
                 if let stream = selectedStream {
+                    if pickingMultiviewSecond && !fillsScreen {
+                        TimelineView(.periodic(from: .now, by: 15)) { clock in
+                            let currentProgram = library.guidePrograms(for: stream).first {
+                                $0.start <= clock.date && clock.date < $0.end
+                            }
+                            VStack {
+                                Spacer(minLength: 0)
+                                HStack {
+                                    Spacer(minLength: 0)
+                                    MobileLiveMultiviewMiniPlayer(
+                                        controller: playback,
+                                        stream: stream,
+                                        program: currentProgram,
+                                        onReturnToPlayer: {
+                                            withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
+                                                pickingMultiviewSecond = false
+                                                setExpanded(true)
+                                            }
+                                        },
+                                        onClose: {
+                                            pickingMultiviewSecond = false
+                                            closePlayer()
+                                        }
+                                    )
+                                }
+                            }
+                            .padding(.trailing, 16)
+                            .padding(.bottom, 16)
+                        }
+                        .id(ObjectIdentifier(playback))
+                    } else {
                     TimelineView(.periodic(from: .now, by: 5)) { clock in
                         let programs = library.guidePrograms(for: stream)
                         let currentProgram = programs.first { $0.start <= clock.date && clock.date < $0.end }
@@ -356,6 +388,13 @@ struct MobileGuideView: View {
                             channelBanner: channelBanner,
                             watchingGameID: watchingGame?.id,
                             onWatchGame: { watchGame($0) },
+                            onSelectChannel: { tune($0) },
+                            onStartMultiview: game == nil ? {
+                                withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
+                                    setExpanded(false)
+                                    pickingMultiviewSecond = true
+                                }
+                            } : nil,
                             nextProgram: upcomingProgram,
                             embedsProviderInMetadata: true)
                             .frame(height: fillsScreen ? fullHeight : videoHeight + providerHeight + metadataHeight + timelineHeight, alignment: .top)
@@ -372,6 +411,7 @@ struct MobileGuideView: View {
                         enabled: fillsScreen,
                         onBeginExit: { playback.freezePictureForExit() },
                         onDismiss: closePlayer))
+                    }
                 }
             }
         }
@@ -386,7 +426,7 @@ struct MobileGuideView: View {
             // Out of the way while a channel plays above the guide: the
             // picture takes the room, and what is on and where it comes from
             // are under it already. Closing the picture brings it back.
-            if game == nil && !fillsScreen && selectedStream == nil { guideHeader }
+            if game == nil && !fillsScreen && (selectedStream == nil || pickingMultiviewSecond) { guideHeader }
             if showsSearch && !fillsScreen { guideSearchField }
             guideViewport
                 .overlay {
@@ -1061,7 +1101,22 @@ struct MobileGuideView: View {
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         // The manual game picker still returns its selection to the Live screen.
         guard game == nil else { onPlay(stream); return }
-        guard selectedStream?.id != stream.id else { return }
+        if pickingMultiviewSecond, let current = selectedStream {
+            pickingMultiviewSecond = false
+            if current.id == stream.id {
+                setExpanded(true)
+                return
+            }
+            let tiles = [MobileMultiviewSession.Tile(stream: current, game: watchingGame),
+                         MobileMultiviewSession.Tile(stream: stream, game: nil)]
+            closePlayer()
+            multiview = MobileMultiviewSession(tiles: tiles)
+            return
+        }
+        guard selectedStream?.id != stream.id else {
+            setExpanded(true)
+            return
+        }
         // A new selection gets a new VLC session and surface. A stopped renderer
         // from an earlier tab visit must never become the next channel's output.
         if let current = selectedStream { previousChannel = current }
@@ -1069,6 +1124,7 @@ struct MobileGuideView: View {
         playback.shutdown()
         playback = MobilePlaybackController()
         selectedStream = stream
+        setExpanded(true)
         playback.remoteHandoffTitle = stream.name
         playback.remoteHandoffSubtitle = library.guidePrograms(for: stream).first(where: \.isLive)?.title
         playback.start(urls: library.playbackURLs(for: stream), channelID: stream.id)

@@ -58,6 +58,7 @@ struct MobileLiveView: View {
     @State private var syncingStats = false
     /// Two games at once, full screen.
     @State private var multiview: MobileMultiviewSession?
+    @State private var pickingMultiviewSecond = false
     /// The game on screen, kept while a channel is chosen for the one to
     /// watch beside it.
     @State private var multiviewFirst: MobileMultiviewSession.Tile?
@@ -196,7 +197,8 @@ struct MobileLiveView: View {
         // The game the stats panel can follow: on ESPN's play-by-play.
         let statsGame = MobileGameStats.supports(watching) ? watching : nil
         let statsOpen = showsStats && statsGame != nil && previewStream != nil
-        let statsBeside = statsOpen && fillsScreen
+        let statsBeside = statsOpen && fillsScreen && sideways
+        let statsBelow = statsOpen && fillsScreen && !sideways
         return NavigationStack {
             GeometryReader { viewport in
                 // The preview sits in the same margins as the cards, under the
@@ -222,7 +224,7 @@ struct MobileLiveView: View {
                                 .padding(.trailing, topBand ? MobileTopBand.clockCorner(screenWidth) : 0)
                             leagueBar
                         }
-                        if previewStream != nil {
+                        if previewStream != nil && !pickingMultiviewSecond {
                             Color.clear.frame(height: splitsScreen ? splitHeight
                                               : 4 + videoHeight + providerHeight + metadataHeight + timelineHeight)
                             if statsOpen, let statsGame {
@@ -246,6 +248,37 @@ struct MobileLiveView: View {
                     .accessibilityHidden(fillsScreen)
 
                     if let stream = previewStream {
+                        if pickingMultiviewSecond && !fillsScreen {
+                            TimelineView(.periodic(from: .now, by: 15)) { clock in
+                                let currentProgram = library.guidePrograms(for: stream).first {
+                                    $0.start <= clock.date && clock.date < $0.end
+                                }
+                                VStack {
+                                    Spacer(minLength: 0)
+                                    HStack {
+                                        Spacer(minLength: 0)
+                                        MobileLiveMultiviewMiniPlayer(
+                                            controller: playback,
+                                            stream: stream,
+                                            program: currentProgram,
+                                            onReturnToPlayer: {
+                                                withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
+                                                    pickingMultiviewSecond = false
+                                                    setExpanded(true)
+                                                }
+                                            },
+                                            onClose: {
+                                                pickingMultiviewSecond = false
+                                                closePreview()
+                                            }
+                                        )
+                                    }
+                                }
+                                .padding(.trailing, 16)
+                                .padding(.bottom, 16)
+                            }
+                            .id(ObjectIdentifier(playback))
+                        } else {
                         TimelineView(.periodic(from: .now, by: 30)) { clock in
                             MobileGuidePlayer(
                                 controller: playback,
@@ -280,6 +313,13 @@ struct MobileLiveView: View {
                                 channelBanner: channelBanner,
                                 watchingGameID: previewGame?.id,
                                 onWatchGame: { watchGame($0) },
+                                onSelectChannel: { tune($0) },
+                                onStartMultiview: {
+                                    withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
+                                        setExpanded(false)
+                                        pickingMultiviewSecond = true
+                                    }
+                                },
                                 onToggleStats: statsGame == nil ? nil : { toggleStats() },
                                 statsShown: statsOpen
                             )
@@ -302,6 +342,7 @@ struct MobileLiveView: View {
                             onBeginExit: { playback.freezePictureForExit() },
                             onDismiss: closePreview))
                         .transition(.move(edge: .top).combined(with: .opacity))
+                        }
                     }
 
                     if statsBeside, let statsGame {
@@ -323,6 +364,24 @@ struct MobileLiveView: View {
                             .frame(height: fullHeight, alignment: .top)
                             .ignoresSafeArea()
                             .transition(.move(edge: .trailing))
+                    }
+
+                    if statsBelow, let statsGame {
+                        let shape = UnevenRoundedRectangle(topLeadingRadius: 24, topTrailingRadius: 24, style: .continuous)
+                        VStack(spacing: 0) {
+                            Spacer(minLength: 0)
+                            MobileGameStatsPanel(stats: gameStats, game: statsGame, sideways: false, autoSync: autoSync.status,
+                                                 onSync: { syncingStats = true },
+                                                 onClose: { toggleStats() })
+                                .padding(.bottom, viewport.safeAreaInsets.bottom)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: min(fullHeight * 0.56, 500), alignment: .top)
+                                .background(LineupPanelStyle.fill, in: shape)
+                                .clipShape(shape)
+                        }
+                        .frame(height: fullHeight, alignment: .bottom)
+                        .ignoresSafeArea()
+                        .transition(.move(edge: .bottom))
                     }
 
                     if leagueMenuOpen && !immersive {
@@ -649,29 +708,30 @@ struct MobileLiveView: View {
                 }
 
                 if !library.followedTeams.isEmpty {
+                    let gold = Color(red: 1.0, green: 0.80, blue: 0.25)
                     Button {
                         onlyFollowed.toggle()
                     } label: {
                         HStack(spacing: 5) {
                             Image(systemName: onlyFollowed ? "star.fill" : "star")
                                 .font(.system(size: 11.5, weight: .bold, design: .rounded))
-                                .foregroundStyle(onlyFollowed ? Color.black : Color(red: 1.0, green: 0.80, blue: 0.25))
+                                .foregroundStyle(gold)
                             Text("My Teams")
-                                .font(.inter(12.5, .bold))
-                                .foregroundStyle(onlyFollowed ? Color.black : Color.white.opacity(0.88))
+                                .font(.inter(12.5, onlyFollowed ? .bold : .semibold))
+                                .foregroundStyle(onlyFollowed ? Color.white : Color.white.opacity(0.88))
                         }
                         .padding(.horizontal, 12)
                         .frame(height: 34)
                         .background(
                             onlyFollowed
-                                ? AnyShapeStyle(Color(red: 1.0, green: 0.82, blue: 0.28))
+                                ? AnyShapeStyle(gold.opacity(0.18))
                                 : AnyShapeStyle(Color.white.opacity(0.075)),
                             in: Capsule()
                         )
                         .overlay(
                             Capsule().strokeBorder(
-                                onlyFollowed ? Color.clear : Color.white.opacity(0.11),
-                                lineWidth: 0.8
+                                onlyFollowed ? gold.opacity(0.65) : Color.white.opacity(0.11),
+                                lineWidth: onlyFollowed ? 1 : 0.8
                             )
                         )
                     }
@@ -739,28 +799,28 @@ struct MobileLiveView: View {
                 } else if let symbol {
                     Image(systemName: symbol)
                         .font(.system(size: 11.5, weight: .bold, design: .rounded))
-                        .foregroundStyle(selected ? Color.black : LineupStyle.highlight)
+                        .foregroundStyle(LineupStyle.highlight)
                 }
                 Text(title)
-                    .font(.inter(12.5, selected ? .heavy : .semibold))
-                    .foregroundStyle(selected ? Color.black : Color.white.opacity(0.88))
+                    .font(.inter(12.5, selected ? .bold : .semibold))
+                    .foregroundStyle(selected ? Color.white : Color.white.opacity(0.88))
                     .lineLimit(1)
                 if liveCount > 0 {
                     Circle()
-                        .fill(selected ? Color.black.opacity(0.70) : LineupStyle.liveDot)
+                        .fill(LineupStyle.liveDot)
                         .frame(width: 6, height: 6)
                 }
             }
             .padding(.horizontal, 12)
             .frame(height: 34)
             .background(
-                selected ? Color.white : Color.white.opacity(0.075),
+                selected ? LineupStyle.highlight.opacity(0.18) : Color.white.opacity(0.075),
                 in: Capsule()
             )
             .overlay(
                 Capsule().strokeBorder(
-                    selected ? Color.clear : Color.white.opacity(0.11),
-                    lineWidth: 0.8
+                    selected ? LineupStyle.highlight.opacity(0.65) : Color.white.opacity(0.11),
+                    lineWidth: selected ? 1 : 0.8
                 )
             )
         }
@@ -1153,6 +1213,11 @@ struct MobileLiveView: View {
     /// saved preferences plus what the provider currently carries — see
     /// `TeamChannelPreferences.resolve`.
     private func open(_ game: SportsGame) {
+        if pickingMultiviewSecond {
+            pickingMultiviewSecond = false
+            watchSideBySide(game)
+            return
+        }
         switch library.preferredChannel(for: game) {
         case .syncing:
             showsChannelSyncMessage = true
@@ -1182,12 +1247,13 @@ struct MobileLiveView: View {
     }
 
     private func showPreview(_ stream: XtreamStream, for game: SportsGame?) {
-        setExpanded(false)
+        pickingMultiviewSecond = false
         playback.shutdown()
         playback = MobilePlaybackController()
         if let current = previewStream, current.id != stream.id { previousChannel = current }
         previewStream = stream
         previewGame = game
+        setExpanded(true)
         // Failover only exists where there is a game to verify against. Without
         // it the controller retries this channel's own URLs and stops, which is
         // the right behaviour for plain channel playback.
@@ -1279,6 +1345,7 @@ struct MobileLiveView: View {
     }
 
     private func closePreview() {
+        pickingMultiviewSecond = false
         setExpanded(false)
         playback.shutdown()
         previewStream = nil

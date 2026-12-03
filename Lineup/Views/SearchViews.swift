@@ -516,24 +516,25 @@ struct AppSearchView: View {
             HStack(spacing: 6) {
                 Image(systemName: symbol)
                     .font(.system(size: 11.5, weight: .bold, design: .rounded))
+                    .foregroundStyle(active ? LineupStyle.highlight : Color.white.opacity(0.84))
                 Text(title)
                     .font(.inter(13, active ? .bold : .semibold))
+                    .foregroundStyle(active ? Color.white : Color.white.opacity(0.84))
                 if waiting {
                     ProgressView()
                         .controlSize(.mini)
-                        .tint(active ? LineupStyle.onHighlight : LineupStyle.highlight)
+                        .tint(LineupStyle.highlight)
                 } else if let count {
                     Text("\(count)")
                         .font(.interDigits(11, .heavy))
-                        .foregroundStyle(active ? LineupStyle.onHighlight.opacity(0.85) : Color.white.opacity(0.54))
+                        .foregroundStyle(active ? LineupStyle.highlight : Color.white.opacity(0.54))
                         .padding(.horizontal, 6).padding(.vertical, 1.5)
-                        .background(active ? Color.black.opacity(0.18) : Color.white.opacity(0.08), in: Capsule())
+                        .background(active ? LineupStyle.highlight.opacity(0.16) : Color.white.opacity(0.08), in: Capsule())
                 }
             }
-            .foregroundStyle(active ? LineupStyle.onHighlight : Color.white.opacity(0.84))
             .padding(.horizontal, 12).frame(height: 34)
-            .background(active ? LineupStyle.highlight : Color(red: 0.095, green: 0.10, blue: 0.12), in: Capsule())
-            .overlay(Capsule().strokeBorder(active ? Color.clear : Color.white.opacity(0.09), lineWidth: 0.8))
+            .background(active ? LineupStyle.highlight.opacity(0.18) : Color(red: 0.095, green: 0.10, blue: 0.12), in: Capsule())
+            .overlay(Capsule().strokeBorder(active ? LineupStyle.highlight.opacity(0.65) : Color.white.opacity(0.09), lineWidth: active ? 1 : 0.8))
         }
         .buttonStyle(MobileCardButtonStyle())
         .accessibilityAddTraits(active ? .isSelected : [])
@@ -1131,14 +1132,15 @@ private struct AppSearchGenreBrowseView: View {
                     HStack(spacing: 6) {
                         Image(systemName: kind == .movie ? "film.fill" : "tv.fill")
                             .font(.system(size: 12, weight: .bold))
+                            .foregroundStyle(active ? LineupStyle.highlight : Color.white.opacity(0.76))
                         Text(kind == .movie ? "Movies" : "Series")
                             .font(.inter(14, active ? .bold : .semibold))
+                            .foregroundStyle(active ? Color.white : Color.white.opacity(0.76))
                     }
-                    .foregroundStyle(active ? LineupStyle.onHighlight : Color.white.opacity(0.76))
                     .frame(maxWidth: .infinity)
                     .frame(height: 36)
-                    .background(active ? LineupStyle.highlight : Color(red: 0.095, green: 0.10, blue: 0.12), in: Capsule())
-                    .overlay(Capsule().strokeBorder(active ? Color.clear : Color.white.opacity(0.09), lineWidth: 0.8))
+                    .background(active ? LineupStyle.highlight.opacity(0.18) : Color(red: 0.095, green: 0.10, blue: 0.12), in: Capsule())
+                    .overlay(Capsule().strokeBorder(active ? LineupStyle.highlight.opacity(0.65) : Color.white.opacity(0.09), lineWidth: active ? 1 : 0.8))
                 }
                 .buttonStyle(MobileCardButtonStyle())
                 .accessibilityAddTraits(active ? .isSelected : [])

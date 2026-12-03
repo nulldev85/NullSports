@@ -1,4 +1,5 @@
 import SwiftUI
+import LineupAetherPlayback
 
 /// Both compact and expanded layouts keep this same surface and controller.
 /// Resizing must not open a second provider connection or restart the stream —
@@ -10,6 +11,7 @@ import SwiftUI
 /// place: no new surface, no new layout, and full screen stays full screen.
 struct MobileGuidePlayer: View {
     @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Environment(SportsLibrary.self) private var library
     @ObservedObject var controller: MobilePlaybackController
     let stream: XtreamStream
     let program: CurrentProgram?
@@ -50,6 +52,12 @@ struct MobileGuidePlayer: View {
     /// Opens one of the viewer's teams' games from an alert. Nil: the owning
     /// screen has no way to, and alerts are not shown.
     var onWatchGame: ((SportsGame) -> Void)? = nil
+    /// Tunes directly to another channel chosen from the bottom-left drawer
+    /// (Favorites, Recent, or Matches).
+    var onSelectChannel: ((XtreamStream) -> Void)? = nil
+    /// Minimizes the active player into a floating mini-player over the Guide
+    /// so the viewer can pick a second channel for Multiview.
+    var onStartMultiview: (() -> Void)? = nil
     /// Live stats for the game on screen, opened and closed from the top
     /// bar. Nil where there are none to show.
     var onToggleStats: (() -> Void)? = nil
@@ -60,6 +68,18 @@ struct MobileGuidePlayer: View {
     /// the Now Playing card to save vertical room for the guide beneath.
     var embedsProviderInMetadata = false
     @State private var controlsVisible = true
+    @State private var activeDrawerTab: MobileLiveDrawerTab? = nil
+    @State private var activeTool: MobileLiveToolKind? = nil
+    @State private var showToolsMenu = false
+    @State private var activeTopRightPopover: MobileLiveTopRightPopover? = nil
+    @State private var editingTopRightSlider = false
+    @StateObject private var volumeController = MobileSystemVolumeController()
+    @StateObject private var brightnessController = MobileScreenBrightnessController()
+    @AppStorage("Lineup.mobile.autoSwitchQualityOnFreeze.v1") private var autoSwitchQualityOnFreeze = true
+    @State private var autoSwitchedStreamIDs: Set<Int> = []
+    @State private var showSubtitleAppearance = false
+    @State private var sleepOption: MobileLiveSleepOption = .off
+    @State private var sleepTask: Task<Void, Never>?
     @State private var editingTimeline = false
     @State private var timelineBounds = CGRect.zero
     @State private var measuredHeaderHeight: CGFloat = 76
@@ -92,10 +112,12 @@ struct MobileGuidePlayer: View {
                     .padding(.horizontal, 16).padding(.vertical, 12)
                     .lineupPlayerPanelGlass(RoundedRectangle(cornerRadius: 20, style: .continuous))
                     .padding(.horizontal, 52)
-                } else if controller.loading {
-                    ProgressView(controller.loadingMessage).font(.inter(.caption))
-                        .padding(.horizontal, 16).padding(.vertical, 12)
-                        .lineupPlayerPanelGlass(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                } else if controller.loading && !controlsVisible && activeDrawerTab == nil && !hasOpenPopover {
+                    LineupBarsLoader(size: expanded ? 32 : 20)
+                        .frame(width: expanded ? 72 : 44, height: expanded ? 72 : 44)
+                        .lineupPlayerControlGlass(Circle(), prominent: expanded)
+                        .allowsHitTesting(false)
+                        .transition(.opacity)
                 }
                 if let notice = controller.failoverNotice {
                     VStack {
@@ -124,24 +146,40 @@ struct MobileGuidePlayer: View {
                 if expanded && (channelBanner != nil || visibleAlert != nil) {
                     messages
                 }
-                if controlsVisible && !MobileScreenLock.shared.isLocked {
+                if (controlsVisible || activeDrawerTab != nil || hasOpenPopover) && !MobileScreenLock.shared.isLocked {
                     if expanded { shade }
                     topBar
                     if !expanded {
                         VStack {
                             Spacer(minLength: 0)
-                            ScrollView(.horizontal, showsIndicators: false) {
-                                HStack(spacing: 6) { playbackDetails }
+                            HStack(spacing: 6) {
+                                ForEach(technicalFormatBadges, id: \.self) { badge in
+                                    Text(badge)
+                                        .font(.interDigits(11, .semibold))
+                                        .foregroundStyle(LineupStyle.mediaText)
+                                        .padding(.horizontal, 9)
+                                        .padding(.vertical, 3.5)
+                                        .background(Color.black.opacity(0.45), in: Capsule())
+                                        .overlay(Capsule().strokeBorder(Color.white.opacity(0.28), lineWidth: 0.9))
+                                }
+                                Spacer(minLength: 0)
+                                if controller.error == nil && !controller.loading {
+                                    Text(controller.catchUp == nil ? "LIVE" : "REPLAY")
+                                        .font(.inter(10.5, .bold))
+                                        .foregroundStyle(LineupStyle.onHighlight)
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 3)
+                                        .background(LineupStyle.highlight, in: Capsule())
+                                }
                             }
-                            .frame(height: previewInfoHeight)
                         }
                         .padding(10)
                     }
-                    transport
-                    if expanded && (onStepChannel != nil || (lastChannelName != nil && onLastChannel != nil)) {
-                        channelButtons
+                    if activeDrawerTab == nil {
+                        transport
                     }
                     if expanded { expandedFoot }
+                    if expanded && activeTopRightPopover != nil { topRightPopoverOverlay }
                 }
             }
             .foregroundStyle(LineupStyle.mediaText)
@@ -185,9 +223,27 @@ struct MobileGuidePlayer: View {
         }
         .foregroundStyle(LineupStyle.text)
         .background(LineupStyle.background)
-        .onChange(of: stream.id) { _, _ in showControls() }
+        .onChange(of: stream.id) { _, _ in
+            showControls()
+        }
+        .onChange(of: controller.error) { _, newError in
+            guard newError != nil, expanded, autoSwitchQualityOnFreeze,
+                  controller.failover == nil, let onSelectChannel else { return }
+            autoSwitchedStreamIDs.insert(stream.id)
+            let alternates = library.qualityVersions(for: stream, liveCodec: controller.mediaInfo.videoCodec)
+                .filter { !$0.isCurrent && !autoSwitchedStreamIDs.contains($0.stream.id) }
+            if let next = alternates.first {
+                onSelectChannel(next.stream)
+            }
+        }
         .onChange(of: controller.isPlaying) { _, playing in
-            if playing { scheduleAutoHide() } else { hideControlsTask?.cancel(); controlsVisible = true }
+            if playing {
+                autoSwitchedStreamIDs.removeAll()
+                scheduleAutoHide()
+            } else {
+                hideControlsTask?.cancel()
+                controlsVisible = true
+            }
         }
         // A programme from the past played to its end closes the player, as
         // the end of a film does. Nothing else this player shows can finish.
@@ -197,10 +253,25 @@ struct MobileGuidePlayer: View {
         // The lock is for a picture filling the screen, and goes with it:
         // back over the guide, or closed, nothing is left locked.
         .onChange(of: expanded) { _, full in
-            if !full { MobileScreenLock.shared.unlock() }
+            if !full {
+                MobileScreenLock.shared.unlock()
+                activeDrawerTab = nil
+                activeTool = nil
+                showToolsMenu = false
+                activeTopRightPopover = nil
+                editingTopRightSlider = false
+            }
+        }
+        .onChange(of: showSubtitleAppearance) { _, shown in
+            if shown { hideControlsTask?.cancel() } else { scheduleAutoHide() }
+        }
+        .sheet(isPresented: $showSubtitleAppearance) {
+            MobileSubtitleSettingsSheet(controller: controller)
         }
         .onDisappear {
             hideControlsTask?.cancel()
+            sleepTask?.cancel()
+            sleepTask = nil
             MobileScreenLock.shared.endPlayerSession()
         }
     }
@@ -213,69 +284,106 @@ struct MobileGuidePlayer: View {
             VStack(alignment: .leading, spacing: 8) {
             MobilePlayerHeader {
             HStack(spacing: 8) {
-                control("xmark", label: "Close player") {
-                    MobileScreenLock.shared.endPlayerSession()
-                    onClose()
+                if expanded {
+                    MobileLiveTopLeftControls(
+                        controller: controller,
+                        compact: verticalSizeClass != .compact,
+                        onClose: {
+                            MobileScreenLock.shared.endPlayerSession()
+                            onClose()
+                        },
+                        onStartMultiview: onStartMultiview.map { start in
+                            {
+                                activeTool = nil
+                                showToolsMenu = false
+                                activeTopRightPopover = nil
+                                activeDrawerTab = nil
+                                MobileScreenLock.shared.endPlayerSession()
+                                start()
+                            }
+                        },
+                        onInteract: { showControls() }
+                    )
+                } else {
+                    control("xmark", label: "Close player") {
+                        MobileScreenLock.shared.endPlayerSession()
+                        onClose()
+                    }
                 }
                 Spacer(minLength: 8)
-                if !expanded, let onToggleStats {
-                    control(statsShown ? "chart.bar.fill" : "chart.bar", label: statsShown ? "Hide stats" : "Show stats") {
+                if !expanded {
+                    if let onToggleStats {
+                        control(statsShown ? "chart.bar.fill" : "chart.bar", label: statsShown ? "Hide stats" : "Show stats") {
+                            showControls()
+                            onToggleStats()
+                        }
+                    }
+                    if let onChooseChannel {
+                        control("list.bullet", label: "Choose another channel") {
+                            showControls()
+                            onChooseChannel()
+                        }
+                    }
+                    let landscape = verticalSizeClass == .compact
+                    control(landscape ? "rotate.left" : "rotate.right",
+                            label: landscape ? "Switch to portrait" : "Switch to landscape") {
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
                         showControls()
-                        onToggleStats()
+                        MobileScreenLock.shared.toggleLandscape()
                     }
-                }
-                if !expanded, let onChooseChannel {
-                    control("list.bullet", label: "Choose another channel") {
-                        showControls()
-                        onChooseChannel()
+                    if controller.canOfferPictureInPicture {
+                        control("pip.enter", label: "Picture in Picture") {
+                            showControls()
+                            controller.togglePictureInPicture()
+                        }
                     }
-                }
-                let landscape = verticalSizeClass == .compact
-                control(landscape ? "rotate.left" : "rotate.right",
-                        label: landscape ? "Switch to portrait" : "Switch to landscape") {
-                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                    showControls()
-                    MobileScreenLock.shared.toggleLandscape()
-                }
-                // The lock is for a picture that fills the screen; over the
-                // guide there is the guide itself to touch.
-                if expanded {
-                    control("lock", label: "Lock screen") {
-                        hideControlsTask?.cancel()
-                        controlsVisible = false
-                        MobileScreenLock.shared.lock()
+                    if let onExpand {
+                        control("arrow.up.left.and.arrow.down.right", label: "Expand player") {
+                            showControls()
+                            onExpand()
+                        }
                     }
-                }
-                if controller.canOfferPictureInPicture {
-                    control("pip.enter", label: "Picture in Picture") {
-                        showControls()
-                        controller.togglePictureInPicture()
-                    }
-                }
-                if let onExpand {
-                    control(expanded ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
-                            label: expanded ? "Return to guide" : "Expand player") {
-                        showControls()
-                        if expanded { MobileScreenLock.shared.endPlayerSession() }
-                        onExpand()
-                    }
+                } else {
+                    MobileLiveTopRightControls(
+                        isLandscape: verticalSizeClass == .compact,
+                        qualityLabel: currentQualityLabel,
+                        activePopover: $activeTopRightPopover,
+                        brightness: brightnessController,
+                        volume: volumeController,
+                        onEditingSlider: { editing in
+                            editingTopRightSlider = editing
+                            if editing {
+                                activeTool = nil
+                                showToolsMenu = false
+                                hideControlsTask?.cancel()
+                                controlsVisible = true
+                            } else {
+                                scheduleAutoHide()
+                            }
+                        },
+                        onInteract: {
+                            if activeTopRightPopover != nil {
+                                activeDrawerTab = nil
+                                activeTool = nil
+                                showToolsMenu = false
+                                hideControlsTask?.cancel()
+                                controlsVisible = true
+                            } else {
+                                showControls()
+                            }
+                        }
+                    )
                 }
             }
             } details: {
-                if expanded { playbackDetails }
-            }
-            if expanded, let providerName {
-                providerIdentity(providerName)
-                    .foregroundStyle(LineupStyle.mediaText.opacity(0.86))
-                    .padding(.horizontal, 10).padding(.vertical, 6)
-                    .lineupPlayerPanelGlass(Capsule())
+                EmptyView()
             }
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { measuredHeaderHeight = $0 }
             }
             Spacer()
         }
-        .padding(.horizontal, expanded ? 24 : 10)
+        .padding(.horizontal, expanded ? (verticalSizeClass == .compact ? 24 : 14) : 10)
         .padding(.vertical, expanded ? 20 : 10)
         .padding(.leading, expanded ? screenInsets.leading : 0)
         .padding(.trailing, expanded ? screenInsets.trailing : 0)
@@ -304,29 +412,67 @@ struct MobileGuidePlayer: View {
         }
     }
 
-    /// A ZStack-centered sibling of the top bar, not nested in it, so it lands
-    /// dead-center on screen, matching every other player. On a channel the
-    /// provider records, ten seconds back and on sit either side of play.
+    /// Centered transport cluster: previous channel (or back 10s in replay),
+    /// large play/pause (morphing into Lineup's animated 3-bar loader while
+    /// loading, buffering, or reconnecting), and next channel (or forward 10s in replay).
     @ViewBuilder
     private var transport: some View {
-        if !controller.loading && controller.error == nil {
+        if controller.error == nil {
+            let inReplay = controller.catchUp != nil
+            let centerSize: CGFloat = expanded ? 72 : 42
             LineupGlassGroup {
                 HStack(spacing: MobilePlayerLayout.channelTransportSpacing(expanded: expanded)) {
-                    if controller.catchUpSource != nil {
-                        control("gobackward.10", label: "Back 10 seconds", size: expanded ? 56 : nil) {
+                    if expanded {
+                        control(inReplay ? "gobackward.10" : "backward.end.fill",
+                                label: inReplay ? "Back 10 seconds" : "Previous channel",
+                                size: 54) {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            showControls()
+                            if inReplay {
+                                controller.skip(by: -CatchUpPolicy.skip)
+                            } else {
+                                onStepChannel?(-1)
+                            }
+                        }
+                        .disabled(!inReplay && onStepChannel == nil)
+                        .opacity(!inReplay && onStepChannel == nil ? 0.4 : 1)
+                    } else if controller.catchUpSource != nil {
+                        control("gobackward.10", label: "Back 10 seconds", size: nil) {
                             showControls()
                             controller.skip(by: -CatchUpPolicy.skip)
                         }
                     }
-                    control(controller.showsPauseControl ? "pause.fill" : "play.fill",
-                            label: controller.showsPauseControl ? "Pause" : "Play", size: expanded ? 72 : 42) {
-                        controller.toggle()
-                        showControls()
+
+                    if controller.loading {
+                        LineupBarsLoader(size: expanded ? 32 : 20)
+                            .frame(width: centerSize, height: centerSize)
+                            .lineupPlayerControlGlass(Circle(), prominent: expanded)
+                            .allowsHitTesting(false)
+                            .accessibilityLabel(controller.loadingMessage)
+                    } else {
+                        control(controller.showsPauseControl ? "pause.fill" : "play.fill",
+                                label: controller.showsPauseControl ? "Pause" : "Play", size: centerSize) {
+                            controller.toggle()
+                            showControls()
+                        }
                     }
-                    if controller.catchUpSource != nil {
-                        // Live there is nowhere further on to go; only a
-                        // recording has.
-                        control("goforward.10", label: "Forward 10 seconds", size: expanded ? 56 : nil) {
+
+                    if expanded {
+                        control(inReplay ? "goforward.10" : "forward.end.fill",
+                                label: inReplay ? "Forward 10 seconds" : "Next channel",
+                                size: 54) {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            showControls()
+                            if inReplay {
+                                controller.skip(by: CatchUpPolicy.skip)
+                            } else {
+                                onStepChannel?(1)
+                            }
+                        }
+                        .disabled(!inReplay && onStepChannel == nil)
+                        .opacity(!inReplay && onStepChannel == nil ? 0.4 : 1)
+                    } else if controller.catchUpSource != nil {
+                        control("goforward.10", label: "Forward 10 seconds", size: nil) {
                             showControls()
                             controller.skip(by: CatchUpPolicy.skip)
                         }
@@ -335,6 +481,7 @@ struct MobileGuidePlayer: View {
                     }
                 }
             }
+            .animation(.easeInOut(duration: 0.18), value: controller.loading)
             .transition(.opacity)
         }
     }
@@ -374,8 +521,12 @@ struct MobileGuidePlayer: View {
             LinearGradient(colors: [.black.opacity(0.55), .clear], startPoint: .top, endPoint: .bottom)
                 .frame(height: 170)
             Spacer(minLength: 0)
-            LinearGradient(colors: [.clear, .black.opacity(0.65)], startPoint: .top, endPoint: .bottom)
-                .frame(height: 220)
+            LinearGradient(
+                colors: [.clear, .black.opacity(activeDrawerTab != nil ? 0.84 : 0.65)],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .frame(height: activeDrawerTab != nil ? 330 : 240)
         }
         .allowsHitTesting(false)
         .transition(.opacity)
@@ -383,56 +534,95 @@ struct MobileGuidePlayer: View {
 
     /// Full screen: what is on, set straight on the picture at the bottom
     /// left; a glass toolbar at the bottom right; a recorded channel's
-    /// timeline across the foot.
+    /// timeline across the foot; and the bottom-left quick drawer pills
+    /// (`Info`, `Matches`, `Favorites`, `Recent`, `Replay`).
     private var expandedFoot: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .bottom, spacing: 12) {
-                nowPlaying
-                Spacer(minLength: 8)
-                expandedToolbar
-            }
-            if controller.catchUpSource != nil && controller.error == nil {
-                MobileCatchUpBar(controller: controller, compact: false, onEditingChanged: { editing in
-                    editingTimeline = editing
-                    controlsVisible = true
-                    if editing { hideControlsTask?.cancel() }
-                    else { scheduleAutoHide() }
-                }) {
-                    showControls()
-                    controller.startOver()
+            if activeDrawerTab == nil {
+                HStack(alignment: .bottom, spacing: 12) {
+                    nowPlaying
+                    Spacer(minLength: 8)
+                    expandedToolbar
                 }
-                .frame(maxWidth: 560)
-                .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .named("GuidePlayer")) }) { timelineBounds = $0 }
+                liveTimelineBar
+                    .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .named("GuidePlayer")) }) { timelineBounds = $0 }
+            }
+
+            MobileLiveDrawerPillBar(activeTab: $activeDrawerTab) {
+                if activeDrawerTab != nil {
+                    activeTool = nil
+                    showToolsMenu = false
+                    activeTopRightPopover = nil
+                    hideControlsTask?.cancel()
+                    controlsVisible = true
+                } else {
+                    showControls()
+                }
+            }
+
+            if let tab = activeDrawerTab {
+                MobileLiveDrawerContent(
+                    controller: controller,
+                    tab: tab,
+                    stream: stream,
+                    program: program,
+                    onSelectChannel: onSelectChannel,
+                    onWatchGame: onWatchGame,
+                    onClose: {
+                        withAnimation(.spring(response: 0.26, dampingFraction: 0.88)) {
+                            activeDrawerTab = nil
+                        }
+                        showControls()
+                    }
+                )
+                .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
-        .padding(.horizontal, 24)
+        .padding(.horizontal, verticalSizeClass == .compact ? 24 : 14)
         .padding(.bottom, 20)
         .padding(.leading, screenInsets.leading)
         .padding(.trailing, screenInsets.trailing)
         .padding(.bottom, screenInsets.bottom)
+        .animation(.spring(response: 0.28, dampingFraction: 0.86), value: activeDrawerTab)
         .transition(.opacity)
     }
 
-    /// The programme on -- or the recording playing -- and the channel.
+    /// Channel logo, program title, and technical format pills
+    /// (`2160p60`, `HDR10`, `STEREO AAC`) anchored at bottom-left.
     private var nowPlaying: some View {
         let replay = controller.catchUp
         let title = replay?.title ?? program?.title
-        return VStack(alignment: .leading, spacing: 3) {
-            Text(title ?? stream.name)
-                .font(.inter(.headline, .bold))
-                .lineLimit(2)
-            HStack(spacing: 6) {
-                if title != nil { Text(stream.name).lineLimit(1) }
-                if let replay {
-                    Text("· " + Self.timeText(replay.programmeStart, replay.programmeEnd))
-                } else if let program {
-                    Text("· " + Self.timeText(program.start, program.end))
+        let badges = technicalFormatBadges
+        return VStack(alignment: .leading, spacing: 5) {
+            if let icon = stream.streamIcon, let url = URL(string: icon) {
+                LineupArtView(url: url, width: 150) { loaded in
+                    if let image = loaded {
+                        image.resizable().scaledToFit()
+                    }
                 }
+                .frame(maxWidth: 150, maxHeight: 34, alignment: .leading)
             }
-            .font(.inter(.caption, .semibold))
-            .foregroundStyle(LineupStyle.mediaText.opacity(0.78))
-            .lineLimit(1)
+
+            Text(title ?? stream.name)
+                .font(.inter(23, .bold))
+                .foregroundStyle(LineupStyle.mediaText)
+                .lineLimit(2)
+
+            if !badges.isEmpty {
+                HStack(spacing: 6) {
+                    ForEach(badges, id: \.self) { badge in
+                        Text(badge)
+                            .font(.interDigits(11.5, .semibold))
+                            .foregroundStyle(LineupStyle.mediaText)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 3.5)
+                            .background(Color.black.opacity(0.45), in: Capsule())
+                            .overlay(Capsule().strokeBorder(Color.white.opacity(0.28), lineWidth: 0.9))
+                    }
+                }
+                .padding(.top, 2)
+            }
         }
         .shadow(color: .black.opacity(0.6), radius: 8, y: 1)
         .frame(maxWidth: 460, alignment: .leading)
@@ -440,27 +630,371 @@ struct MobileGuidePlayer: View {
         .allowsHitTesting(false)
     }
 
-    /// Live stats and another channel for the game, in one sheet of glass.
+    private var technicalFormatBadges: [String] {
+        Self.formatBadges(videoHeight: controller.videoHeight, mediaInfo: controller.mediaInfo)
+    }
+
+    static func formatBadges(videoHeight: Int?, mediaInfo: PlaybackMediaInfo) -> [String] {
+        var result: [String] = []
+        if let height = videoHeight, height > 0 {
+            let standardHeight: Int
+            if height >= 2100 { standardHeight = 2160 }
+            else if height >= 1400 { standardHeight = 1440 }
+            else if height >= 1000 { standardHeight = 1080 }
+            else if height >= 680 { standardHeight = 720 }
+            else if height >= 460 { standardHeight = 480 }
+            else { standardHeight = height }
+
+            var res = "\(standardHeight)p"
+            if let fps = mediaInfo.frameRate, fps.isFinite, fps >= 23, fps <= 240 {
+                let rounded: Int
+                if abs(fps - 60) <= 3 { rounded = 60 }
+                else if abs(fps - 50) <= 3 { rounded = 50 }
+                else if abs(fps - 120) <= 4 { rounded = 120 }
+                else if abs(fps - 30) <= 2 { rounded = 30 }
+                else if abs(fps - 25) <= 2 { rounded = 25 }
+                else if abs(fps - 24) <= 1 { rounded = 24 }
+                else { rounded = Int(fps.rounded()) }
+                res += "\(rounded)"
+            }
+            result.append(res)
+        }
+
+        if let range = mediaInfo.dynamicRange, !range.isEmpty, range.lowercased() != "sdr" {
+            result.append(range)
+        }
+
+        if mediaInfo.isDolbyAtmos {
+            result.append("DOLBY ATMOS")
+        } else {
+            let layout: String? = {
+                if let raw = mediaInfo.audioLayout?.lowercased().trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
+                    if raw.contains("7.1") { return "7.1" }
+                    if raw.contains("5.1") { return "5.1" }
+                    if raw.contains("stereo") || raw == "2.0" { return "STEREO" }
+                    if raw.contains("mono") || raw == "1.0" { return "MONO" }
+                    return raw.uppercased()
+                }
+                if let ch = mediaInfo.audioChannels {
+                    switch ch {
+                    case 1: return "MONO"
+                    case 2: return "STEREO"
+                    case 6: return "5.1"
+                    case 8: return "7.1"
+                    default: return "\(ch)CH"
+                    }
+                }
+                return nil
+            }()
+            let codec = mediaInfo.audioCodec?.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+            let audioParts = [layout, codec].compactMap { ($0?.isEmpty == false) ? $0 : nil }
+            if !audioParts.isEmpty {
+                result.append(audioParts.joined(separator: " "))
+            }
+        }
+        return result
+    }
+
+    @State private var scrubFraction: Double? = nil
+
+    private var liveTimelineBar: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { clock in
+            let now = clock.date
+            let atLive = controller.catchUp == nil
+            let span = MobileCatchUpBar.span(catchUp: controller.catchUp, source: controller.catchUpSource, now: now)
+            let playbackTime = controller.catchUpPosition ?? now
+            let canScrub = controller.catchUpSource != nil && controller.error == nil
+            let currentFraction: Double = {
+                if let scrubFraction { return scrubFraction }
+                if atLive { return 1.0 }
+                return Double(MobileCatchUpBar.fraction(playbackTime, in: span))
+            }()
+            let displayedTime: Date = {
+                if let scrubFraction {
+                    let length = span.end.timeIntervalSince(span.start)
+                    return span.start.addingTimeInterval(max(0, length * scrubFraction))
+                }
+                return atLive ? now : playbackTime
+            }()
+
+            HStack(spacing: 12) {
+                Text(displayedTime.formatted(date: .omitted, time: .standard))
+                    .font(.interDigits(13, .medium))
+                    .foregroundStyle(LineupStyle.mediaText.opacity(0.9))
+                    .fixedSize()
+
+                GeometryReader { geo in
+                    let clamped = min(max(currentFraction, 0), 1)
+                    let fillWidth = max(8, geo.size.width * clamped)
+                    let barHeight: CGFloat = editingTimeline ? 9 : 7
+                    ZStack(alignment: .leading) {
+                        Capsule()
+                            .fill(Color.black.opacity(0.45))
+                            .overlay(Capsule().strokeBorder(Color.white.opacity(0.18), lineWidth: 0.9))
+                            .frame(height: barHeight)
+                        Capsule()
+                            .fill(Color.black.opacity(0.35))
+                            .overlay(Capsule().fill(LineupStyle.highlight.opacity(0.28)))
+                            .overlay(Capsule().strokeBorder(LineupStyle.highlight.opacity(0.75), lineWidth: 1))
+                            .frame(width: fillWidth, height: barHeight)
+                    }
+                    .frame(maxHeight: .infinity)
+                    .contentShape(Rectangle())
+                    .gesture(
+                        DragGesture(minimumDistance: 0)
+                            .onChanged { gesture in
+                                guard canScrub, geo.size.width > 0 else { return }
+                                if !editingTimeline {
+                                    editingTimeline = true
+                                    controlsVisible = true
+                                    hideControlsTask?.cancel()
+                                }
+                                let ratio = min(max(Double(gesture.location.x / geo.size.width), 0), 1)
+                                scrubFraction = ratio
+                            }
+                            .onEnded { gesture in
+                                guard canScrub, geo.size.width > 0 else { return }
+                                let ratio = min(max(Double(gesture.location.x / geo.size.width), 0), 1)
+                                scrubFraction = nil
+                                editingTimeline = false
+                                let length = span.end.timeIntervalSince(span.start)
+                                if ratio >= 0.98 && !controller.recordingEndsWithProgramme {
+                                    controller.goLive()
+                                } else if controller.recordingEndsWithProgramme,
+                                          let progress = controller.recordingProgress, progress.duration > 0 {
+                                    controller.seek(to: progress.duration * ratio)
+                                } else if length > 0 {
+                                    let target = span.start.addingTimeInterval(length * ratio)
+                                    controller.skip(by: target.timeIntervalSince(playbackTime))
+                                }
+                                scheduleAutoHide()
+                            }
+                    )
+                }
+                .frame(height: 24)
+                .animation(.easeOut(duration: 0.12), value: editingTimeline)
+
+                Button {
+                    guard !atLive else { return }
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    showControls()
+                    controller.goLive()
+                } label: {
+                    Text("LIVE")
+                        .font(.inter(11.5, .bold))
+                        .foregroundStyle(LineupStyle.mediaText)
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 4)
+                        .background {
+                            Capsule()
+                                .fill(Color.black.opacity(0.48))
+                                .overlay(
+                                    Capsule()
+                                        .fill(atLive ? LineupStyle.highlight.opacity(0.24) : Color.white.opacity(0.08))
+                                )
+                        }
+                        .overlay(
+                            Capsule()
+                                .strokeBorder(
+                                    atLive ? LineupStyle.highlight.opacity(0.72) : Color.white.opacity(0.28),
+                                    lineWidth: 1
+                                )
+                        )
+                        .fixedSize()
+                }
+                .buttonStyle(.plain)
+                .allowsHitTesting(!atLive)
+            }
+        }
+    }
+
+    /// Bottom-right Liquid Glass controls: lock and rotate circles beside the
+    /// 5-tool capsule (collapsed into `•••` in portrait). Opening a tool replaces
+    /// the capsule in place directly above the timeline bar, matching the design.
     @ViewBuilder
     private var expandedToolbar: some View {
-        if onToggleStats != nil || onChooseChannel != nil {
-            HStack(spacing: 2) {
-                if let onToggleStats {
-                    toolButton(statsShown ? "chart.bar.fill" : "chart.bar",
-                               label: statsShown ? "Hide stats" : "Show stats") {
-                        showControls()
-                        onToggleStats()
-                    }
+        HStack(alignment: .bottom, spacing: 8) {
+            if let onToggleStats {
+                Button {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    activeTool = nil
+                    showToolsMenu = false
+                    activeTopRightPopover = nil
+                    activeDrawerTab = nil
+                    showControls()
+                    onToggleStats()
+                } label: {
+                    Image(systemName: statsShown ? "chart.bar.fill" : "chart.bar")
+                        .font(.system(size: 17, weight: .semibold, design: .rounded))
+                        .foregroundStyle(statsShown ? LineupStyle.highlight : LineupStyle.mediaText)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Circle())
                 }
-                if let onChooseChannel {
-                    toolButton("list.bullet", label: "Choose another channel") {
-                        showControls()
-                        onChooseChannel()
-                    }
+                .buttonStyle(MobilePlayerButtonStyle())
+                .lineupPlayerControlGlass(Circle())
+                .accessibilityLabel(statsShown ? "Hide live stats" : "Show live stats")
+            }
+
+            control("lock.open", label: "Lock screen") {
+                activeTool = nil
+                showToolsMenu = false
+                activeTopRightPopover = nil
+                activeDrawerTab = nil
+                hideControlsTask?.cancel()
+                controlsVisible = false
+                MobileScreenLock.shared.lock()
+            }
+
+            let landscape = verticalSizeClass == .compact
+            control(landscape ? "rectangle.portrait.rotate" : "rectangle.landscape.rotate",
+                    label: landscape ? "Switch to portrait" : "Switch to landscape") {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                activeTool = nil
+                showToolsMenu = false
+                activeTopRightPopover = nil
+                showControls()
+                MobileScreenLock.shared.toggleLandscape()
+            }
+
+            MobileLiveRightToolbar(
+                isLandscape: landscape,
+                activeTool: $activeTool,
+                showToolsMenu: $showToolsMenu,
+                sleepActive: sleepOption != .off
+            ) {
+                if activeTool != nil || showToolsMenu {
+                    activeDrawerTab = nil
+                    activeTopRightPopover = nil
+                    hideControlsTask?.cancel()
+                    controlsVisible = true
+                } else {
+                    showControls()
                 }
             }
-            .padding(.horizontal, 6)
-            .lineupPlayerControlGlass(Capsule())
+            .opacity(hasOpenBottomRightPopover ? 0 : 1)
+            .allowsHitTesting(!hasOpenBottomRightPopover)
+        }
+        .overlay(alignment: .bottomTrailing) {
+            if hasOpenBottomRightPopover {
+                MobileLiveToolPopover(
+                    controller: controller,
+                    activeTool: $activeTool,
+                    showToolsMenu: $showToolsMenu,
+                    programEnd: program?.end,
+                    sleepOption: $sleepOption,
+                    onOpenSubtitleAppearance: { showSubtitleAppearance = true },
+                    onSelectSleep: { applySleepTimer($0) },
+                    onDismiss: {
+                        withAnimation(.spring(response: 0.24, dampingFraction: 0.88)) {
+                            activeTool = nil
+                            showToolsMenu = false
+                        }
+                        scheduleAutoHide()
+                    }
+                )
+            }
+        }
+        .animation(.spring(response: 0.24, dampingFraction: 0.88), value: activeTool)
+        .animation(.spring(response: 0.24, dampingFraction: 0.88), value: showToolsMenu)
+    }
+
+    private var currentQualityLabel: String {
+        SportsLibrary.shortQualityBadge(height: controller.videoHeight ?? 0, fallbackName: stream.name) ?? "HD"
+    }
+
+    private var hasOpenBottomRightPopover: Bool {
+        activeTool != nil || showToolsMenu
+    }
+
+    private var hasOpenPopover: Bool {
+        hasOpenBottomRightPopover || activeTopRightPopover != nil
+    }
+
+    private var topRightPopoverOverlay: some View {
+        VStack {
+            switch activeTopRightPopover {
+            case .quality:
+                MobileLiveQualityPopover(
+                    versions: library.qualityVersions(for: stream, liveCodec: controller.mediaInfo.videoCodec),
+                    autoSwitchOnFreeze: $autoSwitchQualityOnFreeze,
+                    onSelectVersion: { version in
+                        autoSwitchedStreamIDs.removeAll()
+                        onSelectChannel?(version.stream)
+                    },
+                    onDismiss: {
+                        withAnimation(.spring(response: 0.24, dampingFraction: 0.88)) {
+                            activeTopRightPopover = nil
+                        }
+                        scheduleAutoHide()
+                    }
+                )
+                .padding(.top, screenInsets.top + 64)
+            case .brightness:
+                HStack {
+                    Spacer(minLength: 0)
+                    MobileLiveGlassSliderCapsule(
+                        symbol: "sun.max",
+                        value: brightnessController.brightness,
+                        width: 210,
+                        accessibilityLabel: "Screen brightness",
+                        onChange: { brightnessController.setBrightness($0) },
+                        onEditingChanged: { editing in
+                            editingTopRightSlider = editing
+                            if editing { hideControlsTask?.cancel() } else { scheduleAutoHide() }
+                        }
+                    )
+                }
+                .padding(.top, screenInsets.top + 72)
+                .padding(.trailing, 24 + screenInsets.trailing)
+                .transition(.scale(scale: 0.94, anchor: .topTrailing).combined(with: .opacity))
+            case .volume:
+                HStack {
+                    Spacer(minLength: 0)
+                    MobileLiveGlassSliderCapsule(
+                        symbol: volumeController.speakerSymbol,
+                        value: volumeController.volume,
+                        width: 210,
+                        accessibilityLabel: "Volume",
+                        onSymbolTap: {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            volumeController.toggleMute()
+                        },
+                        onChange: { volumeController.setVolume($0) },
+                        onEditingChanged: { editing in
+                            editingTopRightSlider = editing
+                            if editing { hideControlsTask?.cancel() } else { scheduleAutoHide() }
+                        }
+                    )
+                }
+                .padding(.top, screenInsets.top + 72)
+                .padding(.trailing, 24 + screenInsets.trailing)
+                .transition(.scale(scale: 0.94, anchor: .topTrailing).combined(with: .opacity))
+            case nil:
+                EmptyView()
+            }
+            Spacer(minLength: 0)
+        }
+        .animation(.spring(response: 0.24, dampingFraction: 0.88), value: activeTopRightPopover)
+    }
+
+    private func applySleepTimer(_ option: MobileLiveSleepOption) {
+        sleepTask?.cancel()
+        sleepTask = nil
+        sleepOption = option
+        guard let fireDate = option.fireDate(programEnd: program?.end) else {
+            sleepOption = .off
+            return
+        }
+        let delay = max(1, fireDate.timeIntervalSinceNow)
+        sleepTask = Task {
+            do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+            guard !Task.isCancelled else { return }
+            await MainActor.run {
+                sleepOption = .off
+                controller.stop()
+                MobileScreenLock.shared.endPlayerSession()
+                onClose()
+            }
         }
     }
 
@@ -516,13 +1050,13 @@ struct MobileGuidePlayer: View {
 
     // MARK: Gestures
 
-    private var canSwipe: Bool { expanded && onStepChannel != nil && !MobileScreenLock.shared.isLocked }
+    private var canSwipe: Bool { expanded && activeDrawerTab == nil && !hasOpenPopover && !editingTopRightSlider && onStepChannel != nil && !MobileScreenLock.shared.isLocked }
 
     private var channelSwipe: some Gesture {
         DragGesture(minimumDistance: 18, coordinateSpace: .named("GuidePlayer"))
             .onEnded { value in
                 guard !timelineBounds.contains(value.startLocation),
-                      !editingTimeline, !controller.isScrubbing, let onStepChannel,
+                      !editingTimeline, !editingTopRightSlider, !controller.isScrubbing, let onStepChannel,
                       let swipe = MobileChannelSwipe.direction(width: Double(value.translation.width),
                                                                height: Double(value.translation.height))
                 else { return }
@@ -535,6 +1069,22 @@ struct MobileGuidePlayer: View {
     // as any other video player. Paused/loading/error states stay visible
     // since there's no motion to signal that the video is still alive.
     private func toggleControls() {
+        if hasOpenPopover {
+            withAnimation(.spring(response: 0.24, dampingFraction: 0.88)) {
+                activeTool = nil
+                showToolsMenu = false
+                activeTopRightPopover = nil
+            }
+            scheduleAutoHide()
+            return
+        }
+        if activeDrawerTab != nil {
+            withAnimation(.spring(response: 0.26, dampingFraction: 0.88)) {
+                activeDrawerTab = nil
+            }
+            scheduleAutoHide()
+            return
+        }
         if controlsVisible {
             hideControlsTask?.cancel()
             controlsVisible = false
@@ -550,10 +1100,10 @@ struct MobileGuidePlayer: View {
 
     private func scheduleAutoHide() {
         hideControlsTask?.cancel()
-        guard controller.isPlaying, !editingTimeline else { return }
+        guard controller.isPlaying, !editingTimeline, !editingTopRightSlider, activeDrawerTab == nil, !hasOpenPopover, !showSubtitleAppearance else { return }
         hideControlsTask = Task {
             do { try await Task.sleep(for: .seconds(4)) } catch { return }
-            guard !Task.isCancelled, !editingTimeline else { return }
+            guard !Task.isCancelled, !editingTimeline, !editingTopRightSlider, activeDrawerTab == nil, !hasOpenPopover, !showSubtitleAppearance else { return }
             controlsVisible = false
         }
     }
