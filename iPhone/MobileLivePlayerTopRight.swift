@@ -225,21 +225,27 @@ struct MobileLiveTopRightControls: View {
                 }
                 onInteract()
             } label: {
-                Text(qualityLabel)
-                    .font(.system(size: qualityLabel.count > 2 ? 11.5 : 13, weight: .semibold, design: .rounded))
-                    .foregroundStyle(LineupStyle.mediaText)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                    .frame(width: buttonSize, height: buttonSize)
-                    .background {
-                        if activePopover == .quality {
-                            Circle().fill(Color.white.opacity(0.18))
-                        }
+                HStack(spacing: 3) {
+                    Text(qualityLabel)
+                        .font(.system(size: qualityLabel.count > 2 ? 11.5 : 13, weight: .semibold, design: .rounded))
+                        .foregroundStyle(LineupStyle.mediaText)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.system(size: 8.5, weight: .bold, design: .rounded))
+                        .foregroundStyle(LineupStyle.mediaText.opacity(0.76))
+                }
+                .padding(.horizontal, isLandscape ? 12 : 10)
+                .frame(height: buttonSize)
+                .background {
+                    if activePopover == .quality {
+                        Capsule().fill(Color.white.opacity(0.18))
                     }
-                    .contentShape(Circle())
+                }
+                .contentShape(Capsule())
             }
             .buttonStyle(MobilePlayerButtonStyle())
-            .lineupPlayerControlGlass(Circle())
+            .lineupPlayerControlGlass(Capsule())
             .accessibilityLabel("Channel quality, \(qualityLabel)")
 
             if isLandscape {

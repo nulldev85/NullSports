@@ -814,6 +814,27 @@ struct MobileGuidePlayer: View {
     @ViewBuilder
     private var expandedToolbar: some View {
         HStack(alignment: .bottom, spacing: 8) {
+            if let onToggleStats {
+                Button {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    activeTool = nil
+                    showToolsMenu = false
+                    activeTopRightPopover = nil
+                    activeDrawerTab = nil
+                    showControls()
+                    onToggleStats()
+                } label: {
+                    Image(systemName: statsShown ? "chart.bar.fill" : "chart.bar")
+                        .font(.system(size: 17, weight: .semibold, design: .rounded))
+                        .foregroundStyle(statsShown ? LineupStyle.highlight : LineupStyle.mediaText)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(MobilePlayerButtonStyle())
+                .lineupPlayerControlGlass(Circle())
+                .accessibilityLabel(statsShown ? "Hide live stats" : "Show live stats")
+            }
+
             control("lock.open", label: "Lock screen") {
                 activeTool = nil
                 showToolsMenu = false

@@ -197,7 +197,8 @@ struct MobileLiveView: View {
         // The game the stats panel can follow: on ESPN's play-by-play.
         let statsGame = MobileGameStats.supports(watching) ? watching : nil
         let statsOpen = showsStats && statsGame != nil && previewStream != nil
-        let statsBeside = statsOpen && fillsScreen
+        let statsBeside = statsOpen && fillsScreen && sideways
+        let statsBelow = statsOpen && fillsScreen && !sideways
         return NavigationStack {
             GeometryReader { viewport in
                 // The preview sits in the same margins as the cards, under the
@@ -363,6 +364,24 @@ struct MobileLiveView: View {
                             .frame(height: fullHeight, alignment: .top)
                             .ignoresSafeArea()
                             .transition(.move(edge: .trailing))
+                    }
+
+                    if statsBelow, let statsGame {
+                        let shape = UnevenRoundedRectangle(topLeadingRadius: 24, topTrailingRadius: 24, style: .continuous)
+                        VStack(spacing: 0) {
+                            Spacer(minLength: 0)
+                            MobileGameStatsPanel(stats: gameStats, game: statsGame, sideways: false, autoSync: autoSync.status,
+                                                 onSync: { syncingStats = true },
+                                                 onClose: { toggleStats() })
+                                .padding(.bottom, viewport.safeAreaInsets.bottom)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: min(fullHeight * 0.56, 500), alignment: .top)
+                                .background(LineupPanelStyle.fill, in: shape)
+                                .clipShape(shape)
+                        }
+                        .frame(height: fullHeight, alignment: .bottom)
+                        .ignoresSafeArea()
+                        .transition(.move(edge: .bottom))
                     }
 
                     if leagueMenuOpen && !immersive {
