@@ -5119,6 +5119,7 @@ final class SportsLibrary {
         if activeProfile != nil { await bootstrap() }
     }
 
+    #if os(iOS)
     // MARK: - Cross-Playlist Channel Quality Versions
 
     struct ChannelQualityVersion: Identifiable, Hashable {
@@ -5310,4 +5311,5 @@ final class SportsLibrary {
             .filter { !$0.isEmpty && !noiseTokens.contains($0) }
         return tokens.joined(separator: " ")
     }
+    #endif
 }
