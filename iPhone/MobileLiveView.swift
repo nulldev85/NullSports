@@ -323,6 +323,7 @@ struct MobileLiveView: View {
                                 onToggleStats: statsGame == nil ? nil : { toggleStats() },
                                 statsShown: statsOpen
                             )
+                            .environment(library)
                             .frame(height: playerHeight, alignment: .top)
                             // On its side, the picture makes room for the
                             // stats beside it rather than going under them.

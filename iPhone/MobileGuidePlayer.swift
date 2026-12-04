@@ -633,10 +633,12 @@ struct MobileGuidePlayer: View {
                 .lineLimit(2)
 
             if !badges.isEmpty {
-                HStack(spacing: 6) {
+                PlaybackBadgeFlow(spacing: 6) {
                     ForEach(badges, id: \.self) { badge in
                         Text(badge)
                             .font(.interDigits(11.5, .semibold))
+                            .lineLimit(1)
+                            .fixedSize()
                             .foregroundStyle(LineupStyle.mediaText)
                             .padding(.horizontal, 10)
                             .padding(.vertical, 3.5)

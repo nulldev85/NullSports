@@ -59,6 +59,15 @@ struct MediaStreamBoard: View {
     var onRefresh: (() -> Void)? = nil
 
     @State private var ambientTint: Color? = nil
+    #if os(tvOS)
+    private enum FocusTarget: Hashable {
+        case refresh
+        case tab(String?)
+        case source(String)
+    }
+    @FocusState private var focus: FocusTarget?
+    @State private var remoteModalID = UUID()
+    #endif
 
     private typealias Style = MediaStreamStyle
 
@@ -111,7 +120,157 @@ struct MediaStreamBoard: View {
                 withAnimation(.easeInOut(duration: 0.35)) { ambientTint = sampled }
             }
         }
+        #if os(tvOS)
+        .onAppear {
+            registerRemoteNavigator()
+            if focus == nil {
+                if let first = orderedSources.first {
+                    focus = .source(first.id)
+                } else if !orderedTabValues.isEmpty {
+                    focus = .tab(nil)
+                }
+            }
+        }
+        .onChange(of: orderedSources.map(\.id)) { _, ids in
+            registerRemoteNavigator()
+            guard let first = ids.first else { return }
+            if focus == nil {
+                focus = .source(first)
+            } else if case .source(let current)? = focus, !ids.contains(current) {
+                focus = .source(first)
+            }
+        }
+        .onChange(of: statuses.map(\.name)) { _, _ in
+            registerRemoteNavigator()
+        }
+        .onChange(of: filter) { _, _ in
+            registerRemoteNavigator()
+        }
+        .onDisappear {
+            TVRemoteHost.shared.unregisterModalNavigator(id: remoteModalID)
+        }
+        #endif
     }
+
+    #if os(tvOS)
+    private func registerRemoteNavigator() {
+        TVRemoteHost.shared.registerModalNavigator(
+            id: remoteModalID,
+            move: { handleRemoteMove($0) },
+            select: { handleRemoteSelect() }
+        )
+    }
+
+    private var orderedSources: [MediaPlaybackSource] {
+        MediaStreamSection.sections(of: visible).flatMap(\.sources)
+    }
+
+    private var orderedTabValues: [String?] {
+        guard statuses.count > 1 else { return [] }
+        return [nil] + statuses.map { Optional($0.name) }
+    }
+
+    private func handleRemoteMove(_ direction: MoveCommandDirection) -> Bool {
+        let items = orderedSources
+        let tabValues = orderedTabValues
+        switch focus {
+        case .refresh?:
+            switch direction {
+            case .down:
+                if !tabValues.isEmpty {
+                    let activeTab = tabValues.contains(where: { $0 == filter }) ? filter : nil
+                    focus = .tab(activeTab)
+                } else if let first = items.first {
+                    focus = .source(first.id)
+                }
+                return true
+            case .left:
+                if let lastTab = tabValues.last {
+                    focus = .tab(lastTab)
+                }
+                return true
+            default:
+                return true
+            }
+        case .tab(let current)?:
+            guard let idx = tabValues.firstIndex(where: { $0 == current }) else {
+                if let first = items.first { focus = .source(first.id) }
+                return true
+            }
+            switch direction {
+            case .left:
+                if idx > 0 { focus = .tab(tabValues[idx - 1]) }
+                return true
+            case .right:
+                if idx + 1 < tabValues.count {
+                    focus = .tab(tabValues[idx + 1])
+                } else if onRefresh != nil {
+                    focus = .refresh
+                }
+                return true
+            case .up:
+                if onRefresh != nil { focus = .refresh }
+                return true
+            case .down:
+                if let first = items.first { focus = .source(first.id) }
+                return true
+            default:
+                return true
+            }
+        case .source(let id)?:
+            let ids = items.map(\.id)
+            let idx = ids.firstIndex(of: id) ?? 0
+            switch direction {
+            case .up:
+                if idx > 0 {
+                    focus = .source(ids[idx - 1])
+                } else if !tabValues.isEmpty {
+                    let activeTab = tabValues.contains(where: { $0 == filter }) ? filter : nil
+                    focus = .tab(activeTab)
+                } else if onRefresh != nil {
+                    focus = .refresh
+                }
+                return true
+            case .down:
+                if idx + 1 < ids.count {
+                    focus = .source(ids[idx + 1])
+                }
+                return true
+            default:
+                return true
+            }
+        case nil:
+            if let first = items.first {
+                focus = .source(first.id)
+            } else if !tabValues.isEmpty {
+                let activeTab = tabValues.contains(where: { $0 == filter }) ? filter : nil
+                focus = .tab(activeTab)
+            } else if onRefresh != nil {
+                focus = .refresh
+            }
+            return true
+        }
+    }
+
+    private func handleRemoteSelect() -> Bool {
+        switch focus {
+        case .refresh?:
+            onRefresh?()
+            return true
+        case .tab(let value)?:
+            filter = value
+            return true
+        case .source(let id)?:
+            if let match = orderedSources.first(where: { $0.id == id }) {
+                choose(match)
+                return true
+            }
+            return false
+        case nil:
+            return false
+        }
+    }
+    #endif
 
     // MARK: Header
 
@@ -140,14 +299,21 @@ struct MediaStreamBoard: View {
             Spacer(minLength: 0)
             if let onRefresh {
                 #if os(tvOS)
-                TVSelectable(scale: LineupStyle.controlLift, fillRadius: 28, action: onRefresh) {
+                let isFocused = focus == .refresh
+                Button(action: onRefresh) {
                     Image(systemName: "arrow.clockwise")
                         .font(.system(size: 24, weight: .semibold, design: .rounded))
-                        .foregroundStyle(.white.opacity(0.9))
+                        .foregroundStyle(.white.opacity(isFocused ? 1 : 0.9))
                         .frame(width: 56, height: 56)
-                        .background(Color.white.opacity(0.12), in: Circle())
-                        .overlay(Circle().strokeBorder(Color.white.opacity(0.22), lineWidth: 1))
+                        .background(Color.white.opacity(isFocused ? 0.24 : 0.12), in: Circle())
+                        .overlay(Circle().strokeBorder(Color.white.opacity(isFocused ? 0.92 : 0.22),
+                                                       lineWidth: isFocused ? 2.5 : 1))
+                        .scaleEffect(isFocused ? LineupStyle.controlLift : 1)
+                        .shadow(color: isFocused ? Color.white.opacity(0.22) : .clear, radius: isFocused ? 12 : 0)
+                        .animation(.spring(response: 0.22, dampingFraction: 0.8), value: isFocused)
                 }
+                .lineupFlatButton()
+                .focused($focus, equals: .refresh)
                 .accessibilityLabel("Refresh streams")
                 #endif
             }
@@ -194,6 +360,9 @@ struct MediaStreamBoard: View {
             MediaStreamTab(title: title, mark: mark, active: filter == value, brand: brand)
         }
         .lineupFlatButton()
+        #if os(tvOS)
+        .focused($focus, equals: .tab(value))
+        #endif
     }
 
     // MARK: List
@@ -241,9 +410,50 @@ struct MediaStreamBoard: View {
     private func row(_ source: MediaPlaybackSource) -> some View {
         let label = MediaStreamRow(source: source, tint: ambientTint)
         #if os(tvOS)
-        TVSelectable(scale: LineupStyle.cardLift, fillRadius: Style.rowRadius, action: { choose(source) }) {
+        let isFocused = focus == .source(source.id)
+        let focusShape = RoundedRectangle(cornerRadius: Style.rowRadius, style: .continuous)
+        Button { choose(source) } label: {
             label
+                .environment(\.lineupTVSelectableFocused, isFocused)
+                .environment(\.lineupLiftedByParent, true)
+                .overlay {
+                    if isFocused {
+                        ZStack {
+                            focusShape.fill(
+                                LinearGradient(
+                                    stops: [
+                                        .init(color: Color.white.opacity(0.14), location: 0),
+                                        .init(color: Color.white.opacity(0.04), location: 0.45),
+                                        .init(color: .clear, location: 1)
+                                    ],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                )
+                            )
+                            focusShape.strokeBorder(
+                                LinearGradient(
+                                    colors: [
+                                        Color.white.opacity(0.95),
+                                        Color.white.opacity(0.72),
+                                        Color.white.opacity(0.44)
+                                    ],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                ),
+                                lineWidth: 3
+                            )
+                        }
+                        .allowsHitTesting(false)
+                    }
+                }
+                .scaleEffect(isFocused ? LineupStyle.cardLift : 1)
+                .shadow(color: isFocused ? Color.white.opacity(0.20) : .clear, radius: isFocused ? 12 : 0)
+                .lineupShadow(.lifted, on: isFocused)
+                .animation(.spring(response: 0.24, dampingFraction: 0.8), value: isFocused)
         }
+        .lineupFlatButton()
+        .focused($focus, equals: .source(source.id))
+        .zIndex(isFocused ? 10 : 0)
         #else
         Button { choose(source) } label: { label }
             .lineupFlatButton()
