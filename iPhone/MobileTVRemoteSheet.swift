@@ -688,8 +688,6 @@ struct MobileTVRemoteSheet: View {
             .fill(Color.white.opacity(0.08))
             .frame(width: 0.6, height: 14)
     }
-        .shadow(color: Color.black.opacity(0.45), radius: 18, y: 8)
-    }
 
     private func artworkBadge(url: URL?, isLive: Bool, accent: Color) -> some View {
         let width: CGFloat = isLive ? 54 : 74
