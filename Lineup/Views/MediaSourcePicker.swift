@@ -286,7 +286,9 @@ struct MediaSourcePicker: View {
         #else
         MobileStreamPickerBoard(heading: heading, statuses: serverStatus, sources: sources,
                                 loading: loading, error: error, filter: $providerFilter,
-                                choose: { selectedSource = $0 }, cancel: dismiss.callAsFunction)
+                                choose: { selectedSource = $0 },
+                                onRefresh: { Task { await loadSources() } },
+                                cancel: dismiss.callAsFunction)
         #endif
     }
 
