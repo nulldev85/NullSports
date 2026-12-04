@@ -95,16 +95,27 @@ struct MediaStreamBoard: View {
             MediaStreamPinnedCanvas(url: heading.backdrop, tint: baseTint)
                 .ignoresSafeArea()
 
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    header
-                    if statuses.count > 1 { tabs }
-                    list
+            ScrollViewReader { scrollProxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        header
+                        if statuses.count > 1 { tabs }
+                        list
+                    }
+                    .frame(maxWidth: Style.boardWidth, alignment: .leading)
+                    .padding(.horizontal, Style.sideInset)
+                    .frame(maxWidth: .infinity)
+                    .padding(.bottom, Style.bottomInset)
                 }
-                .frame(maxWidth: Style.boardWidth, alignment: .leading)
-                .padding(.horizontal, Style.sideInset)
-                .frame(maxWidth: .infinity)
-                .padding(.bottom, Style.bottomInset)
+                #if os(tvOS)
+                .onChange(of: focus) { _, target in
+                    if case .source(let id)? = target {
+                        withAnimation(.easeInOut(duration: 0.22)) {
+                            scrollProxy.scrollTo(id, anchor: .center)
+                        }
+                    }
+                }
+                #endif
             }
         }
         .foregroundStyle(LineupPresentationStyle.text)
@@ -127,6 +138,21 @@ struct MediaStreamBoard: View {
                 move: { handleRemoteMove($0) },
                 select: { handleRemoteSelect() }
             )
+            if focus == nil {
+                if let first = orderedSources.first {
+                    focus = .source(first.id)
+                } else if !orderedTabValues.isEmpty {
+                    focus = .tab(nil)
+                }
+            }
+        }
+        .onChange(of: orderedSources.map(\.id)) { _, ids in
+            guard let first = ids.first else { return }
+            if focus == nil {
+                focus = .source(first)
+            } else if case .source(let current)? = focus, !ids.contains(current) {
+                focus = .source(first)
+            }
         }
         .onDisappear {
             TVRemoteHost.shared.unregisterModalNavigator(id: remoteModalID)
@@ -273,14 +299,20 @@ struct MediaStreamBoard: View {
             Spacer(minLength: 0)
             if let onRefresh {
                 #if os(tvOS)
-                TVSelectable(scale: LineupStyle.controlLift, fillRadius: 28, action: onRefresh) {
+                let isFocused = focus == .refresh
+                Button(action: onRefresh) {
                     Image(systemName: "arrow.clockwise")
                         .font(.system(size: 24, weight: .semibold, design: .rounded))
-                        .foregroundStyle(.white.opacity(0.9))
+                        .foregroundStyle(.white.opacity(isFocused ? 1 : 0.9))
                         .frame(width: 56, height: 56)
-                        .background(Color.white.opacity(0.12), in: Circle())
-                        .overlay(Circle().strokeBorder(Color.white.opacity(0.22), lineWidth: 1))
+                        .background(Color.white.opacity(isFocused ? 0.24 : 0.12), in: Circle())
+                        .overlay(Circle().strokeBorder(Color.white.opacity(isFocused ? 0.92 : 0.22),
+                                                       lineWidth: isFocused ? 2.5 : 1))
+                        .scaleEffect(isFocused ? LineupStyle.controlLift : 1)
+                        .shadow(color: isFocused ? Color.white.opacity(0.22) : .clear, radius: isFocused ? 12 : 0)
+                        .animation(.spring(response: 0.22, dampingFraction: 0.8), value: isFocused)
                 }
+                .lineupFlatButton()
                 .focused($focus, equals: .refresh)
                 .accessibilityLabel("Refresh streams")
                 #endif
@@ -378,10 +410,51 @@ struct MediaStreamBoard: View {
     private func row(_ source: MediaPlaybackSource) -> some View {
         let label = MediaStreamRow(source: source, tint: ambientTint)
         #if os(tvOS)
-        TVSelectable(scale: LineupStyle.cardLift, fillRadius: Style.rowRadius, action: { choose(source) }) {
+        let isFocused = focus == .source(source.id)
+        let focusShape = RoundedRectangle(cornerRadius: Style.rowRadius, style: .continuous)
+        Button { choose(source) } label: {
             label
+                .environment(\.lineupTVSelectableFocused, isFocused)
+                .environment(\.lineupLiftedByParent, true)
+                .overlay {
+                    if isFocused {
+                        ZStack {
+                            focusShape.fill(
+                                LinearGradient(
+                                    stops: [
+                                        .init(color: Color.white.opacity(0.14), location: 0),
+                                        .init(color: Color.white.opacity(0.04), location: 0.45),
+                                        .init(color: .clear, location: 1)
+                                    ],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                )
+                            )
+                            focusShape.strokeBorder(
+                                LinearGradient(
+                                    colors: [
+                                        Color.white.opacity(0.95),
+                                        Color.white.opacity(0.72),
+                                        Color.white.opacity(0.44)
+                                    ],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                ),
+                                lineWidth: 3
+                            )
+                        }
+                        .allowsHitTesting(false)
+                    }
+                }
+                .scaleEffect(isFocused ? LineupStyle.cardLift : 1)
+                .shadow(color: isFocused ? Color.white.opacity(0.20) : .clear, radius: isFocused ? 12 : 0)
+                .lineupShadow(.lifted, on: isFocused)
+                .animation(.spring(response: 0.24, dampingFraction: 0.8), value: isFocused)
         }
+        .lineupFlatButton()
         .focused($focus, equals: .source(source.id))
+        .zIndex(isFocused ? 10 : 0)
+        .id(source.id)
         #else
         Button { choose(source) } label: { label }
             .lineupFlatButton()
