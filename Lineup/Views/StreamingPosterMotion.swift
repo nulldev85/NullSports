@@ -166,16 +166,14 @@ final class StreamingPosterCanvas: UIView {
     private final class DissolveState {
         let outgoing: CALayer
         let maskLayer: CALayer
-        let dustLayer: CALayer
         let startTime: CFTimeInterval
         let duration: Double
         var displayLink: CADisplayLink?
         var lastFrameIndex: Int = -1
 
-        init(outgoing: CALayer, maskLayer: CALayer, dustLayer: CALayer, startTime: CFTimeInterval, duration: Double) {
+        init(outgoing: CALayer, maskLayer: CALayer, startTime: CFTimeInterval, duration: Double) {
             self.outgoing = outgoing
             self.maskLayer = maskLayer
-            self.dustLayer = dustLayer
             self.startTime = startTime
             self.duration = duration
         }
@@ -185,7 +183,6 @@ final class StreamingPosterCanvas: UIView {
             displayLink = nil
             outgoing.mask = nil
             outgoing.removeFromSuperlayer()
-            dustLayer.removeFromSuperlayer()
         }
     }
 
@@ -218,21 +215,16 @@ final class StreamingPosterCanvas: UIView {
         accent = color
     }
 
-    /// Pre-rendered micro-pixel dissolve atlas (44x66 crisp ~3.4pt digital
-    /// squares across 42 smooth frames). Each frame is a single flat CGImage
-    /// assigned to one `CALayer.mask`, guaranteeing rock-solid 60fps compositing
-    /// on both iOS and tvOS with zero Core Animation mask-sublayer quirks.
+    /// Pre-rendered fine micro-pixel dissolve atlas (84x126 ultra-fine ~1.8pt
+    /// pinpoint pixels across 56 smooth frames). Every individual pixel fades
+    /// through a soft smoothstep alpha ramp (never a harsh binary pop or noisy
+    /// white overlay), creating a slow, silky digital dissolve on the GPU.
     private enum DigitalDissolveAtlas {
-        static let frames = 42
-        static let cols = 44
-        static let rows = 66
+        static let frames = 56
+        static let cols = 84
+        static let rows = 126
 
-        struct Pack {
-            let cumulative: [CGImage]
-            let frontier: [CGImage]
-        }
-
-        static let shared: Pack = {
+        static let masks: [CGImage] = {
             var scores = [Double](repeating: 0, count: cols * rows)
             for y in 0..<rows {
                 let ny = Double(y) / Double(rows - 1)
@@ -242,7 +234,8 @@ final class StreamingPosterCanvas: UIView {
                     let h = (UInt64(x + 1) &* 73856093) ^ (UInt64(y + 1) &* 19349663) ^ 0x9E3779B97F4A7C15
                     let mixed = (h ^ (h >> 13)) &* 1274126177
                     let jitter = Double((mixed ^ (mixed >> 16)) & 0xFFFF) / 65535.0
-                    scores[y * cols + x] = diag * 0.35 + jitter * 0.65
+                    // Balanced diagonal flow + fine organic grain.
+                    scores[y * cols + x] = diag * 0.52 + jitter * 0.48
                 }
             }
 
@@ -266,48 +259,48 @@ final class StreamingPosterCanvas: UIView {
                         bitmapInfo: bitmapInfo,
                         provider: provider,
                         decode: nil,
-                        shouldInterpolate: false,
+                        shouldInterpolate: true,
                         intent: .defaultIntent
                     )
                 }
             }
 
-            var cumulative: [CGImage] = []
-            var frontier: [CGImage] = []
-            cumulative.reserveCapacity(frames)
-            frontier.reserveCapacity(frames)
+            var result: [CGImage] = []
+            result.reserveCapacity(frames)
 
-            let bandWidth = 0.075
+            // Soft feather window so every tiny pixel smoothly dissolves 1 -> 0
+            // instead of popping off harshly in a single frame.
+            let feather = 0.24
             for f in 0..<frames {
-                let t = Double(f) / Double(frames - 1) // 0.0 (solid) -> 1.0 (gone)
+                let progress = Double(f) / Double(frames - 1) // 0.0 (solid) -> 1.0 (gone)
+                // Sweep threshold from -feather (all 1.0) to 1.0 (all 0.0).
+                let threshold = progress * (1.0 + feather)
                 var maskBytes = [UInt8](repeating: 0, count: byteCount)
-                var dustBytes = [UInt8](repeating: 0, count: byteCount)
                 for idx in 0..<(cols * rows) {
                     let s = scores[idx]
-                    let offset = idx * 4
-                    // Pixel remains visible in outgoing mask until threshold passes its score.
-                    if t == 0 || (t < 1.0 && s >= t) {
-                        maskBytes[offset] = 255
-                        maskBytes[offset + 1] = 255
-                        maskBytes[offset + 2] = 255
-                        maskBytes[offset + 3] = 255
+                    let alphaDouble: Double
+                    if f == 0 {
+                        alphaDouble = 1.0
+                    } else if f == frames - 1 {
+                        alphaDouble = 0.0
+                    } else {
+                        let raw = min(1.0, max(0.0, (s - (threshold - feather)) / feather))
+                        alphaDouble = raw * raw * (3.0 - 2.0 * raw)
                     }
-                    // Frontier micro-dust: pixels dissolving right at this moment catch a crisp white glint.
-                    if t > 0.02 && t < 0.98 && s < t && s >= (t - bandWidth) {
-                        let proximity = 1.0 - ((t - s) / bandWidth)
-                        let alpha = UInt8(min(255, max(0, Int(proximity * 220))))
-                        dustBytes[offset] = alpha
-                        dustBytes[offset + 1] = alpha
-                        dustBytes[offset + 2] = alpha
-                        dustBytes[offset + 3] = alpha
+                    if alphaDouble > 0.002 {
+                        let a = UInt8(min(255, max(0, Int((alphaDouble * 255.0).rounded()))))
+                        let offset = idx * 4
+                        maskBytes[offset] = a
+                        maskBytes[offset + 1] = a
+                        maskBytes[offset + 2] = a
+                        maskBytes[offset + 3] = a
                     }
                 }
-                if let m = makeImage(from: maskBytes), let d = makeImage(from: dustBytes) {
-                    cumulative.append(m)
-                    frontier.append(d)
+                if let image = makeImage(from: maskBytes) {
+                    result.append(image)
                 }
             }
-            return Pack(cumulative: cumulative, frontier: frontier)
+            return result
         }()
     }
 
@@ -315,8 +308,8 @@ final class StreamingPosterCanvas: UIView {
         activeDissolve?.finish()
         activeDissolve = nil
 
-        let pack = DigitalDissolveAtlas.shared
-        guard !pack.cumulative.isEmpty, outgoing.bounds.width >= 1, outgoing.bounds.height >= 1 else {
+        let masks = DigitalDissolveAtlas.masks
+        guard !masks.isEmpty, outgoing.bounds.width >= 1, outgoing.bounds.height >= 1 else {
             outgoing.removeFromSuperlayer()
             return
         }
@@ -326,34 +319,24 @@ final class StreamingPosterCanvas: UIView {
 
         let maskLayer = CALayer()
         maskLayer.frame = outgoing.bounds
-        maskLayer.contents = pack.cumulative[0]
+        maskLayer.contents = masks[0]
         maskLayer.contentsGravity = .resize
         maskLayer.magnificationFilter = .nearest
         maskLayer.minificationFilter = .nearest
         maskLayer.transform = flip
 
-        let dustLayer = CALayer()
-        dustLayer.frame = outgoing.bounds
-        dustLayer.contents = pack.frontier[0]
-        dustLayer.contentsGravity = .resize
-        dustLayer.magnificationFilter = .nearest
-        dustLayer.minificationFilter = .nearest
-        dustLayer.transform = flip
-        dustLayer.opacity = 0.52
-        dustLayer.zPosition = 9
-
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         outgoing.mask = maskLayer
-        layer.insertSublayer(dustLayer, above: outgoing)
         CATransaction.commit()
 
+        // Unhurried, silky 2.4s dissolve cadence.
+        let dissolveDuration = max(2.4, duration)
         let state = DissolveState(
             outgoing: outgoing,
             maskLayer: maskLayer,
-            dustLayer: dustLayer,
             startTime: CACurrentMediaTime(),
-            duration: max(0.2, duration)
+            duration: dissolveDuration
         )
         let link = CADisplayLink(target: self, selector: #selector(stepDigitalDissolve))
         link.preferredFrameRateRange = Self.frameRate
@@ -366,19 +349,18 @@ final class StreamingPosterCanvas: UIView {
         guard let state = activeDissolve else { return }
         let elapsed = CACurrentMediaTime() - state.startTime
         let raw = min(1.0, max(0.0, elapsed / state.duration))
-        // Smooth ease-in-out S-curve so the dissolve starts gently, flows briskly, and settles cleanly.
+        // Gentle S-curve so the dissolve glides smoothly from start to finish.
         let eased = raw * raw * (3.0 - 2.0 * raw)
 
-        let pack = DigitalDissolveAtlas.shared
-        let maxIndex = pack.cumulative.count - 1
+        let masks = DigitalDissolveAtlas.masks
+        let maxIndex = masks.count - 1
         let frameIndex = min(maxIndex, max(0, Int((eased * Double(maxIndex)).rounded())))
 
         if frameIndex != state.lastFrameIndex {
             state.lastFrameIndex = frameIndex
             CATransaction.begin()
             CATransaction.setDisableActions(true)
-            state.maskLayer.contents = pack.cumulative[frameIndex]
-            state.dustLayer.contents = pack.frontier[frameIndex]
+            state.maskLayer.contents = masks[frameIndex]
             CATransaction.commit()
         }
 
