@@ -78,7 +78,7 @@ struct TVCollectionsScreen: View {
                     TVSelectable(scale: LineupStyle.cardLift, fillRadius: LineupPanelStyle.radius,
                                  action: { openedPersonal = collection.id }) {
                         TVCollectionRow(name: collection.name, detail: Self.count(collection.items.count),
-                                        symbol: "folder.fill", covers: Array(collection.items.prefix(3)))
+                                        symbol: "folder.fill", covers: Array(collection.items.prefix(7)))
                     }
                     .tvHoldMenu(collection.name, symbol: "folder") {
                         [TVChoice("Rename", symbol: "pencil") {
@@ -109,7 +109,8 @@ struct TVCollectionsScreen: View {
     static func count(_ titles: Int) -> String { titles == 1 ? "1 title" : "\(titles) titles" }
 }
 
-/// One collection in the list: up to three of its posters, or its symbol.
+/// One collection in the list: up to seven of its posters fanned in depth,
+/// or its fallback art / emblem.
 private struct TVCollectionRow: View {
     @Environment(MediaLibrary.self) private var media
     let name: String
@@ -118,31 +119,36 @@ private struct TVCollectionRow: View {
     var covers: [MediaItem] = []
     var server: MediaItem? = nil
 
+    @State private var fetchedURLs: [URL] = []
+
+    private var cacheKey: String? {
+        server.map { "collection|\($0.libraryKey)" }
+    }
+
+    private var directURLs: [URL] {
+        var seen = Set<URL>()
+        var urls: [URL] = []
+        for item in covers {
+            guard let url = media.betterPosterURL(for: item) ?? media.imageURL(for: item, width: 240),
+                  seen.insert(url).inserted else { continue }
+            urls.append(url)
+            if urls.count >= 7 { break }
+        }
+        return urls
+    }
+
+    private var fallbackArtworkURL: URL? {
+        guard let server, server.posterURL != nil || server.imageTags?["Primary"] != nil else { return nil }
+        return media.imageURL(for: server, width: 480)
+    }
+
     var body: some View {
+        let cached = cacheKey.flatMap { FolderPosterPreviewCache.shared.cached(for: $0) } ?? []
+        let urls = !directURLs.isEmpty ? directURLs : (!fetchedURLs.isEmpty ? fetchedURLs : cached)
+
         HStack(spacing: 24) {
-            ZStack {
-                LineupPresentationStyle.row
-                Image(systemName: symbol).font(.system(size: 30, weight: .semibold)).foregroundStyle(LineupStyle.highlight)
-                if !covers.isEmpty {
-                    HStack(spacing: 3) {
-                        ForEach(covers, id: \.libraryKey) { item in
-                            Color.clear.overlay {
-                                TVRatedPoster(url: media.betterPosterURL(for: item),
-                                              fallback: media.imageURL(for: item, width: 240), width: 80) { image in
-                                    if let image { image.resizable().scaledToFill() }
-                                }
-                            }
-                            .clipped()
-                        }
-                    }
-                } else if let server, server.posterURL != nil || server.imageTags?["Primary"] != nil {
-                    LineupArtView(url: media.imageURL(for: server, width: 480), width: 240) { image in
-                        if let image { image.resizable().scaledToFill() }
-                    }
-                }
-            }
-            .frame(width: 240, height: 135)
-            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            FolderPosterFan(urls: urls, symbol: symbol, fallbackArtworkURL: fallbackArtworkURL, cornerRadius: 16)
+                .frame(width: 240, height: 135)
             VStack(alignment: .leading, spacing: 6) {
                 Text(name).font(.inter(25, .bold)).lineLimit(2)
                 Text(detail).font(.inter(18)).foregroundStyle(LineupPresentationStyle.secondary).lineLimit(1)
@@ -153,6 +159,24 @@ private struct TVCollectionRow: View {
         }
         .padding(20)
         .background(LineupPresentationStyle.card, in: LineupPanelStyle.shape)
+        .task(id: server?.libraryKey) {
+            guard let server, let key = cacheKey, directURLs.isEmpty else { return }
+            let loaded = await FolderPosterPreviewCache.shared.load(key: key) {
+                guard let items = try? await media.items(in: server) else { return [] }
+                var seen = Set<URL>()
+                var urls: [URL] = []
+                for item in items {
+                    guard let url = media.betterPosterURL(for: item) ?? media.imageURL(for: item, width: 240),
+                          seen.insert(url).inserted else { continue }
+                    urls.append(url)
+                    if urls.count >= 7 { break }
+                }
+                return urls
+            }
+            if !Task.isCancelled, !loaded.isEmpty {
+                withAnimation(.easeInOut(duration: 0.25)) { fetchedURLs = loaded }
+            }
+        }
     }
 }
 

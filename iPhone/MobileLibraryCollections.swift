@@ -212,16 +212,33 @@ struct MobileLibraryCollectionsRow: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(spacing: 12) {
                     NavigationLink { MobileLibraryCollectionsView() } label: {
-                        tile("My Collections", detail: "Create and organize", symbol: "folder.badge.plus")
+                        MobileCollectionFolderTile(
+                            name: "My Collections",
+                            detail: media.personalCollections.isEmpty
+                                ? "Create and organize"
+                                : "\(media.personalCollections.count) \(media.personalCollections.count == 1 ? "collection" : "collections")",
+                            symbol: "folder.badge.plus",
+                            covers: personalOverviewCovers
+                        )
                     }.lineupFlatButton()
                     ForEach(media.personalCollections) { collection in
                         NavigationLink { MobilePersonalCollectionView(id: collection.id) } label: {
-                            tile(collection.name, detail: "\(collection.items.count) titles", symbol: "folder.fill", covers: Array(collection.items.prefix(3)))
+                            MobileCollectionFolderTile(
+                                name: collection.name,
+                                detail: "\(collection.items.count) \(collection.items.count == 1 ? "title" : "titles")",
+                                symbol: "folder.fill",
+                                covers: Array(collection.items.prefix(7))
+                            )
                         }.lineupFlatButton()
                     }
                     ForEach(media.collections.prefix(20), id: \.libraryKey) { collection in
                         NavigationLink(value: collection) {
-                            tile(collection.name, detail: "Server collection", symbol: "rectangle.stack.fill", serverCollection: collection)
+                            MobileCollectionFolderTile(
+                                name: collection.name,
+                                detail: media.profiles.first { $0.id == collection.serverID }?.name ?? "Server collection",
+                                symbol: "rectangle.stack.fill",
+                                serverCollection: collection
+                            )
                         }.lineupFlatButton()
                     }
                 }
@@ -233,37 +250,96 @@ struct MobileLibraryCollectionsRow: View {
         .padding(.vertical, 4)
     }
 
-    private func tile(_ name: String, detail: String, symbol: String,
-                      covers: [MediaItem] = [], serverCollection: MediaItem? = nil) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            ZStack {
-                LineupPanelStyle.fill
-                Image(systemName: symbol).font(.system(size: 30, weight: .semibold)).foregroundStyle(LineupStyle.highlight)
-                if !covers.isEmpty {
-                    HStack(spacing: 3) {
-                        ForEach(covers, id: \.libraryKey) { item in
-                            Color.clear.overlay {
-                                MobileRatedPoster(url: media.betterPosterURL(for: item),
-                                    fallback: media.imageURL(for: item, width: 240), pixels: 360) { image in
-                                    if let image { image.resizable().scaledToFill() }
-                                }
-                            }.clipped()
-                        }
-                    }
-                } else if let serverCollection, serverCollection.posterURL != nil || serverCollection.imageTags?["Primary"] != nil {
-                    MobileLibraryArtView(url: media.imageURL(for: serverCollection, width: 480), pixels: 480) { image in
-                        if let image { image.resizable().scaledToFill() }
-                    }
+    /// Round-robin up to 7 posters across the user's personal collections so
+    /// the "My Collections" folder previews their own library.
+    private var personalOverviewCovers: [MediaItem] {
+        var result: [MediaItem] = []
+        var seen = Set<String>()
+        var round = 0
+        while result.count < 7 {
+            var added = false
+            for collection in media.personalCollections {
+                guard round < collection.items.count else { continue }
+                let item = collection.items[round]
+                if seen.insert(item.libraryKey).inserted {
+                    result.append(item)
+                    if result.count >= 7 { return result }
                 }
+                added = true
             }
-            // The tile's width at a landscape picture's shape, so a
-            // collection's wide art fits without being cut down.
-            .frame(height: 205 * 9 / 16).clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            if !added { break }
+            round += 1
+        }
+        return result
+    }
+}
+
+/// Collection folder tile with a fanned 7-poster collage built from the titles
+/// inside that specific personal or server collection.
+private struct MobileCollectionFolderTile: View {
+    @Environment(MediaLibrary.self) private var media
+    let name: String
+    let detail: String
+    let symbol: String
+    var covers: [MediaItem] = []
+    var serverCollection: MediaItem? = nil
+
+    @State private var fetchedURLs: [URL] = []
+
+    private var cacheKey: String? {
+        serverCollection.map { "collection|\($0.libraryKey)" }
+    }
+
+    private var directURLs: [URL] {
+        var seen = Set<URL>()
+        var urls: [URL] = []
+        for item in covers {
+            guard let url = media.betterPosterURL(for: item) ?? media.imageURL(for: item, width: 240),
+                  seen.insert(url).inserted else { continue }
+            urls.append(url)
+            if urls.count >= 7 { break }
+        }
+        return urls
+    }
+
+    private var fallbackArtworkURL: URL? {
+        guard let serverCollection,
+              serverCollection.posterURL != nil || serverCollection.imageTags?["Primary"] != nil else {
+            return nil
+        }
+        return media.imageURL(for: serverCollection, width: 480)
+    }
+
+    var body: some View {
+        let cached = cacheKey.flatMap { FolderPosterPreviewCache.shared.cached(for: $0) } ?? []
+        let urls = !directURLs.isEmpty ? directURLs : (!fetchedURLs.isEmpty ? fetchedURLs : cached)
+
+        VStack(alignment: .leading, spacing: 10) {
+            FolderPosterFan(urls: urls, symbol: symbol, fallbackArtworkURL: fallbackArtworkURL, cornerRadius: 12)
+                .frame(height: 205 * 9 / 16)
             Text(name).font(.inter(.subheadline, .bold)).lineLimit(1)
             Text(detail).font(.inter(.caption2)).foregroundStyle(LineupPanelStyle.quiet).lineLimit(1)
         }
         .frame(width: 205, alignment: .leading).padding(14)
         .background(LineupPanelStyle.well, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         .foregroundStyle(LineupStyle.text)
+        .task(id: serverCollection?.libraryKey) {
+            guard let serverCollection, let key = cacheKey, directURLs.isEmpty else { return }
+            let loaded = await FolderPosterPreviewCache.shared.load(key: key) {
+                guard let items = try? await media.items(in: serverCollection) else { return [] }
+                var seen = Set<URL>()
+                var urls: [URL] = []
+                for item in items {
+                    guard let url = media.betterPosterURL(for: item) ?? media.imageURL(for: item, width: 240),
+                          seen.insert(url).inserted else { continue }
+                    urls.append(url)
+                    if urls.count >= 7 { break }
+                }
+                return urls
+            }
+            if !Task.isCancelled, !loaded.isEmpty {
+                withAnimation(.easeInOut(duration: 0.25)) { fetchedURLs = loaded }
+            }
+        }
     }
 }
