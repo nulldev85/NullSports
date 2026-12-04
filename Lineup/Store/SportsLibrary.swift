@@ -114,6 +114,7 @@ final class SportsLibrary {
     @ObservationIgnored private var mirroredPreparedRevision = -1
     @ObservationIgnored private var combinedSources: [Int: MobileProviderPlaybackSource] = [:]
     @ObservationIgnored private var combinedDisplayIDs: [MobileProviderChannel.ID: Int] = [:]
+    @ObservationIgnored private var nextCrossProviderDisplayID = -1_000_000
     @ObservationIgnored private var combinedProviderContexts: [UUID: SportsLibrary] = [:]
     @ObservationIgnored private var combinedSignature: [MobileCombinedCatalogVersion] = []
     @ObservationIgnored private var combinedIndexSignature: [String] = []
@@ -3450,7 +3451,12 @@ final class SportsLibrary {
     }
 
     func guidePrograms(for stream: XtreamStream) -> [CurrentProgram] {
-        programs(for: stream)
+        #if os(iOS)
+        if let source = combinedSources[stream.id], combinedRoot == nil {
+            return source.library.guidePrograms(for: source.stream)
+        }
+        #endif
+        return programs(for: stream)
     }
 
     /// `recentsOnly` is defaulted so the Apple TV call sites are unaffected.
@@ -4126,7 +4132,7 @@ final class SportsLibrary {
         #if os(iOS)
         guard providerConnectionAvailable else { return [] }
         if let source = combinedSources[stream.id] {
-            guard source.library.activeProfile.map({ combinedRoot?.isProviderEnabled($0.id) == true }) == true else { return [] }
+            guard source.library.activeProfile.map({ providerRoot.isProviderEnabled($0.id) }) == true else { return [] }
             return source.library.playbackURLs(for: source.stream)
         }
         if combinedRoot != nil { return [] }
@@ -4582,6 +4588,40 @@ final class SportsLibrary {
 
     func playbackSource(for stream: XtreamStream) -> MobileProviderPlaybackSource {
         combinedSources[stream.id] ?? MobileProviderPlaybackSource(library: self, stream: stream)
+    }
+
+    /// Wraps a stream belonging to another connected provider in a unique
+    /// negative display ID registered in `combinedSources` so single-provider
+    /// screens (like the Sports tab) can tune cross-provider quality versions
+    /// without addressing the wrong provider's server.
+    func registerCrossProviderStream(_ native: XtreamStream, from context: SportsLibrary) -> XtreamStream {
+        guard let providerID = context.activeProfile?.id else { return native }
+        let key = MobileProviderChannel.ID(providerID: providerID, streamID: native.id)
+        let displayID: Int
+        if let existing = combinedDisplayIDs[key] {
+            displayID = existing
+        } else {
+            while combinedSources[nextCrossProviderDisplayID] != nil {
+                nextCrossProviderDisplayID -= 1
+            }
+            displayID = nextCrossProviderDisplayID
+            nextCrossProviderDisplayID -= 1
+            combinedDisplayIDs[key] = displayID
+        }
+        combinedSources[displayID] = MobileProviderPlaybackSource(library: context, stream: native)
+        return XtreamStream(
+            num: native.num,
+            name: native.name,
+            streamType: native.streamType,
+            streamID: displayID,
+            streamIcon: native.streamIcon,
+            epgChannelID: native.epgChannelID,
+            categoryID: native.categoryID,
+            categoryIDs: native.categoryIDs,
+            sourceStreamID: native.playbackStreamID,
+            tvArchive: native.tvArchive,
+            archiveDays: native.archiveDays
+        )
     }
 
     var providerRoot: SportsLibrary { combinedRoot ?? providerOwner ?? self }
@@ -5212,12 +5252,27 @@ final class SportsLibrary {
 
         // Also search any other loaded connected provider contexts so single-
         // provider screens still surface versions across every connected playlist.
+        // Route each foreign stream through a unique negative display ID in
+        // `combinedSources` so `playbackURLs(for:)`, catch-up, EPG, and retry
+        // always address that stream's own provider rather than `self`'s server.
         let root = providerRoot
         if combinedRoot == nil {
+            var foreignContexts: [SportsLibrary] = []
+            if root !== self,
+               let rootProfile = root.activeProfile,
+               root.isProviderEnabled(rootProfile.id) {
+                foreignContexts.append(root)
+            }
             for profile in root.enabledProfiles {
-                guard let context = root.providerContexts[profile.id], context !== self else { continue }
+                guard let context = root.providerContexts[profile.id],
+                      context !== self,
+                      !foreignContexts.contains(where: { $0 === context }) else { continue }
+                foreignContexts.append(context)
+            }
+            for context in foreignContexts {
                 for stream in context.streams where matches(stream) {
-                    consider(stream, library: context, isCurrent: false)
+                    let routed = registerCrossProviderStream(stream, from: context)
+                    consider(routed, library: self, isCurrent: routed.id == current.id)
                 }
             }
         }
