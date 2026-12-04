@@ -82,6 +82,7 @@ struct MobileGuidePlayer: View {
     @State private var sleepTask: Task<Void, Never>?
     @State private var editingTimeline = false
     @State private var timelineBounds = CGRect.zero
+    @State private var drawerBarBounds = CGRect.zero
     @State private var measuredHeaderHeight: CGFloat = 76
     @ScaledMetric(relativeTo: .caption2) private var previewInfoHeight: CGFloat = 32
     @ScaledMetric(relativeTo: .caption2) private var providerInfoHeight = MobilePlayerLayout.inlineProviderHeight
@@ -559,6 +560,7 @@ struct MobileGuidePlayer: View {
                     showControls()
                 }
             }
+            .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .named("GuidePlayer")) }) { drawerBarBounds = $0 }
 
             if let tab = activeDrawerTab {
                 MobileLiveDrawerContent(
@@ -1056,6 +1058,7 @@ struct MobileGuidePlayer: View {
         DragGesture(minimumDistance: 18, coordinateSpace: .named("GuidePlayer"))
             .onEnded { value in
                 guard !timelineBounds.contains(value.startLocation),
+                      !drawerBarBounds.contains(value.startLocation),
                       !editingTimeline, !editingTopRightSlider, !controller.isScrubbing, let onStepChannel,
                       let swipe = MobileChannelSwipe.direction(width: Double(value.translation.width),
                                                                height: Double(value.translation.height))

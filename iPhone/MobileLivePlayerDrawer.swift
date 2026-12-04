@@ -98,28 +98,29 @@ struct MobileLiveDrawerPillBar: View {
             }
             .fixedSize(horizontal: false, vertical: true)
         } else {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 10) {
-                    ForEach(MobileLiveDrawerTab.allCases) { tab in
-                        Button {
-                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                            withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
-                                activeTab = tab
-                            }
-                            onInteraction()
-                        } label: {
-                            Text(tab.rawValue)
-                                .font(.inter(14, .semibold))
-                                .foregroundStyle(LineupStyle.mediaText)
-                                .padding(.horizontal, 17)
-                                .frame(height: 36)
-                                .lineupPlayerControlGlass(Capsule())
+            HStack(spacing: 6) {
+                ForEach(MobileLiveDrawerTab.allCases) { tab in
+                    Button {
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
+                            activeTab = tab
                         }
-                        .buttonStyle(.plain)
+                        onInteraction()
+                    } label: {
+                        Text(tab.rawValue)
+                            .font(.inter(12.5, .semibold))
+                            .foregroundStyle(LineupStyle.mediaText)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.82)
+                            .padding(.horizontal, 10)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 34)
+                            .lineupPlayerControlGlass(Capsule())
                     }
+                    .buttonStyle(.plain)
                 }
-                .padding(.vertical, 2)
             }
+            .padding(.vertical, 2)
             .fixedSize(horizontal: false, vertical: true)
         }
     }
