@@ -103,13 +103,17 @@ struct StreamingServicePoster: View {
     var body: some View {
         GeometryReader { proxy in
             let brand = Self.brand(service.id)
-            let urls = reel.urls(for: service, in: media)
+            let entries = reel.entries(for: service, in: media)
+            let urls = entries.map(\.url)
             let pixels = Self.pixels(for: proxy.size, scale: displayScale)
             // The cache is asked here as well, so a poster coming back into
             // view draws its picture in its very first frame.
             let picture = urls.isEmpty ? nil
                 : loaded ?? StreamingPosterSchedule.opening(urls, pixels: pixels, order: order)
             let hasArt = picture != nil
+            let activeItem = picture.flatMap { current in
+                entries.first(where: { $0.url == current.url })?.item
+            }
             ZStack {
                 brand.fill
                 // Always there, so the layers it draws with -- and the drift
@@ -121,7 +125,7 @@ struct StreamingServicePoster: View {
                     posterAtmosphere(brand, in: proxy.size)
                         .transition(.opacity)
                 }
-                mark(brand, in: proxy.size, hasArt: hasArt)
+                mark(brand, in: proxy.size, hasArt: hasArt, titleItem: activeItem)
             }
             .frame(width: proxy.size.width, height: proxy.size.height)
             .clipped()
@@ -182,17 +186,17 @@ struct StreamingServicePoster: View {
     }
 
     @ViewBuilder
-    private func mark(_ brand: Brand, in size: CGSize, hasArt: Bool) -> some View {
-        Group {
+    private func mark(_ brand: Brand, in size: CGSize, hasArt: Bool, titleItem: MediaItem?) -> some View {
+        let serviceMark = Group {
             if UIImage(named: service.logoAsset) != nil {
                 logo(brand.ink)
                     .scaledToFit()
-                    .frame(maxWidth: size.width * (hasArt ? 0.62 : 0.7),
-                           maxHeight: size.height * (hasArt ? 0.17 : 0.24))
+                    .frame(maxWidth: size.width * (hasArt ? 0.52 : 0.70),
+                           maxHeight: size.height * (hasArt ? 0.125 : 0.24))
             } else {
                 // A mark not yet in the catalog: its name, set plainly.
                 Text(service.name)
-                    .font(.inter(size.width * 0.12, .heavy))
+                    .font(.inter(size.width * (hasArt ? 0.105 : 0.12), .heavy))
                     .foregroundStyle(brand.ink == .black ? Color.black : Color.white)
                     .multilineTextAlignment(.center)
                     .minimumScaleFactor(0.6)
@@ -200,10 +204,35 @@ struct StreamingServicePoster: View {
             }
         }
         .shadow(color: brand.ink == .black ? .clear : .black.opacity(hasArt ? 0.48 : 0.20),
-                radius: hasArt ? 6 : 3, y: 2)
-        // Centred on the flat card; settled into the foot once there is art.
-        .padding(.bottom, hasArt ? size.height * 0.1 : 0)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: hasArt ? .bottom : .center)
+                radius: hasArt ? 5 : 3, y: 2)
+
+        if hasArt {
+            VStack(spacing: size.height * 0.038) {
+                if let titleItem {
+                    LineupTitleLogo(
+                        item: media.displayItem(titleItem),
+                        width: size.width * 0.78,
+                        height: size.height * 0.21,
+                        alignment: .bottom,
+                        collapsesWhenMissing: true,
+                        shadowed: true,
+                        keepsFirst: true,
+                        keepKey: "streaming-poster-logo|\(titleItem.libraryKey)"
+                    ) {
+                        EmptyView()
+                    }
+                    .id(titleItem.libraryKey)
+                    .transition(.opacity)
+                }
+                serviceMark
+            }
+            .padding(.bottom, size.height * 0.055)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.75), value: titleItem?.libraryKey)
+        } else {
+            serviceMark
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+        }
     }
 
     private struct ReelKey: Equatable {
@@ -377,30 +406,35 @@ struct StreamingPosterSchedule {
 /// for each change of the row, rather than on every redraw.
 @MainActor
 private final class StreamingPosterReel {
+    struct Entry {
+        let url: URL
+        let item: MediaItem
+    }
+
     static let length = 5
 
     private var key = ""
-    private var held: [URL] = []
+    private var held: [Entry] = []
 
-    func urls(for service: StreamingService, in media: MediaLibrary) -> [URL] {
+    func entries(for service: StreamingService, in media: MediaLibrary) -> [Entry] {
         let key = service.id + "|" + media.streamingMemoKey
         if key == self.key { return held }
         let titles = media.streamingTitles(for: service)
         let ranked = StreamingSort.popular.sorted(titles.movies + titles.shows)
         var seen = Set<URL>()
-        var urls: [URL] = []
+        var result: [Entry] = []
         for title in ranked {
             // A title's wide art first, which has room to travel and carries
             // no lettering of its own to crowd the mark; its poster where it
             // has none.
             guard let url = media.backdropURL(for: title.item) ?? media.imageURL(for: title.item),
                   seen.insert(url).inserted else { continue }
-            urls.append(url)
-            if urls.count == Self.length { break }
+            result.append(Entry(url: url, item: title.item))
+            if result.count == Self.length { break }
         }
         self.key = key
-        held = urls
-        return urls
+        held = result
+        return result
     }
 }
 
