@@ -253,7 +253,7 @@ private final class MPVPlaybackCore: @unchecked Sendable {
             _ = mpv_set_option_string(mpv, "demuxer-max-bytes", "64MiB")
             _ = mpv_set_option_string(mpv, "demuxer-max-back-bytes", "16MiB")
             _ = mpv_set_option_string(mpv, "cache-pause", "yes")
-            _ = mpv_set_option_string(mpv, "cache-pause-wait", "2")
+            _ = mpv_set_option_string(mpv, "cache-pause-wait", "3")
             // libmpv's `wid` is a signed 64-bit native handle. The MPVKit
             // Apple renderer expects the CAMetalLayer object's address here.
             var drawable = Int64(bitPattern: UInt64(UInt(bitPattern: Unmanaged.passUnretained(layer).toOpaque())))
@@ -294,14 +294,14 @@ private final class MPVPlaybackCore: @unchecked Sendable {
             var snapshot = MPVPlaybackSnapshot(phase: .loading, isOpen: true)
             snapshot.position = self.pendingStart ?? 0
             self.onSnapshot?(snapshot)
-            _ = mpv_set_property_string(context, "demuxer-readahead-secs", isLive ? "8" : "20")
-            _ = mpv_set_property_string(context, "cache-secs", isLive ? "8" : "20")
+            _ = mpv_set_property_string(context, "demuxer-readahead-secs", isLive ? "12" : "20")
+            _ = mpv_set_property_string(context, "cache-secs", isLive ? "12" : "20")
             if url.scheme?.lowercased().hasPrefix("http") == true {
                 _ = mpv_set_property_string(
                     context,
                     "stream-lavf-o",
-                    isLive ? "reconnect=1,reconnect_streamed=1,reconnect_delay_max=5"
-                           : "reconnect=1,reconnect_delay_max=5"
+                    isLive ? "reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_delay_max=5"
+                           : "reconnect=1,reconnect_on_network_error=1,reconnect_delay_max=5"
                 )
             } else {
                 _ = mpv_set_property_string(context, "stream-lavf-o", "")
