@@ -56,8 +56,15 @@ struct MediaStreamBoard: View {
     let error: String?
     @Binding var filter: String?
     let choose: (MediaPlaybackSource) -> Void
+    var onRefresh: (() -> Void)? = nil
+
+    @State private var ambientTint: Color? = nil
 
     private typealias Style = MediaStreamStyle
+
+    private var baseTint: Color {
+        ambientTint ?? LineupPresentationStyle.ground
+    }
 
     private var visible: [MediaPlaybackSource] {
         guard let filter else { return sources }
@@ -69,46 +76,98 @@ struct MediaStreamBoard: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                header
-                if statuses.count > 1 { tabs }
-                list
+        ZStack {
+            // Full-screen artwork-tinted ambient wash.
+            LinearGradient(
+                stops: [
+                    .init(color: baseTint.opacity(0.92), location: 0.0),
+                    .init(color: baseTint.opacity(0.84), location: 0.48),
+                    .init(color: Color.black.opacity(0.94), location: 1.0)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .ignoresSafeArea()
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    header
+                    if statuses.count > 1 { tabs }
+                    list
+                }
+                .frame(maxWidth: Style.boardWidth, alignment: .leading)
+                .padding(.horizontal, Style.sideInset)
+                .frame(maxWidth: .infinity)
+                .padding(.bottom, Style.bottomInset)
+                // Part of what scrolls, so it leaves with the title and the rows
+                // below the first screen sit on the ambient tint.
+                .background(alignment: .top) { MediaStreamBackdrop(url: heading.backdrop, tint: baseTint) }
             }
-            .frame(maxWidth: Style.boardWidth, alignment: .leading)
-            .padding(.horizontal, Style.sideInset)
-            .frame(maxWidth: .infinity)
-            .padding(.bottom, Style.bottomInset)
-            // Part of what scrolls, so it leaves with the title and the rows
-            // below the first screen sit on a plain background.
-            .background(alignment: .top) { MediaStreamBackdrop(url: heading.backdrop) }
         }
-        .background(LineupPresentationStyle.ground.ignoresSafeArea())
         .foregroundStyle(LineupPresentationStyle.text)
         // Badge packs older than a few hours are fetched again while the
         // streams are being found; until then the copy from last time draws.
         .task { await StreamBadgeStore.shared.refresh() }
+        .task(id: heading.backdrop) {
+            guard let url = heading.backdrop else {
+                ambientTint = nil
+                return
+            }
+            if let sampled = await MediaStreamArtworkTint.sample(url: url) {
+                withAnimation(.easeInOut(duration: 0.45)) { ambientTint = sampled }
+            }
+        }
     }
 
     // MARK: Header
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: Style.headerGap) {
-            Text("CHOOSE A STREAM")
-                .font(.inter(Style.eyebrowSize, .heavy)).tracking(Style.eyebrowTracking)
-                .foregroundStyle(Style.caption)
-            Text(heading.title)
-                .font(.inter(Style.titleSize, .bold))
-                .lineLimit(2).fixedSize(horizontal: false, vertical: true)
-            if let subtitle = heading.subtitle {
-                Text(subtitle)
-                    .font(.inter(Style.subtitleSize))
-                    .foregroundStyle(LineupPresentationStyle.text.opacity(0.7))
-                    .lineLimit(1)
+        HStack(alignment: .bottom, spacing: 24) {
+            VStack(alignment: .leading, spacing: Style.headerGap) {
+                Text(heading.title)
+                    .font(.inter(Style.titleSize, .bold))
+                    .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                if let subtitle = heading.subtitle {
+                    Text(subtitle)
+                        .font(.inter(Style.subtitleSize))
+                        .foregroundStyle(LineupPresentationStyle.text.opacity(0.75))
+                        .lineLimit(1)
+                }
+                HStack(spacing: 12) {
+                    if loading || statuses.contains(where: \.isWaiting) {
+                        ProgressView().scaleEffect(0.75)
+                    }
+                    Text(versionSummary)
+                        .font(.inter(22, .medium))
+                        .foregroundStyle(LineupPresentationStyle.text.opacity(0.62))
+                }
+                .padding(.top, 4)
+            }
+            Spacer(minLength: 0)
+            if let onRefresh {
+                #if os(tvOS)
+                TVSelectable(scale: LineupStyle.controlLift, fillRadius: 28, action: onRefresh) {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 24, weight: .semibold, design: .rounded))
+                        .foregroundStyle(.white.opacity(0.9))
+                        .frame(width: 56, height: 56)
+                        .background(Color.white.opacity(0.12), in: Circle())
+                        .overlay(Circle().strokeBorder(Color.white.opacity(0.22), lineWidth: 1))
+                }
+                .accessibilityLabel("Refresh streams")
+                #endif
             }
         }
-        .shadow(color: .black.opacity(0.4), radius: 14, y: 2)
+        .shadow(color: .black.opacity(0.45), radius: 14, y: 2)
         .padding(.top, Style.headerTop).padding(.bottom, Style.headerBottom)
+    }
+
+    private var versionSummary: String {
+        let count = visible.count
+        if count == 0 && (loading || statuses.contains(where: \.isWaiting)) {
+            return "Finding versions…"
+        }
+        return count == 1 ? "1 version" : "\(count) versions"
     }
 
     // MARK: Tabs
@@ -186,7 +245,7 @@ struct MediaStreamBoard: View {
 
     @ViewBuilder
     private func row(_ source: MediaPlaybackSource) -> some View {
-        let label = MediaStreamRow(source: source)
+        let label = MediaStreamRow(source: source, tint: ambientTint)
         #if os(tvOS)
         TVSelectable(scale: LineupStyle.cardLift, fillRadius: Style.rowRadius, action: { choose(source) }) {
             label
@@ -293,11 +352,55 @@ struct MediaStreamBoard: View {
     }
 }
 
-/// The title's own wide picture behind the top of the list, fading into the
-/// background well before the first row, so it sets the scene without
-/// sitting behind anything that has to be read.
+/// Samples a deep, rich ambient tint from a title's backdrop artwork.
+private enum MediaStreamArtworkTint {
+    @MainActor
+    static func sample(url: URL) async -> Color? {
+        guard let image = await LineupArt.load(url, pixels: 48),
+              let cg = image.cgImage else { return nil }
+        let width = 12, height = 12
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        guard let ctx = CGContext(
+            data: &pixels,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: width * 4,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return nil }
+        ctx.interpolationQuality = .low
+        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: width, height: height))
+
+        var rSum = 0.0, gSum = 0.0, bSum = 0.0, weightSum = 0.0
+        for i in stride(from: 0, to: pixels.count, by: 4) {
+            let r = Double(pixels[i]) / 255.0
+            let g = Double(pixels[i + 1]) / 255.0
+            let b = Double(pixels[i + 2]) / 255.0
+            let maxC = max(r, max(g, b))
+            let minC = min(r, min(g, b))
+            let sat = maxC > 0 ? (maxC - minC) / maxC : 0
+            let weight = 0.25 + sat * 1.4
+            rSum += r * weight
+            gSum += g * weight
+            bSum += b * weight
+            weightSum += weight
+        }
+        guard weightSum > 0 else { return nil }
+        // Keep the tint dark, rich, and legible behind white stream cards.
+        let r = min(max((rSum / weightSum) * 0.42, 0.06), 0.34)
+        let g = min(max((gSum / weightSum) * 0.42, 0.06), 0.34)
+        let b = min(max((bSum / weightSum) * 0.42, 0.06), 0.34)
+        return Color(red: r, green: g, blue: b)
+    }
+}
+
+/// The title's own wide picture behind the top of the list, fading smoothly
+/// into the artwork-tinted ambient background.
 struct MediaStreamBackdrop: View {
     let url: URL?
+    var tint: Color = LineupPresentationStyle.ground
 
     var body: some View {
         Color.clear
@@ -315,13 +418,13 @@ struct MediaStreamBackdrop: View {
             .clipped()
             .overlay {
                 LinearGradient(stops: [
-                    .init(color: LineupPresentationStyle.ground.opacity(0.45), location: 0),
-                    .init(color: LineupPresentationStyle.ground.opacity(0.78), location: 0.5),
-                    .init(color: LineupPresentationStyle.ground, location: 1)
+                    .init(color: tint.opacity(0.32), location: 0),
+                    .init(color: tint.opacity(0.72), location: 0.55),
+                    .init(color: tint, location: 1)
                 ], startPoint: .top, endPoint: .bottom)
             }
             .overlay {
-                LinearGradient(colors: [LineupPresentationStyle.ground.opacity(0.7), .clear],
+                LinearGradient(colors: [tint.opacity(0.65), .clear],
                                startPoint: .leading, endPoint: .trailing)
             }
             // Up into the margin above the list -- the television's overscan,
@@ -361,11 +464,19 @@ struct MediaStreamTab: View {
             markView
         }
         .padding(.horizontal, Style.tabPadH).padding(.vertical, Style.tabPadV)
-        // The app's chips, on both: the accent filled when chosen, outlined
-        // otherwise.
-        .foregroundStyle(active ? LineupStyle.onHighlight : LineupStyle.highlight)
-        .background(active ? LineupStyle.highlight : Color.clear, in: Capsule())
-        .overlay(Capsule().strokeBorder(active ? Color.clear : LineupStyle.highlight, lineWidth: 1.5))
+        // Tinted-plate pill style matching iOS: translucent tinted interior with
+        // crisp accent border when active, dark frosted plate when inactive.
+        .foregroundStyle(active || focused ? Color.white : Color.white.opacity(0.78))
+        .background(
+            active ? LineupStyle.highlight.opacity(0.26) : Color.black.opacity(0.32),
+            in: Capsule()
+        )
+        .overlay(
+            Capsule().strokeBorder(
+                active ? LineupStyle.highlight.opacity(0.85) : Color.white.opacity(focused ? 0.45 : 0.16),
+                lineWidth: active ? 2 : 1.5
+            )
+        )
         .opacity(quiet && !active ? 0.55 : 1)
         .lineupFocusLayer(focused && !active, in: Capsule(), lifts: false)
         .scaleEffect(focused ? LineupStyle.controlLift : 1)
@@ -400,6 +511,7 @@ struct MediaStreamTab: View {
 /// under that, and its size on the right, where every row's lines up.
 struct MediaStreamRow: View {
     let source: MediaPlaybackSource
+    var tint: Color? = nil
     /// Show a stream the way the server's formatter laid it out, where it
     /// lays one out, rather than as Lineup reads it.
     @AppStorage(MediaStreamRow.serverFormatKey) private var serverFormat = true
@@ -434,9 +546,16 @@ struct MediaStreamRow: View {
         .padding(.horizontal, Style.rowInsetH).padding(.vertical, Style.rowInsetV)
         .frame(maxWidth: .infinity, alignment: .leading)
         #if os(tvOS)
-        .background(LineupPresentationStyle.card, in: RoundedRectangle(cornerRadius: Style.rowRadius, style: .continuous))
+        .background(
+            ZStack {
+                Color.black.opacity(0.36)
+                if let tint { tint.opacity(0.45) }
+                Color.white.opacity(0.05)
+            },
+            in: RoundedRectangle(cornerRadius: Style.rowRadius, style: .continuous)
+        )
         .overlay(RoundedRectangle(cornerRadius: Style.rowRadius, style: .continuous)
-            .strokeBorder(LineupStyle.line, lineWidth: 1))
+            .strokeBorder(Color.white.opacity(0.14), lineWidth: 1))
         #else
         // A panel of its own, as every card on the phone is.
         .background(LineupPresentationStyle.card, in: RoundedRectangle(cornerRadius: Style.rowRadius, style: .continuous))

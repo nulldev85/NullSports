@@ -282,7 +282,8 @@ struct MediaSourcePicker: View {
         #if os(tvOS)
         MediaStreamBoard(heading: heading, statuses: serverStatus, sources: sources,
                          loading: loading, error: error, filter: $providerFilter,
-                         choose: { selectedSource = $0 })
+                         choose: { selectedSource = $0 },
+                         onRefresh: { Task { await loadSources() } })
         #else
         MobileStreamPickerBoard(heading: heading, statuses: serverStatus, sources: sources,
                                 loading: loading, error: error, filter: $providerFilter,

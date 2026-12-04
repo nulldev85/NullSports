@@ -7,6 +7,8 @@ import Foundation
 actor ESPNScoreboardCache {
     static let shared = ESPNScoreboardCache()
 
+    static let userAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15"
+
     enum CacheError: Error {
         case httpStatus(Int)
         case emptyResponse
@@ -21,6 +23,9 @@ actor ESPNScoreboardCache {
     private var pending: [URL: Task<[SportsGame], Error>] = [:]
     private var rateLimitedUntil: Date?
     private var consecutiveBlocks = 0
+    private var inFlight = 0
+    private let maxConcurrent = 3
+    private var waiters: [CheckedContinuation<Void, Never>] = []
 
     func isCoolingDown(now: Date = Date()) -> Bool {
         guard let until = rateLimitedUntil else { return false }
@@ -31,13 +36,54 @@ actor ESPNScoreboardCache {
 
     func recordHTTPStatus(_ status: Int, now: Date = Date()) {
         if status == 403 || status == 429 {
-            consecutiveBlocks = min(consecutiveBlocks + 1, 3)
-            let backoffSeconds: TimeInterval = TimeInterval(300 * consecutiveBlocks) // 5m, 10m, 15m
-            rateLimitedUntil = now.addingTimeInterval(backoffSeconds)
+            consecutiveBlocks = min(consecutiveBlocks + 1, 4)
+            // Require two consecutive blocks before engaging a global cooldown
+            // so one stray off-season/tomorrow 403 doesn't stall live leagues.
+            if consecutiveBlocks >= 2 {
+                let step = consecutiveBlocks - 1 // 1, 2, 3
+                let backoffSeconds: TimeInterval = step == 1 ? 60 : (step == 2 ? 180 : 300)
+                rateLimitedUntil = now.addingTimeInterval(backoffSeconds)
+            }
         } else if (200..<300).contains(status) {
             consecutiveBlocks = 0
             rateLimitedUntil = nil
         }
+    }
+
+    func cachedGames(for url: URL) -> [SportsGame]? {
+        entries[url]?.games
+    }
+
+    private func acquireSlot() async {
+        if inFlight < maxConcurrent {
+            inFlight += 1
+            return
+        }
+        await withCheckedContinuation { continuation in
+            waiters.append(continuation)
+        }
+    }
+
+    private func releaseSlot() {
+        if !waiters.isEmpty {
+            let next = waiters.removeFirst()
+            next.resume()
+        } else {
+            inFlight = max(0, inFlight - 1)
+        }
+    }
+
+    /// Executes a single ESPN GET request under the shared max-3 concurrency
+    /// cap with standard headers so cold launches never fire 25-request bursts.
+    func fetchData(url: URL) async throws -> (Data, Int) {
+        await acquireSlot()
+        defer { releaseSlot() }
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue(Self.userAgent, forHTTPHeaderField: "User-Agent")
+        let (data, response) = try await URLSession.shared.countedData(for: request)
+        guard let http = response as? HTTPURLResponse else { throw CacheError.emptyResponse }
+        return (data, http.statusCode)
     }
 
     func loadGames(
@@ -117,14 +163,9 @@ actor ExpandedSportsScheduleClient {
              if await ESPNScoreboardCache.shared.isCoolingDown() {
                  throw ExpandedSportsError.invalidResponse
              }
-             var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
-             request.setValue("application/json", forHTTPHeaderField: "Accept")
-             let (data, response) = try await URLSession.shared.countedData(for: request)
-             guard let http = response as? HTTPURLResponse else {
-                 throw ExpandedSportsError.invalidResponse
-             }
-             await ESPNScoreboardCache.shared.recordHTTPStatus(http.statusCode)
-             guard http.statusCode == 200 else {
+             let (data, status) = try await ESPNScoreboardCache.shared.fetchData(url: url)
+             await ESPNScoreboardCache.shared.recordHTTPStatus(status)
+             guard status == 200 else {
                  throw ExpandedSportsError.invalidResponse
              }
              return data

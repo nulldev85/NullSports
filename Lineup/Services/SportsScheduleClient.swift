@@ -179,11 +179,7 @@ struct SportsScheduleClient: Sendable {
                             url: url,
                             isFutureDay: isFutureDay,
                             fetch: { targetURL in
-                                var request = URLRequest(url: targetURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
-                                request.setValue("application/json", forHTTPHeaderField: "Accept")
-                                let (data, response) = try await URLSession.shared.countedData(for: request)
-                                guard let http = response as? HTTPURLResponse else { throw ScheduleError.noHTTPResponse }
-                                return (data, http.statusCode)
+                                try await ESPNScoreboardCache.shared.fetchData(url: targetURL)
                             },
                             parse: { data in
                                 var parsed = try ExpandedSportsScheduleClient.teamGames(data: data, league: league)
@@ -209,8 +205,24 @@ struct SportsScheduleClient: Sendable {
 
         if !failed.isEmpty, let proxy = try? await proxyCombinedSchedule(for: day) {
             for league in failed where proxy.loadedLeagues.contains(league) {
-                if let games = proxy.games[league] {
-                    result[league] = games
+                if let proxyGames = proxy.games[league] {
+                    // Never regress an already-fetched non-zero live score back to 0-0
+                    // if the shared proxy is momentarily stale during a rate-limit hiccup.
+                    if let (_, path, query) = Self.directESPNPaths.first(where: { $0.0 == league }),
+                       let url = URL(string: "https://site.api.espn.com/apis/site/v2/sports/\(path)/scoreboard?dates=\(day)&\(query)"),
+                       let cached = await ESPNScoreboardCache.shared.cachedGames(for: url), !cached.isEmpty {
+                        let cachedByID = Dictionary(uniqueKeysWithValues: cached.map { ($0.id, $0) })
+                        result[league] = proxyGames.map { game in
+                            guard let saved = cachedByID[game.id],
+                                  game.awayScore == "0" && game.homeScore == "0",
+                                  (saved.awayScore != "0" || saved.homeScore != "0") else {
+                                return game
+                            }
+                            return saved
+                        }
+                    } else {
+                        result[league] = proxyGames
+                    }
                     failed.remove(league)
                 }
             }
@@ -285,11 +297,7 @@ struct SportsScheduleClient: Sendable {
             url: url,
             isFutureDay: isFutureDay,
             fetch: { targetURL in
-                var request = URLRequest(url: targetURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
-                request.setValue("application/json", forHTTPHeaderField: "Accept")
-                let (data, response) = try await URLSession.shared.countedData(for: request)
-                guard let http = response as? HTTPURLResponse else { throw ScheduleError.noHTTPResponse }
-                return (data, http.statusCode)
+                try await ESPNScoreboardCache.shared.fetchData(url: targetURL)
             },
             parse: { data in try Self.ufcGames(data: data) }
         )
@@ -393,21 +401,19 @@ struct SportsScheduleClient: Sendable {
         do {
             // All or nothing: a schedule with a tour missing would replace a
             // complete one, and the next refresh is thirty seconds away.
-            let events = try await withThrowingTaskGroup(
-                of: [(tour: SportsLeague, event: TennisEnvelope.Event)].self
-            ) { group in
+            let todayString = formatter.string(from: Date())
+            let matches = try await withThrowingTaskGroup(of: [SportsGame].self) { group in
                 for tour in [SportsLeague.atp, .wta] {
                     for date in dates {
-                        group.addTask { try await tennisTour(tour, date: date) }
+                        let isFuture = date > todayString
+                        group.addTask {
+                            try await tennisTour(tour, date: date, isFutureDay: isFuture, from: day, to: end)
+                        }
                     }
                 }
-                var all: [(tour: SportsLeague, event: TennisEnvelope.Event)] = []
+                var all: [SportsGame] = []
                 for try await batch in group { all += batch }
                 return all
-            }
-            let matches = events.flatMap { entry -> [SportsGame] in
-                let found = Self.tennisMatches(in: entry.event, tour: entry.tour, from: day, to: end)
-                return found + Self.tennisEventCards(for: entry.event, matches: found)
             }
             return .success(Dictionary(grouping: matches, by: \.id).values.compactMap(\.first)
                 .sorted { $0.start == $1.start ? $0.id < $1.id : $0.start < $1.start })
@@ -416,16 +422,25 @@ struct SportsScheduleClient: Sendable {
         }
     }
 
-    private func tennisTour(_ tour: SportsLeague, date: String) async throws -> [(tour: SportsLeague, event: TennisEnvelope.Event)] {
+    private func tennisTour(_ tour: SportsLeague, date: String, isFutureDay: Bool,
+                            from start: Date, to end: Date) async throws -> [SportsGame] {
         guard let url = URL(string: "https://site.api.espn.com/apis/site/v2/sports/tennis/\(tour.rawValue)/scoreboard?dates=\(date)") else {
             throw ScheduleError.invalidURL
         }
-        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        let (data, response) = try await URLSession.shared.countedData(for: request)
-        guard let http = response as? HTTPURLResponse else { throw ScheduleError.noHTTPResponse }
-        guard http.statusCode == 200 else { throw ScheduleError.httpStatus(http.statusCode) }
-        return try JSONDecoder().decode(TennisEnvelope.self, from: data).events.map { (tour: tour, event: $0) }
+        return try await ESPNScoreboardCache.shared.loadGames(
+            url: url,
+            isFutureDay: isFutureDay,
+            fetch: { targetURL in
+                try await ESPNScoreboardCache.shared.fetchData(url: targetURL)
+            },
+            parse: { data in
+                let events = try JSONDecoder().decode(TennisEnvelope.self, from: data).events
+                return events.flatMap { event -> [SportsGame] in
+                    let found = Self.tennisMatches(in: event, tour: tour, from: start, to: end)
+                    return found + Self.tennisEventCards(for: event, matches: found)
+                }
+            }
+        )
     }
 
     /// A major is on both tours' scoreboards with both draws in it, so a

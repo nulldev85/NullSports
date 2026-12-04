@@ -533,6 +533,52 @@ struct PlayerView: View {
     /// The remote on the stats' sync chip, as it comes into the panel.
     @FocusState private var statsEntryFocused: Bool
     @State private var remotePlayerID = UUID()
+    /// Slide-up live quick-switcher drawer (Matches / Favorites / Recent).
+    @State private var liveDrawerTab: TVLiveDrawerTab? = nil
+
+    private var liveDrawerMatches: [SportsGame] {
+        library.games(for: nil).filter { game in
+            guard game.isLive else { return false }
+            if case .play = library.preferredChannel(for: game) { return true }
+            return false
+        }
+    }
+
+    private var showsLiveDrawerButton: Bool {
+        isLive && (!liveDrawerMatches.isEmpty || !library.favoriteStreams.isEmpty || !library.recentStreams.isEmpty)
+    }
+
+    private var isCurrentChannelFavorite: Bool {
+        guard let currentChannel else { return false }
+        return library.isFavorite(currentChannel)
+    }
+
+    private func toggleCurrentFavorite() {
+        guard let currentChannel else { return }
+        if library.isFavorite(currentChannel) {
+            library.removeFavorite(currentChannel)
+        } else {
+            library.addFavorite(currentChannel)
+        }
+        keepControlsVisible()
+    }
+
+    private func openLiveDrawer() {
+        if !liveDrawerMatches.isEmpty {
+            liveDrawerTab = .matches
+        } else if !library.favoriteStreams.isEmpty {
+            liveDrawerTab = .favorites
+        } else {
+            liveDrawerTab = .recent
+        }
+        chooserChanged(true)
+    }
+
+    private func closeLiveDrawer() {
+        liveDrawerTab = nil
+        chooserChanged(false)
+        revealControls(focus: true, on: .liveDrawer)
+    }
 
     private var remotePlayerSnapshot: TVRemotePlayerSnapshot {
         let displayTitle = controller.activeChannelName ?? chosenTitle ?? synopsis?.title ?? title
@@ -664,6 +710,7 @@ struct PlayerView: View {
                 .padding(.trailing, statsInset)
             if controlsVisible && controller.error == nil && !playbackOptionsOpen {
                 TVPlayerChrome(title: controller.activeChannelName ?? chosenTitle ?? title,
+                    channelIconURL: currentChannel?.streamIcon.flatMap(URL.init(string:)),
                     program: channelProgram, synopsis: synopsis, isLive: isLive, controller: controller,
                     focusedControl: $focusedControl, preferredFocus: preferredFocus,
                     lastChannelName: lastChannel?.name,
@@ -672,6 +719,29 @@ struct PlayerView: View {
                     onLastChannel: { if let lastChannel { tune(lastChannel) } },
                     onWatchAlert: { if let alert = visibleAlert { watch(alert.game) } },
                     onChooseChannel: chooseChannelAction,
+                    isFavorite: isCurrentChannelFavorite,
+                    onToggleFavorite: isLive && currentChannel != nil ? toggleCurrentFavorite : nil,
+                    onShowLiveDrawer: showsLiveDrawerButton ? openLiveDrawer : nil,
+                    liveDrawer: liveDrawerTab.map { tab in
+                        TVLiveDrawerShown(
+                            tab: tab,
+                            matches: liveDrawerMatches,
+                            favorites: library.favoriteStreams,
+                            recents: library.recentStreams,
+                            currentChannelID: currentChannel?.id,
+                            currentGameID: watchingGame?.id,
+                            selectTab: { liveDrawerTab = $0 },
+                            chooseChannel: { stream in
+                                closeLiveDrawer()
+                                tune(stream)
+                            },
+                            chooseGame: { game in
+                                closeLiveDrawer()
+                                watch(game)
+                            },
+                            close: closeLiveDrawer
+                        )
+                    },
                     statsShown: statsShown,
                     onToggleStats: statsGame == nil ? nil : toggleStats,
                     seekPreview: seekPreview.store,
@@ -1529,6 +1599,8 @@ struct PlayerView: View {
             controls.append(.goLive)
             if controller.canStartOver { controls.append(.startOver) }
             controls.append(.mute)
+            if currentChannel != nil { controls.append(.favorite) }
+            if showsLiveDrawerButton { controls.append(.liveDrawer) }
             if lastChannel != nil { controls.append(.lastChannel) }
             if chooseChannelAction != nil { controls.append(.chooseChannel) }
             if statsGame != nil { controls.append(.stats) }
@@ -1539,6 +1611,7 @@ struct PlayerView: View {
     }
 
     private func handleRemoteOverlayNavigation(_ direction: MoveCommandDirection) -> Bool {
+        if liveDrawerTab != nil { return false }
         if episodesShown {
             guard !episodeChoices.isEmpty else { return false }
             let ids = episodeChoices.map(\.id)
@@ -1652,14 +1725,206 @@ struct PlayerView: View {
 }
 
 enum TVPlayerControl: Hashable {
-    case scrubber, goLive, startOver, mute, lastChannel, chooseChannel, stats, alert
+    case scrubber, goLive, startOver, mute, favorite, liveDrawer, lastChannel, chooseChannel, stats, alert
     case episodes, playbackOptions, close, skipBack, playPause, skipForward
     /// One of the season's episodes in the Episodes row, by its id.
     case episode(String)
 }
 
+enum TVLiveDrawerTab: String, CaseIterable, Identifiable {
+    case matches = "Matches"
+    case favorites = "Favorites"
+    case recent = "Recent"
+    var id: String { rawValue }
+    var symbol: String {
+        switch self {
+        case .matches: "sportscourt.fill"
+        case .favorites: "heart.fill"
+        case .recent: "clock.arrow.circlepath"
+        }
+    }
+}
+
+private struct TVLiveDrawerShown {
+    let tab: TVLiveDrawerTab
+    let matches: [SportsGame]
+    let favorites: [XtreamStream]
+    let recents: [XtreamStream]
+    let currentChannelID: Int?
+    let currentGameID: String?
+    let selectTab: (TVLiveDrawerTab) -> Void
+    let chooseChannel: (XtreamStream) -> Void
+    let chooseGame: (SportsGame) -> Void
+    let close: () -> Void
+}
+
+private struct TVLiveDrawerPanel: View {
+    let drawer: TVLiveDrawerShown
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 30, style: .continuous)
+        VStack(alignment: .leading, spacing: 20) {
+            HStack(spacing: 14) {
+                ForEach(TVLiveDrawerTab.allCases) { tab in
+                    let active = drawer.tab == tab
+                    TVSelectable(scale: LineupStyle.controlLift, fillRadius: 24, drawsFocusChrome: false,
+                                 action: { drawer.selectTab(tab) }) {
+                        HStack(spacing: 10) {
+                            Image(systemName: tab.symbol)
+                                .font(.system(size: 16, weight: .bold, design: .rounded))
+                            Text(tab.rawValue)
+                                .font(.inter(20, .bold))
+                        }
+                        .foregroundStyle(active ? Color.white : Color.white.opacity(0.76))
+                        .padding(.horizontal, 22).frame(height: 48)
+                        .background(
+                            active ? LineupStyle.highlight.opacity(0.28) : Color.white.opacity(0.08),
+                            in: Capsule()
+                        )
+                        .overlay(
+                            Capsule().strokeBorder(
+                                active ? LineupStyle.highlight.opacity(0.85) : Color.white.opacity(0.16),
+                                lineWidth: active ? 2 : 1
+                            )
+                        )
+                    }
+                }
+                Spacer(minLength: 0)
+                TVSelectable(scale: LineupStyle.controlLift, fillRadius: 24, action: drawer.close) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 18, weight: .bold, design: .rounded))
+                        .foregroundStyle(.white.opacity(0.85))
+                        .frame(width: 48, height: 48)
+                        .background(Color.white.opacity(0.10), in: Circle())
+                }
+            }
+            .padding(.horizontal, 34).padding(.top, 26)
+            .focusSection()
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 22) {
+                    switch drawer.tab {
+                    case .matches:
+                        if drawer.matches.isEmpty {
+                            emptyPill("No live matches right now")
+                        } else {
+                            ForEach(drawer.matches) { game in
+                                matchCard(game)
+                            }
+                        }
+                    case .favorites:
+                        if drawer.favorites.isEmpty {
+                            emptyPill("No favorite channels yet")
+                        } else {
+                            ForEach(drawer.favorites) { stream in
+                                channelCard(stream)
+                            }
+                        }
+                    case .recent:
+                        if drawer.recents.isEmpty {
+                            emptyPill("No recent channels yet")
+                        } else {
+                            ForEach(drawer.recents) { stream in
+                                channelCard(stream)
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, 34).padding(.top, 8).padding(.bottom, 30)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .focusSection()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(LineupPresentationStyle.row.opacity(0.95), in: shape)
+        .overlay(shape.strokeBorder(Color.white.opacity(0.10), lineWidth: 1))
+        .clipShape(shape)
+        .focusSection()
+        .onExitCommand(perform: drawer.close)
+    }
+
+    private func emptyPill(_ text: String) -> some View {
+        Text(text)
+            .font(.inter(20, .medium))
+            .foregroundStyle(Color.white.opacity(0.60))
+            .padding(.vertical, 28)
+    }
+
+    private func matchCard(_ game: SportsGame) -> some View {
+        let isCurrent = drawer.currentGameID == game.id
+        let cardShape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+        return TVSelectable(scale: LineupStyle.controlLift, fillRadius: 18, action: { drawer.chooseGame(game) }) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) {
+                    PulsingLiveDot(size: 7)
+                    Text(game.status.isEmpty ? "LIVE" : game.status.uppercased())
+                        .font(.inter(14, .heavy)).tracking(0.6)
+                        .foregroundStyle(LineupStyle.liveStatus)
+                    Spacer(minLength: 0)
+                    Text(game.league.shortName)
+                        .font(.inter(13, .bold))
+                        .foregroundStyle(Color.white.opacity(0.55))
+                }
+                Text(liveHeadline(game))
+                    .font(.inter(22, .bold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 20).padding(.vertical, 16)
+            .frame(width: 340, alignment: .leading)
+            .background(
+                isCurrent ? LineupStyle.highlight.opacity(0.24) : Color.white.opacity(0.08),
+                in: cardShape
+            )
+            .overlay(
+                cardShape.strokeBorder(
+                    isCurrent ? LineupStyle.highlight.opacity(0.85) : Color.white.opacity(0.14),
+                    lineWidth: isCurrent ? 2 : 1
+                )
+            )
+        }
+    }
+
+    private func channelCard(_ stream: XtreamStream) -> some View {
+        let isCurrent = drawer.currentChannelID == stream.id
+        let cardShape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+        return TVSelectable(scale: LineupStyle.controlLift, fillRadius: 18, action: { drawer.chooseChannel(stream) }) {
+            HStack(spacing: 14) {
+                LineupArtView(url: stream.streamIcon.flatMap(URL.init(string:)), width: 84) { loaded in
+                    if let loaded {
+                        loaded.resizable().scaledToFit()
+                    } else {
+                        Image(systemName: "tv")
+                            .font(.system(size: 20, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.55))
+                    }
+                }
+                .frame(width: 52, height: 38)
+                Text(stream.name)
+                    .font(.inter(20, .semibold))
+                    .foregroundStyle(.white)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+            }
+            .padding(.horizontal, 18).padding(.vertical, 16)
+            .frame(width: 300, alignment: .leading)
+            .background(
+                isCurrent ? LineupStyle.highlight.opacity(0.24) : Color.white.opacity(0.08),
+                in: cardShape
+            )
+            .overlay(
+                cardShape.strokeBorder(
+                    isCurrent ? LineupStyle.highlight.opacity(0.85) : Color.white.opacity(0.14),
+                    lineWidth: isCurrent ? 2 : 1
+                )
+            )
+        }
+    }
+}
+
 private struct TVPlayerChrome: View {
     let title: String
+    var channelIconURL: URL? = nil
     let program: CurrentProgram?
     let synopsis: TVPlayerSynopsis?
     let isLive: Bool
@@ -1676,6 +1941,10 @@ private struct TVPlayerChrome: View {
     let onWatchAlert: () -> Void
     /// Another channel for the game on screen, as on iPhone.
     let onChooseChannel: (() -> Void)?
+    var isFavorite: Bool = false
+    var onToggleFavorite: (() -> Void)? = nil
+    var onShowLiveDrawer: (() -> Void)? = nil
+    var liveDrawer: TVLiveDrawerShown? = nil
     let statsShown: Bool
     /// The live stats, for a game ESPN keeps an account of.
     let onToggleStats: (() -> Void)?
@@ -1758,22 +2027,47 @@ private struct TVPlayerChrome: View {
                 .frame(height: 286)
                 .overlay(alignment: .topLeading) {
                     if isLive {
-                    VStack(alignment: .leading, spacing: 7) {
-                        HStack(spacing: 9) {
-                            if isLive && controller.catchUp == nil { PulsingLiveDot(size: 8) }
-                            PlaybackClockReader(clock: controller.clock) {
-                                Text(stateLabel)
-                                    .font(.inter(15, .heavy)).tracking(0.6)
-                                    .foregroundStyle(isLive && controller.catchUp == nil
-                                                     ? LineupStyle.liveStatus : LineupStyle.mediaText)
+                    HStack(alignment: .top, spacing: 20) {
+                        if let channelIconURL {
+                            LineupArtView(url: channelIconURL, width: 140) { loaded in
+                                if let loaded {
+                                    loaded.resizable().scaledToFit()
+                                        .padding(10)
+                                }
                             }
+                            .frame(width: 84, height: 64)
+                            .background(Color.black.opacity(0.42), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .strokeBorder(Color.white.opacity(0.16), lineWidth: 1))
                         }
-                        Text(nowPlayingTitle).font(.inter(36, .semibold)).lineLimit(1)
-                        if let subtitle { Text(subtitle).font(.inter(19, .medium)).opacity(0.78).lineLimit(1) }
-                        if controller.catchUp == nil, let detail = synopsis?.detail ?? program?.detail, !detail.isEmpty {
-                            Text(detail).font(.inter(22, .medium)).opacity(0.84).lineLimit(2)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .frame(maxWidth: 1200, alignment: .leading)
+                        VStack(alignment: .leading, spacing: 7) {
+                            HStack(spacing: 9) {
+                                if isLive && controller.catchUp == nil { PulsingLiveDot(size: 8) }
+                                PlaybackClockReader(clock: controller.clock) {
+                                    Text(stateLabel)
+                                        .font(.inter(14, .heavy)).tracking(0.8)
+                                        .foregroundStyle(isLive && controller.catchUp == nil
+                                                         ? LineupStyle.liveStatus : LineupStyle.mediaText)
+                                }
+                            }
+                            .padding(.horizontal, 14).padding(.vertical, 6)
+                            .background(
+                                (isLive && controller.catchUp == nil ? LineupStyle.liveStatus : LineupStyle.highlight).opacity(0.18),
+                                in: Capsule()
+                            )
+                            .overlay(
+                                Capsule().strokeBorder(
+                                    (isLive && controller.catchUp == nil ? LineupStyle.liveStatus : LineupStyle.highlight).opacity(0.55),
+                                    lineWidth: 1
+                                )
+                            )
+                            Text(nowPlayingTitle).font(.inter(36, .semibold)).lineLimit(1)
+                            if let subtitle { Text(subtitle).font(.inter(19, .medium)).opacity(0.78).lineLimit(1) }
+                            if controller.catchUp == nil, let detail = synopsis?.detail ?? program?.detail, !detail.isEmpty {
+                                Text(detail).font(.inter(22, .medium)).opacity(0.84).lineLimit(2)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .frame(maxWidth: 1120, alignment: .leading)
+                            }
                         }
                     }
                     .foregroundStyle(LineupStyle.mediaText)
@@ -1784,7 +2078,7 @@ private struct TVPlayerChrome: View {
             // Lighter than it was: glass shows what is behind it, and over a
             // band of near-black there was nothing behind it to show.
             LinearGradient(colors: [.clear, .black.opacity(0.22), .black.opacity(0.62)], startPoint: .top, endPoint: .bottom)
-                .frame(height: episodes == nil ? 340 : 640)
+                .frame(height: (episodes == nil && liveDrawer == nil) ? 340 : 640)
                 .overlay(alignment: .bottom) {
                     if let episodes {
                         VStack(alignment: .leading, spacing: 22) {
@@ -1793,6 +2087,10 @@ private struct TVPlayerChrome: View {
                         }
                         .padding(.leading, 72).padding(.bottom, 52)
                         .transition(.opacity.combined(with: .move(edge: .bottom)))
+                    } else if let liveDrawer {
+                        TVLiveDrawerPanel(drawer: liveDrawer)
+                            .padding(.horizontal, 72).padding(.bottom, 52)
+                            .transition(.opacity.combined(with: .move(edge: .bottom)))
                     } else {
                     LineupGlassGroup {
                     VStack(alignment: .leading, spacing: 26) {
@@ -1859,6 +2157,7 @@ private struct TVPlayerChrome: View {
                         if isLive {
                             TVPlayerButton(title: controller.isAtLiveEdge ? "Live" : "Go Live",
                                 symbol: isLive ? "dot.radiowaves.left.and.right" : "backward.end.fill",
+                                active: controller.isAtLiveEdge,
                                 focus: focusedControl, id: .goLive) {
                                     controller.goLive(); onInteraction()
                                 }
@@ -1870,7 +2169,22 @@ private struct TVPlayerChrome: View {
                             }
                             TVPlayerButton(title: controller.isMuted ? "Unmute" : "Mute",
                                 symbol: controller.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill",
+                                active: controller.isMuted,
                                 focus: focusedControl, id: .mute) { controller.toggleMute(); onInteraction() }
+                            if let onToggleFavorite {
+                                TVPlayerButton(title: isFavorite ? "Unfavorite" : "Favorite",
+                                               symbol: isFavorite ? "heart.fill" : "heart",
+                                               active: isFavorite,
+                                               focus: focusedControl, id: .favorite) {
+                                    onToggleFavorite(); onInteraction()
+                                }
+                            }
+                            if let onShowLiveDrawer {
+                                TVPlayerButton(title: "Quick Switch", symbol: "rectangle.stack.fill",
+                                               focus: focusedControl, id: .liveDrawer) {
+                                    onShowLiveDrawer()
+                                }
+                            }
                             if let lastChannelName {
                                 TVPlayerButton(title: "Last · " + short(lastChannelName), symbol: "arrow.uturn.backward",
                                                focus: focusedControl, id: .lastChannel) {
@@ -1885,6 +2199,7 @@ private struct TVPlayerChrome: View {
                             }
                             if let onToggleStats {
                                 TVPlayerButton(title: statsShown ? "Hide Stats" : "Stats", symbol: "chart.bar.fill",
+                                               active: statsShown,
                                                focus: focusedControl, id: .stats) {
                                     onToggleStats(); onInteraction()
                                 }
@@ -2356,6 +2671,7 @@ private struct TVPlayerButtonStyle: ButtonStyle {
 private struct TVPlayerButton: View {
     let title: String
     let symbol: String
+    var active: Bool = false
     let focus: FocusState<TVPlayerControl?>.Binding
     let id: TVPlayerControl
     let action: () -> Void
@@ -2363,7 +2679,7 @@ private struct TVPlayerButton: View {
     var body: some View {
         let selected = focus.wrappedValue == id
         Button(action: action) {
-            TVPlayerControlGlyph(symbol: symbol, focused: selected)
+            TVPlayerControlGlyph(symbol: symbol, title: title, active: active, focused: selected)
         }
         // The button draws its own focus and press state, so tvOS's plate
         // would sit on top of it as a second, larger highlight.
@@ -2374,9 +2690,12 @@ private struct TVPlayerButton: View {
 }
 
 /// Every player action uses the same compact, outlined glyph target. The
-/// focus treatment follows the symbol's own shape instead of a text capsule.
+/// focus treatment follows the symbol's own shape instead of a text capsule,
+/// with a floating tooltip label above the focused button.
 private struct TVPlayerControlGlyph: View {
     let symbol: String
+    let title: String
+    var active: Bool = false
     let focused: Bool
 
     var body: some View {
@@ -2384,9 +2703,13 @@ private struct TVPlayerControlGlyph: View {
         Image(systemName: symbol)
             .font(.system(size: 23, weight: .semibold, design: .rounded))
             .symbolRenderingMode(.hierarchical)
-            .foregroundStyle(LineupStyle.mediaText)
+            .foregroundStyle(active ? LineupStyle.highlight : LineupStyle.mediaText)
             .frame(width: 58, height: 56)
-            .lineupLiquidGlass(shape, fallback: LineupStyle.surface.opacity(0.9), border: LineupStyle.line)
+            .lineupLiquidGlass(
+                shape,
+                fallback: active ? LineupStyle.highlight.opacity(0.24) : LineupStyle.surface.opacity(0.9),
+                border: active ? LineupStyle.highlight.opacity(0.75) : LineupStyle.line
+            )
             .lineupFocusLayer(focused, in: shape, lifts: false)
             // Over a moving picture a small control's ordinary step up can't
             // be seen, so the one the remote is on rises well clear of the
@@ -2395,6 +2718,21 @@ private struct TVPlayerControlGlyph: View {
             .lineupShadow(focused ? .lifted : .resting)
             .scaleEffect(focused ? Self.focusedScale : 1)
             .offset(y: focused ? -6 : 0)
+            .overlay(alignment: .top) {
+                if focused {
+                    Text(title)
+                        .font(.inter(16, .semibold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                        .fixedSize()
+                        .padding(.horizontal, 14).padding(.vertical, 6)
+                        .background(Color.black.opacity(0.78), in: Capsule())
+                        .overlay(Capsule().strokeBorder(Color.white.opacity(0.18), lineWidth: 1))
+                        .offset(y: -50)
+                        .transition(.opacity.combined(with: .scale(scale: 0.92)))
+                        .allowsHitTesting(false)
+                }
+            }
             .zIndex(focused ? 10 : 0)
             .animation(.spring(response: 0.16, dampingFraction: 0.78), value: focused)
     }

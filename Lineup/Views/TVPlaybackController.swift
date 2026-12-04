@@ -1789,15 +1789,27 @@ struct TVPlaybackStatus: View {
                 .padding(.horizontal, 22).padding(.vertical, 14)
                 .lineupLiquidGlass(Capsule(), fallback: Color.black.opacity(0.8), border: .clear)
         } else if controller.reconnecting {
-            ProgressView("Reconnecting…").padding(26)
-                .lineupLiquidGlass(RoundedRectangle(cornerRadius: 24, style: .continuous),
-                                   fallback: Color.black.opacity(0.8), border: .clear)
-                .allowsHitTesting(false)
+            VStack(spacing: 14) {
+                LineupBarsLoader(size: 46)
+                Text("Reconnecting…")
+                    .font(.inter(20, .semibold))
+                    .foregroundStyle(LineupStyle.mediaText)
+            }
+            .padding(.horizontal, 30).padding(.vertical, 24)
+            .lineupLiquidGlass(RoundedRectangle(cornerRadius: 24, style: .continuous),
+                               fallback: Color.black.opacity(0.8), border: .clear)
+            .allowsHitTesting(false)
         } else if controller.loading {
-            ProgressView("Loading stream…").padding(26)
-                .lineupLiquidGlass(RoundedRectangle(cornerRadius: 24, style: .continuous),
-                                   fallback: Color.black.opacity(0.8), border: .clear)
-                .allowsHitTesting(false)
+            VStack(spacing: 14) {
+                LineupBarsLoader(size: 46)
+                Text("Loading stream…")
+                    .font(.inter(20, .semibold))
+                    .foregroundStyle(LineupStyle.mediaText)
+            }
+            .padding(.horizontal, 30).padding(.vertical, 24)
+            .lineupLiquidGlass(RoundedRectangle(cornerRadius: 24, style: .continuous),
+                               fallback: Color.black.opacity(0.8), border: .clear)
+            .allowsHitTesting(false)
         }
     }
 }

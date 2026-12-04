@@ -174,7 +174,6 @@ final class StreamingPosterCanvas: UIView {
         accent = color
     }
 
-    #if !os(tvOS)
     /// Pre-rendered micro-pixel stipple mask slices (~4,700 tiny crisp square
     /// pixels partitioned into 20 staggered GPU layers) so the outgoing artwork
     /// dissolves away into fine digital dust revealing the next artwork right
@@ -315,7 +314,6 @@ final class StreamingPosterCanvas: UIView {
         CATransaction.commit()
         return sparkleHost
     }
-    #endif
 
     // MARK: Pictures
 
@@ -339,39 +337,23 @@ final class StreamingPosterCanvas: UIView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         next.frame.addSublayer(next.art)
-        #if !os(tvOS)
         let usesTileDissolve = previous != nil && fade > 0 && bounds.width >= 1 && bounds.height >= 1
         if usesTileDissolve, let previous {
             layer.insertSublayer(next.frame, below: previous.frame)
         } else {
             layer.addSublayer(next.frame)
         }
-        #else
-        layer.addSublayer(next.frame)
-        #endif
         size(next)
         startDrift(next, began: picture.began ?? CACurrentMediaTime())
-        if fade > 0 {
-            #if os(tvOS)
+        if fade > 0, !usesTileDissolve {
+            let curve = CAMediaTimingFunction(controlPoints: 0.22, 1.0, 0.36, 1.0)
             let fadeIn = CABasicAnimation(keyPath: "opacity")
             fadeIn.fromValue = 0
             fadeIn.toValue = 1
             fadeIn.duration = fade
-            fadeIn.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            fadeIn.timingFunction = curve
             fadeIn.preferredFrameRateRange = Self.frameRate
             next.frame.add(fadeIn, forKey: Self.fadeKey)
-            #else
-            if !usesTileDissolve {
-                let curve = CAMediaTimingFunction(controlPoints: 0.22, 1.0, 0.36, 1.0)
-                let fadeIn = CABasicAnimation(keyPath: "opacity")
-                fadeIn.fromValue = 0
-                fadeIn.toValue = 1
-                fadeIn.duration = fade
-                fadeIn.timingFunction = curve
-                fadeIn.preferredFrameRateRange = Self.frameRate
-                next.frame.add(fadeIn, forKey: Self.fadeKey)
-            }
-            #endif
         }
         CATransaction.commit()
 
@@ -386,7 +368,6 @@ final class StreamingPosterCanvas: UIView {
         }
         let old = previous.frame
         var toRemove: [CALayer] = [old]
-        #if !os(tvOS)
         if usesTileDissolve {
             if let sparkle = applyDigitalPixelDissolve(to: old, duration: fade, seed: picture.index) {
                 toRemove.append(sparkle)
@@ -403,9 +384,6 @@ final class StreamingPosterCanvas: UIView {
             old.add(fadeOut, forKey: Self.fadeKey)
         }
         let cleanupDelay = fade + 0.14
-        #else
-        let cleanupDelay = fade
-        #endif
         leaving.append(contentsOf: toRemove)
         DispatchQueue.main.asyncAfter(deadline: .now() + cleanupDelay) { [weak self] in
             guard let self else { return }
@@ -492,17 +470,12 @@ final class StreamingPosterCanvas: UIView {
     }
 
     private func settle(_ shown: Shown) {
-        #if os(tvOS)
-        shown.art.transform = shown.drift.transform(at: 0.5)
-        #else
         shown.art.transform = cinematicTransform(for: shown, at: 0.5)
-        #endif
     }
 
-    #if !os(tvOS)
-    /// A poised, slow cinematic breathe for iPhone cards: subtle zoom-out with
-    /// a restrained diagonal float that always keeps the artwork safely within
-    /// the card's bounds without busy horizontal ping-ponging.
+    /// A poised, slow cinematic breathe: subtle zoom-out with a restrained
+    /// diagonal float that always keeps the artwork safely within the card's
+    /// bounds without busy horizontal ping-ponging.
     private func cinematicTransform(for shown: Shown, at progress: CGFloat) -> CATransform3D {
         let p = min(max(progress, 0), 1)
         let startScale: CGFloat = 1.13
@@ -516,22 +489,15 @@ final class StreamingPosterCanvas: UIView {
         let dy = travelY * (2 * p - 1)
         return CATransform3DScale(CATransform3DMakeTranslation(dx, dy, 0), scale, scale, 1)
     }
-    #endif
 
     /// To the far side and back, eased at each end, for as long as the
     /// picture is up. Never removed on completion: it has none, and keeping
     /// it is what carries it through the app going to the background.
     private func addDrift(to shown: Shown, localBegin: CFTimeInterval) {
         let drift = CABasicAnimation(keyPath: "transform")
-        #if os(tvOS)
-        let startTransform = shown.drift.transform(at: 0)
-        let endTransform = shown.drift.transform(at: 1)
-        drift.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-        #else
         let startTransform = cinematicTransform(for: shown, at: 0)
         let endTransform = cinematicTransform(for: shown, at: 1)
         drift.timingFunction = CAMediaTimingFunction(controlPoints: 0.25, 0.1, 0.25, 1.0)
-        #endif
         drift.fromValue = startTransform
         drift.toValue = endTransform
         drift.duration = span

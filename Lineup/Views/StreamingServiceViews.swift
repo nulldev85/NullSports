@@ -28,10 +28,8 @@ struct StreamingServicePoster: View {
     @State private var reel = StreamingPosterReel()
     /// The picture on show, kept until another is ready to take its place.
     @State private var loaded: StreamingPosterPicture?
-    #if !os(tvOS)
     /// Brief luminous swell in the brand bloom as a new title arrives.
     @State private var glowPulse = false
-    #endif
 
     /// Each service as a card in its own colour, the logo on it in the one
     /// colour the service sets it in on that ground.
@@ -120,20 +118,8 @@ struct StreamingServicePoster: View {
                                    accent: UIColor(brand.fill))
                     .frame(width: proxy.size.width, height: proxy.size.height)
                 if hasArt {
-                    #if os(tvOS)
-                    // The service's colour rises from the foot of the card
-                    // so its mark always sits on its own ground.
-                    LinearGradient(stops: [
-                        .init(color: .black.opacity(0.05), location: 0),
-                        .init(color: brand.fill.opacity(0), location: 0.34),
-                        .init(color: brand.fill.opacity(0.82), location: 0.66),
-                        .init(color: brand.fill, location: 0.88)
-                    ], startPoint: .top, endPoint: .bottom)
-                    .transition(.opacity)
-                    #else
-                    iPhoneAtmosphere(brand, in: proxy.size)
+                    posterAtmosphere(brand, in: proxy.size)
                         .transition(.opacity)
-                    #endif
                 }
                 mark(brand, in: proxy.size, hasArt: hasArt)
             }
@@ -147,12 +133,10 @@ struct StreamingServicePoster: View {
         .accessibilityLabel(service.name)
     }
 
-    #if !os(tvOS)
-    /// Layered cinema scrim + luminous brand bloom for iPhone tiles so more
-    /// of the featured artwork stays rich while the service mark floats cleanly
-    /// over its own signature glow.
+    /// Layered cinema scrim + luminous brand bloom so more of the featured
+    /// artwork stays rich while the service mark floats cleanly over its glow.
     @ViewBuilder
-    private func iPhoneAtmosphere(_ brand: Brand, in size: CGSize) -> some View {
+    private func posterAtmosphere(_ brand: Brand, in size: CGSize) -> some View {
         ZStack {
             // Subtle top depth vignette.
             LinearGradient(stops: [
@@ -196,7 +180,6 @@ struct StreamingServicePoster: View {
         }
         .allowsHitTesting(false)
     }
-    #endif
 
     @ViewBuilder
     private func mark(_ brand: Brand, in size: CGSize, hasArt: Bool) -> some View {
@@ -216,10 +199,8 @@ struct StreamingServicePoster: View {
                     .padding(.horizontal, size.width * 0.1)
             }
         }
-        #if !os(tvOS)
         .shadow(color: brand.ink == .black ? .clear : .black.opacity(hasArt ? 0.48 : 0.20),
                 radius: hasArt ? 6 : 3, y: 2)
-        #endif
         // Centred on the flat card; settled into the foot once there is art.
         .padding(.bottom, hasArt ? size.height * 0.1 : 0)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: hasArt ? .bottom : .center)
@@ -273,7 +254,6 @@ struct StreamingServicePoster: View {
             withAnimation(.easeInOut(duration: Self.fade)) {
                 loaded = next.began(schedule.began(at: tick))
             }
-            #if !os(tvOS)
             if !reduceMotion {
                 withAnimation(.easeOut(duration: 0.45)) { glowPulse = true }
                 Task { @MainActor in
@@ -281,7 +261,6 @@ struct StreamingServicePoster: View {
                     withAnimation(.easeInOut(duration: 0.9)) { glowPulse = false }
                 }
             }
-            #endif
         }
     }
 
