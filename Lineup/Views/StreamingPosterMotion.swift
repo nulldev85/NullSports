@@ -126,7 +126,6 @@ final class StreamingPosterCanvas: UIView {
 
     private static let driftKey = "streaming-poster-drift"
     private static let fadeKey = "streaming-poster-fade"
-    private static let sheenKey = "streaming-poster-sheen"
 
     /// The display's own steady rate. A slow glide shows every dropped frame
     /// as a stutter, so the system is asked not to take it lower; nothing
@@ -157,9 +156,6 @@ final class StreamingPosterCanvas: UIView {
     private var shown: Shown?
     private var leaving: [CALayer] = []
     private var laidOutSize: CGSize = .zero
-    #if !os(tvOS)
-    private let sheen = CAGradientLayer()
-    #endif
 
     init(span: Double, motion: Motion, accent: UIColor = .white) {
         self.span = span
@@ -170,135 +166,154 @@ final class StreamingPosterCanvas: UIView {
         isUserInteractionEnabled = false
         accessibilityElementsHidden = true
         layer.masksToBounds = true
-        #if !os(tvOS)
-        configureSheen()
-        #endif
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
     func setAccent(_ color: UIColor) {
         accent = color
-        #if !os(tvOS)
-        updateSheenColors()
-        #endif
     }
 
     #if !os(tvOS)
-    private func configureSheen() {
-        sheen.startPoint = CGPoint(x: 0, y: 0.22)
-        sheen.endPoint = CGPoint(x: 1, y: 0.78)
-        sheen.locations = [0, 0.28, 0.48, 0.58, 1]
-        sheen.opacity = 0
-        sheen.zPosition = 10
-        updateSheenColors()
-        layer.addSublayer(sheen)
+    /// Pre-rendered micro-pixel stipple mask slices (~4,700 tiny crisp square
+    /// pixels partitioned into 20 staggered GPU layers) so the outgoing artwork
+    /// dissolves away into fine digital dust revealing the next artwork right
+    /// behind every pixel at 60/120fps.
+    private enum DigitalDissolveSlices {
+        static let count = 20
+        static let cols = 56
+        static let rows = 84
+
+        static let images: [CGImage] = {
+            var buffers = Array(repeating: [UInt8](repeating: 0, count: cols * rows * 4), count: count)
+            for y in 0..<rows {
+                let ny = Double(y) / Double(rows - 1)
+                for x in 0..<cols {
+                    let nx = Double(x) / Double(cols - 1)
+                    let diag = (nx + ny) * 0.5
+                    let h = (UInt64(x + 1) &* 73856093) ^ (UInt64(y + 1) &* 19349663) ^ 0x9E3779B97F4A7C15
+                    let mixed = (h ^ (h >> 13)) &* 1274126177
+                    let jitter = Double((mixed ^ (mixed >> 16)) & 0xFFFF) / 65535.0
+                    let score = diag * 0.35 + jitter * 0.65
+                    let bucket = min(count - 1, max(0, Int(score * Double(count))))
+                    let offset = (y * cols + x) * 4
+                    buffers[bucket][offset] = 255
+                    buffers[bucket][offset + 1] = 255
+                    buffers[bucket][offset + 2] = 255
+                    buffers[bucket][offset + 3] = 255
+                }
+            }
+            let colorSpace = CGColorSpaceCreateDeviceRGB()
+            let bitmapInfo = CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue)
+            return buffers.compactMap { bytes in
+                bytes.withUnsafeBytes { raw in
+                    guard let base = raw.baseAddress,
+                          let provider = CGDataProvider(data: Data(bytes: base, count: raw.count) as CFData) else {
+                        return nil
+                    }
+                    return CGImage(
+                        width: cols,
+                        height: rows,
+                        bitsPerComponent: 8,
+                        bitsPerPixel: 32,
+                        bytesPerRow: cols * 4,
+                        space: colorSpace,
+                        bitmapInfo: bitmapInfo,
+                        provider: provider,
+                        decode: nil,
+                        shouldInterpolate: false,
+                        intent: .defaultIntent
+                    )
+                }
+            }
+        }()
     }
 
-    private func updateSheenColors() {
-        sheen.colors = [
-            UIColor.clear.cgColor,
-            UIColor.white.withAlphaComponent(0.05).cgColor,
-            accent.withAlphaComponent(0.20).cgColor,
-            UIColor.white.withAlphaComponent(0.16).cgColor,
-            UIColor.clear.cgColor
-        ]
-    }
-
-    private func triggerSheen() {
-        guard motion == .running, bounds.width > 1, bounds.height > 1 else { return }
-        let bandWidth = bounds.width * 1.15
-        let bandHeight = bounds.height * 1.3
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        sheen.removeAnimation(forKey: Self.sheenKey)
-        sheen.bounds = CGRect(x: 0, y: 0, width: bandWidth, height: bandHeight)
-        sheen.position = CGPoint(x: -bandWidth * 0.75, y: bounds.midY)
-        sheen.opacity = 0
-        CATransaction.commit()
-
-        let sweep = CABasicAnimation(keyPath: "position.x")
-        sweep.fromValue = -bandWidth * 0.75
-        sweep.toValue = bounds.width + bandWidth * 0.75
-        sweep.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 1.0, 0.36, 1.0)
-
-        let alpha = CAKeyframeAnimation(keyPath: "opacity")
-        alpha.values = [0, 0.95, 0.7, 0]
-        alpha.keyTimes = [0, 0.28, 0.65, 1]
-
-        let group = CAAnimationGroup()
-        group.animations = [sweep, alpha]
-        group.duration = 1.15
-        group.preferredFrameRateRange = Self.frameRate
-        sheen.add(group, forKey: Self.sheenKey)
-    }
-
-    /// Dissolves the outgoing artwork one tiny square box at a time in a
-    /// smooth diagonal + organic digital cascade, revealing the incoming
-    /// artwork seamlessly underneath on the GPU.
-    private func applyDigitalTileDissolve(to outgoing: CALayer, duration: Double, seed: Int) {
-        let size = outgoing.bounds.size
-        guard size.width >= 1, size.height >= 1 else { return }
-
-        let cols = 10
-        let tileW = size.width / CGFloat(cols)
-        let rows = max(1, Int((size.height / tileW).rounded()))
-        let tileH = size.height / CGFloat(rows)
+    /// Dissolves the outgoing artwork into tiny 2.5pt micro-pixels that fade
+    /// away in a smooth stardust cascade, revealing the incoming artwork right
+    /// in place of each pixel, with a subtle luminous pixel-dust glint.
+    private func applyDigitalPixelDissolve(to outgoing: CALayer, duration: Double, seed: Int) -> CALayer? {
+        let slices = DigitalDissolveSlices.images
+        guard !slices.isEmpty, outgoing.bounds.width >= 1, outgoing.bounds.height >= 1 else { return nil }
 
         let maskHost = CALayer()
         maskHost.frame = outgoing.bounds
 
-        let tileDuration = min(duration * 0.28, 0.40)
-        let maxDelay = max(0, duration - tileDuration)
+        let sparkleHost = CALayer()
+        sparkleHost.frame = outgoing.bounds
+        sparkleHost.zPosition = 9
+
+        let sliceCount = slices.count
+        let sliceDuration = min(duration * 0.25, 0.34)
+        let maxDelay = max(0, duration - sliceDuration)
         let reverse = !seed.isMultiple(of: 2)
+        let driftX: CGFloat = reverse ? -2.5 : 2.5
         let timing = CAMediaTimingFunction(name: .easeInEaseOut)
-        let black = UIColor.black.cgColor
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         outgoing.mask = maskHost
+        layer.insertSublayer(sparkleHost, above: outgoing)
         let baseTime = maskHost.convertTime(CACurrentMediaTime(), from: nil)
 
-        for r in 0..<rows {
-            let ny = Double(r) / Double(max(rows - 1, 1))
-            for c in 0..<cols {
-                let nx = Double(c) / Double(max(cols - 1, 1))
-                let diag = (nx + ny) * 0.5
-                let wave = reverse ? (1.0 - diag) : diag
+        for step in 0..<sliceCount {
+            let sliceIndex = reverse ? (sliceCount - 1 - step) : step
+            let image = slices[sliceIndex]
+            let progress = Double(step) / Double(max(sliceCount - 1, 1))
+            let delay = progress * maxDelay
 
-                let h = (UInt64(c + 1) &* 73856093)
-                    ^ (UInt64(r + 1) &* 19349663)
-                    ^ (UInt64(bitPattern: Int64(seed)) &+ 1) &* 83492791
-                let mixed = (h ^ (h >> 13)) &* 1274126177
-                let jitter = Double((mixed ^ (mixed >> 16)) & 0xFFFF) / 65535.0
+            let maskSlice = CALayer()
+            maskSlice.frame = outgoing.bounds
+            maskSlice.contents = image
+            maskSlice.contentsGravity = .resize
+            maskSlice.magnificationFilter = .nearest
+            maskSlice.minificationFilter = .nearest
+            maskSlice.opacity = 1.0
+            maskHost.addSublayer(maskSlice)
 
-                let order = wave * 0.52 + jitter * 0.48
-                let delay = order * maxDelay
+            let fadeOut = CABasicAnimation(keyPath: "opacity")
+            fadeOut.fromValue = 1.0
+            fadeOut.toValue = 0.0
+            fadeOut.beginTime = baseTime + delay
+            fadeOut.duration = sliceDuration
+            fadeOut.timingFunction = timing
+            fadeOut.fillMode = .both
+            fadeOut.isRemovedOnCompletion = false
+            fadeOut.preferredFrameRateRange = Self.frameRate
+            maskSlice.add(fadeOut, forKey: "pixel-fade")
 
-                let tile = CALayer()
-                tile.backgroundColor = black
-                tile.frame = CGRect(
-                    x: CGFloat(c) * tileW - 0.25,
-                    y: CGFloat(r) * tileH - 0.25,
-                    width: tileW + 0.5,
-                    height: tileH + 0.5
-                )
-                tile.opacity = 1.0
-                maskHost.addSublayer(tile)
+            // Subtle luminous micro-dust glint on alternating waves as pixels dissolve.
+            if step.isMultiple(of: 2) {
+                let dust = CALayer()
+                dust.frame = outgoing.bounds
+                dust.contents = image
+                dust.contentsGravity = .resize
+                dust.magnificationFilter = .nearest
+                dust.minificationFilter = .nearest
+                dust.opacity = 0
+                sparkleHost.addSublayer(dust)
 
-                let anim = CABasicAnimation(keyPath: "opacity")
-                anim.fromValue = 1.0
-                anim.toValue = 0.0
-                anim.beginTime = baseTime + delay
-                anim.duration = tileDuration
-                anim.timingFunction = timing
-                anim.fillMode = .both
-                anim.isRemovedOnCompletion = false
-                anim.preferredFrameRateRange = Self.frameRate
-                tile.add(anim, forKey: "tile-fade")
+                let glint = CAKeyframeAnimation(keyPath: "opacity")
+                glint.values = [0.0, 0.34, 0.0]
+                glint.keyTimes = [0.0, 0.35, 1.0]
+
+                let lift = CABasicAnimation(keyPath: "transform")
+                lift.fromValue = CATransform3DIdentity
+                lift.toValue = CATransform3DMakeTranslation(driftX, -3.5, 0)
+
+                let group = CAAnimationGroup()
+                group.animations = [glint, lift]
+                group.beginTime = baseTime + delay
+                group.duration = sliceDuration * 1.15
+                group.timingFunction = timing
+                group.fillMode = .both
+                group.isRemovedOnCompletion = false
+                group.preferredFrameRateRange = Self.frameRate
+                dust.add(group, forKey: "pixel-dust")
             }
         }
         CATransaction.commit()
+        return sparkleHost
     }
     #endif
 
@@ -360,12 +375,6 @@ final class StreamingPosterCanvas: UIView {
         }
         CATransaction.commit()
 
-        #if !os(tvOS)
-        if previous != nil, fade > 0 {
-            triggerSheen()
-        }
-        #endif
-
         // The old picture keeps moving under the new one until it is
         // covered, then goes. Only one is ever left behind.
         leaving.forEach { $0.removeFromSuperlayer() }
@@ -376,9 +385,12 @@ final class StreamingPosterCanvas: UIView {
             return
         }
         let old = previous.frame
+        var toRemove: [CALayer] = [old]
         #if !os(tvOS)
         if usesTileDissolve {
-            applyDigitalTileDissolve(to: old, duration: fade, seed: picture.index)
+            if let sparkle = applyDigitalPixelDissolve(to: old, duration: fade, seed: picture.index) {
+                toRemove.append(sparkle)
+            }
         } else {
             let fadeOut = CABasicAnimation(keyPath: "opacity")
             fadeOut.fromValue = 1.0
@@ -390,15 +402,19 @@ final class StreamingPosterCanvas: UIView {
             fadeOut.preferredFrameRateRange = Self.frameRate
             old.add(fadeOut, forKey: Self.fadeKey)
         }
-        let cleanupDelay = fade + 0.08
+        let cleanupDelay = fade + 0.14
         #else
         let cleanupDelay = fade
         #endif
-        leaving.append(old)
+        leaving.append(contentsOf: toRemove)
         DispatchQueue.main.asyncAfter(deadline: .now() + cleanupDelay) { [weak self] in
-            guard let self, let index = self.leaving.firstIndex(where: { $0 === old }) else { return }
-            old.removeFromSuperlayer()
-            self.leaving.remove(at: index)
+            guard let self else { return }
+            for layer in toRemove {
+                if let index = self.leaving.firstIndex(where: { $0 === layer }) {
+                    layer.removeFromSuperlayer()
+                    self.leaving.remove(at: index)
+                }
+            }
         }
     }
 
@@ -407,10 +423,6 @@ final class StreamingPosterCanvas: UIView {
         CATransaction.setDisableActions(true)
         shown?.frame.removeFromSuperlayer()
         leaving.forEach { $0.removeFromSuperlayer() }
-        #if !os(tvOS)
-        sheen.removeAnimation(forKey: Self.sheenKey)
-        sheen.opacity = 0
-        #endif
         CATransaction.commit()
         shown = nil
         leaving.removeAll()
@@ -456,10 +468,6 @@ final class StreamingPosterCanvas: UIView {
         switch motion {
         case .still:
             shown.art.removeAnimation(forKey: Self.driftKey)
-            #if !os(tvOS)
-            sheen.removeAnimation(forKey: Self.sheenKey)
-            sheen.opacity = 0
-            #endif
             resume(shown.art)
             settle(shown)
         case .running:
