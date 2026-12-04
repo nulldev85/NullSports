@@ -28,6 +28,10 @@ struct StreamingServicePoster: View {
     @State private var reel = StreamingPosterReel()
     /// The picture on show, kept until another is ready to take its place.
     @State private var loaded: StreamingPosterPicture?
+    #if !os(tvOS)
+    /// Brief luminous swell in the brand bloom as a new title arrives.
+    @State private var glowPulse = false
+    #endif
 
     /// Each service as a card in its own colour, the logo on it in the one
     /// colour the service sets it in on that ground.
@@ -112,9 +116,11 @@ struct StreamingServicePoster: View {
                 brand.fill
                 // Always there, so the layers it draws with -- and the drift
                 // they are part way through -- live as long as the card.
-                StreamingPosterArt(picture: picture, motion: motion, span: Self.span, fade: Self.fade)
+                StreamingPosterArt(picture: picture, motion: motion, span: Self.span, fade: Self.fade,
+                                   accent: UIColor(brand.fill))
                     .frame(width: proxy.size.width, height: proxy.size.height)
                 if hasArt {
+                    #if os(tvOS)
                     // The service's colour rises from the foot of the card
                     // so its mark always sits on its own ground.
                     LinearGradient(stops: [
@@ -124,6 +130,10 @@ struct StreamingServicePoster: View {
                         .init(color: brand.fill, location: 0.88)
                     ], startPoint: .top, endPoint: .bottom)
                     .transition(.opacity)
+                    #else
+                    iPhoneAtmosphere(brand, in: proxy.size)
+                        .transition(.opacity)
+                    #endif
                 }
                 mark(brand, in: proxy.size, hasArt: hasArt)
             }
@@ -136,6 +146,57 @@ struct StreamingServicePoster: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(service.name)
     }
+
+    #if !os(tvOS)
+    /// Layered cinema scrim + luminous brand bloom for iPhone tiles so more
+    /// of the featured artwork stays rich while the service mark floats cleanly
+    /// over its own signature glow.
+    @ViewBuilder
+    private func iPhoneAtmosphere(_ brand: Brand, in size: CGSize) -> some View {
+        ZStack {
+            // Subtle top depth vignette.
+            LinearGradient(stops: [
+                .init(color: .black.opacity(0.24), location: 0),
+                .init(color: .clear, location: 0.24)
+            ], startPoint: .top, endPoint: .bottom)
+
+            if brand.ink == .black {
+                // Dark-ink marks (e.g. Hulu) sit on their vivid brand cradle.
+                LinearGradient(stops: [
+                    .init(color: brand.fill.opacity(0), location: 0.42),
+                    .init(color: brand.fill.opacity(glowPulse ? 0.88 : 0.78), location: 0.72),
+                    .init(color: brand.fill, location: 0.92)
+                ], startPoint: .top, endPoint: .bottom)
+            } else {
+                // Moody dark cinema scrim so artwork stays crisp and dramatic.
+                LinearGradient(stops: [
+                    .init(color: .clear, location: 0.36),
+                    .init(color: .black.opacity(0.46), location: 0.66),
+                    .init(color: .black.opacity(0.84), location: 1.0)
+                ], startPoint: .top, endPoint: .bottom)
+
+                // Luminous brand-colored bloom rising behind the mark.
+                RadialGradient(stops: [
+                    .init(color: brand.fill.opacity(glowPulse ? 0.90 : 0.72), location: 0),
+                    .init(color: brand.fill.opacity(glowPulse ? 0.38 : 0.26), location: 0.52),
+                    .init(color: .clear, location: 1.0)
+                ], center: UnitPoint(x: 0.5, y: 1.04), startRadius: 4, endRadius: max(size.width, size.height) * 0.72)
+            }
+
+            // Whisper-thin top glass highlight.
+            VStack(spacing: 0) {
+                LinearGradient(
+                    colors: [Color.white.opacity(0.24), Color.white.opacity(0.0)],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .frame(height: 1.5)
+                Spacer(minLength: 0)
+            }
+        }
+        .allowsHitTesting(false)
+    }
+    #endif
 
     @ViewBuilder
     private func mark(_ brand: Brand, in size: CGSize, hasArt: Bool) -> some View {
@@ -155,6 +216,10 @@ struct StreamingServicePoster: View {
                     .padding(.horizontal, size.width * 0.1)
             }
         }
+        #if !os(tvOS)
+        .shadow(color: brand.ink == .black ? .clear : .black.opacity(hasArt ? 0.48 : 0.20),
+                radius: hasArt ? 6 : 3, y: 2)
+        #endif
         // Centred on the flat card; settled into the foot once there is art.
         .padding(.bottom, hasArt ? size.height * 0.1 : 0)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: hasArt ? .bottom : .center)
@@ -208,6 +273,15 @@ struct StreamingServicePoster: View {
             withAnimation(.easeInOut(duration: Self.fade)) {
                 loaded = next.began(schedule.began(at: tick))
             }
+            #if !os(tvOS)
+            if !reduceMotion {
+                withAnimation(.easeOut(duration: 0.45)) { glowPulse = true }
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(550))
+                    withAnimation(.easeInOut(duration: 0.9)) { glowPulse = false }
+                }
+            }
+            #endif
         }
     }
 

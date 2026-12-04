@@ -77,14 +77,16 @@ struct StreamingPosterArt: UIViewRepresentable {
     let span: Double
     /// How long a new title takes to fade in over the last.
     let fade: Double
+    var accent: UIColor = .white
 
     func makeUIView(context: Context) -> StreamingPosterCanvas {
-        let canvas = StreamingPosterCanvas(span: span, motion: motion)
+        let canvas = StreamingPosterCanvas(span: span, motion: motion, accent: accent)
         canvas.show(picture, fade: 0)
         return canvas
     }
 
     func updateUIView(_ canvas: StreamingPosterCanvas, context: Context) {
+        canvas.setAccent(accent)
         canvas.setMotion(motion)
         // A change made inside `withAnimation` fades; any other is a cut.
         canvas.show(picture, fade: context.transaction.animation == nil ? 0 : fade)
@@ -124,6 +126,7 @@ final class StreamingPosterCanvas: UIView {
 
     private static let driftKey = "streaming-poster-drift"
     private static let fadeKey = "streaming-poster-fade"
+    private static let sheenKey = "streaming-poster-sheen"
 
     /// The display's own steady rate. A slow glide shows every dropped frame
     /// as a stutter, so the system is asked not to take it lower; nothing
@@ -150,21 +153,86 @@ final class StreamingPosterCanvas: UIView {
 
     private let span: Double
     private var motion: Motion
+    private var accent: UIColor
     private var shown: Shown?
     private var leaving: [CALayer] = []
     private var laidOutSize: CGSize = .zero
+    #if !os(tvOS)
+    private let sheen = CAGradientLayer()
+    #endif
 
-    init(span: Double, motion: Motion) {
+    init(span: Double, motion: Motion, accent: UIColor = .white) {
         self.span = span
         self.motion = motion
+        self.accent = accent
         super.init(frame: .zero)
         backgroundColor = .clear
         isUserInteractionEnabled = false
         accessibilityElementsHidden = true
         layer.masksToBounds = true
+        #if !os(tvOS)
+        configureSheen()
+        #endif
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    func setAccent(_ color: UIColor) {
+        accent = color
+        #if !os(tvOS)
+        updateSheenColors()
+        #endif
+    }
+
+    #if !os(tvOS)
+    private func configureSheen() {
+        sheen.startPoint = CGPoint(x: 0, y: 0.22)
+        sheen.endPoint = CGPoint(x: 1, y: 0.78)
+        sheen.locations = [0, 0.28, 0.48, 0.58, 1]
+        sheen.opacity = 0
+        sheen.zPosition = 10
+        updateSheenColors()
+        layer.addSublayer(sheen)
+    }
+
+    private func updateSheenColors() {
+        sheen.colors = [
+            UIColor.clear.cgColor,
+            UIColor.white.withAlphaComponent(0.05).cgColor,
+            accent.withAlphaComponent(0.20).cgColor,
+            UIColor.white.withAlphaComponent(0.16).cgColor,
+            UIColor.clear.cgColor
+        ]
+    }
+
+    private func triggerSheen() {
+        guard motion == .running, bounds.width > 1, bounds.height > 1 else { return }
+        let bandWidth = bounds.width * 1.15
+        let bandHeight = bounds.height * 1.3
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        sheen.removeAnimation(forKey: Self.sheenKey)
+        sheen.bounds = CGRect(x: 0, y: 0, width: bandWidth, height: bandHeight)
+        sheen.position = CGPoint(x: -bandWidth * 0.75, y: bounds.midY)
+        sheen.opacity = 0
+        CATransaction.commit()
+
+        let sweep = CABasicAnimation(keyPath: "position.x")
+        sweep.fromValue = -bandWidth * 0.75
+        sweep.toValue = bounds.width + bandWidth * 0.75
+        sweep.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 1.0, 0.36, 1.0)
+
+        let alpha = CAKeyframeAnimation(keyPath: "opacity")
+        alpha.values = [0, 0.95, 0.7, 0]
+        alpha.keyTimes = [0, 0.28, 0.65, 1]
+
+        let group = CAAnimationGroup()
+        group.animations = [sweep, alpha]
+        group.duration = 1.15
+        group.preferredFrameRateRange = Self.frameRate
+        sheen.add(group, forKey: Self.sheenKey)
+    }
+    #endif
 
     // MARK: Pictures
 
@@ -192,6 +260,7 @@ final class StreamingPosterCanvas: UIView {
         size(next)
         startDrift(next, began: picture.began ?? CACurrentMediaTime())
         if fade > 0 {
+            #if os(tvOS)
             let fadeIn = CABasicAnimation(keyPath: "opacity")
             fadeIn.fromValue = 0
             fadeIn.toValue = 1
@@ -199,8 +268,31 @@ final class StreamingPosterCanvas: UIView {
             fadeIn.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
             fadeIn.preferredFrameRateRange = Self.frameRate
             next.frame.add(fadeIn, forKey: Self.fadeKey)
+            #else
+            let curve = CAMediaTimingFunction(controlPoints: 0.22, 1.0, 0.36, 1.0)
+            let fadeIn = CABasicAnimation(keyPath: "opacity")
+            fadeIn.fromValue = 0
+            fadeIn.toValue = 1
+
+            let settleIn = CABasicAnimation(keyPath: "transform.scale")
+            settleIn.fromValue = previous == nil ? 1.03 : 1.06
+            settleIn.toValue = 1.0
+
+            let incoming = CAAnimationGroup()
+            incoming.animations = [fadeIn, settleIn]
+            incoming.duration = fade
+            incoming.timingFunction = curve
+            incoming.preferredFrameRateRange = Self.frameRate
+            next.frame.add(incoming, forKey: Self.fadeKey)
+            #endif
         }
         CATransaction.commit()
+
+        #if !os(tvOS)
+        if previous != nil, fade > 0 {
+            triggerSheen()
+        }
+        #endif
 
         // The old picture keeps moving under the new one until it is
         // covered, then goes. Only one is ever left behind.
@@ -212,6 +304,22 @@ final class StreamingPosterCanvas: UIView {
             return
         }
         let old = previous.frame
+        #if !os(tvOS)
+        let recede = CABasicAnimation(keyPath: "transform.scale")
+        recede.fromValue = 1.0
+        recede.toValue = 0.96
+        let fadeOut = CABasicAnimation(keyPath: "opacity")
+        fadeOut.fromValue = 1.0
+        fadeOut.toValue = 0.0
+        let outgoing = CAAnimationGroup()
+        outgoing.animations = [recede, fadeOut]
+        outgoing.duration = fade
+        outgoing.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        outgoing.fillMode = .forwards
+        outgoing.isRemovedOnCompletion = false
+        outgoing.preferredFrameRateRange = Self.frameRate
+        old.add(outgoing, forKey: Self.fadeKey)
+        #endif
         leaving.append(old)
         DispatchQueue.main.asyncAfter(deadline: .now() + fade) { [weak self] in
             guard let self, let index = self.leaving.firstIndex(where: { $0 === old }) else { return }
@@ -225,6 +333,10 @@ final class StreamingPosterCanvas: UIView {
         CATransaction.setDisableActions(true)
         shown?.frame.removeFromSuperlayer()
         leaving.forEach { $0.removeFromSuperlayer() }
+        #if !os(tvOS)
+        sheen.removeAnimation(forKey: Self.sheenKey)
+        sheen.opacity = 0
+        #endif
         CATransaction.commit()
         shown = nil
         leaving.removeAll()
@@ -270,6 +382,10 @@ final class StreamingPosterCanvas: UIView {
         switch motion {
         case .still:
             shown.art.removeAnimation(forKey: Self.driftKey)
+            #if !os(tvOS)
+            sheen.removeAnimation(forKey: Self.sheenKey)
+            sheen.opacity = 0
+            #endif
             resume(shown.art)
             settle(shown)
         case .running:
@@ -294,25 +410,56 @@ final class StreamingPosterCanvas: UIView {
     }
 
     private func settle(_ shown: Shown) {
+        #if os(tvOS)
         shown.art.transform = shown.drift.transform(at: 0.5)
+        #else
+        shown.art.transform = cinematicTransform(for: shown, at: 0.5)
+        #endif
     }
+
+    #if !os(tvOS)
+    /// A poised, slow cinematic breathe for iPhone cards: subtle zoom-out with
+    /// a restrained diagonal float that always keeps the artwork safely within
+    /// the card's bounds without busy horizontal ping-ponging.
+    private func cinematicTransform(for shown: Shown, at progress: CGFloat) -> CATransform3D {
+        let p = min(max(progress, 0), 1)
+        let startScale: CGFloat = 1.13
+        let endScale: CGFloat = 1.04
+        let scale = startScale + (endScale - startScale) * p
+        let safeX = max(0, (shown.drift.fill.width * endScale - bounds.width) / 2 - 1)
+        let safeY = max(0, (shown.drift.fill.height * endScale - bounds.height) / 2 - 1)
+        let travelX = min(safeX, bounds.width * 0.06)
+        let travelY = min(safeY, bounds.height * 0.02)
+        let dx = travelX * shown.direction * (1 - 2 * p)
+        let dy = travelY * (2 * p - 1)
+        return CATransform3DScale(CATransform3DMakeTranslation(dx, dy, 0), scale, scale, 1)
+    }
+    #endif
 
     /// To the far side and back, eased at each end, for as long as the
     /// picture is up. Never removed on completion: it has none, and keeping
     /// it is what carries it through the app going to the background.
     private func addDrift(to shown: Shown, localBegin: CFTimeInterval) {
         let drift = CABasicAnimation(keyPath: "transform")
-        drift.fromValue = shown.drift.transform(at: 0)
-        drift.toValue = shown.drift.transform(at: 1)
+        #if os(tvOS)
+        let startTransform = shown.drift.transform(at: 0)
+        let endTransform = shown.drift.transform(at: 1)
+        drift.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        #else
+        let startTransform = cinematicTransform(for: shown, at: 0)
+        let endTransform = cinematicTransform(for: shown, at: 1)
+        drift.timingFunction = CAMediaTimingFunction(controlPoints: 0.25, 0.1, 0.25, 1.0)
+        #endif
+        drift.fromValue = startTransform
+        drift.toValue = endTransform
         drift.duration = span
         drift.autoreverses = true
         drift.repeatCount = .infinity
         drift.beginTime = localBegin
         drift.fillMode = .both
         drift.isRemovedOnCompletion = false
-        drift.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
         drift.preferredFrameRateRange = Self.frameRate
-        shown.art.transform = shown.drift.transform(at: 0)
+        shown.art.transform = startTransform
         shown.art.add(drift, forKey: Self.driftKey)
     }
 
