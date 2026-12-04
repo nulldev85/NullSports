@@ -125,7 +125,13 @@ struct MobileDropdownPanel: View {
                                     .padding(.top, 2)
                                     .padding(.bottom, 4)
                             }
-                            ForEach(section.items) { item in
+                            ForEach(Array(section.items.enumerated()), id: \.element.id) { itemIndex, item in
+                                if itemIndex > 0 {
+                                    Rectangle()
+                                        .fill(Color.white.opacity(0.08))
+                                        .frame(height: 0.5)
+                                        .padding(.horizontal, 18)
+                                }
                                 row(item)
                                     .opacity(shown ? 1 : 0)
                                     .offset(y: shown || reduceMotion ? 0 : -6)
