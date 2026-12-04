@@ -31,6 +31,30 @@ final class LineupTitleArtwork: ObservableObject {
 
     static func ready(for cacheKey: String) -> UIImage? { cached(cacheKey)?.image }
 
+    /// Warms the title-logo cache ahead of time so rotating cards (such as
+    /// Streaming Services posters) display each title's clearlogo on frame 0
+    /// without waiting for a network fetch after the backdrop rotates in.
+    static func prefetch(for item: MediaItem, in media: MediaLibrary) async {
+        let subject = media.displayItem(item)
+        let key = cacheKey(for: subject, catalogEnabled: media.fanartEnabled)
+        guard cached(key) == nil else { return }
+        let url: URL?
+        if let server = media.logoURL(for: subject) {
+            url = server
+        } else if media.fanartEnabled, let fanart = await media.fastFanartLogo(for: subject) {
+            url = fanart
+        } else if media.fanartEnabled, let tmdb = await media.tmdbTitleLogo(for: subject) {
+            url = tmdb
+        } else {
+            url = nil
+        }
+        guard let url, !Task.isCancelled,
+              let image = await LineupArt.load(url, pixels: pixels),
+              !Task.isCancelled else { return }
+        let cost = (image.cgImage?.bytesPerRow ?? 0) * (image.cgImage?.height ?? 0)
+        cache.setObject(Cached(image: image, rank: 1, url: url), forKey: key as NSString, cost: cost)
+    }
+
     /// The logo each title first showed with `keepsFirst`, kept for the
     /// session by title rather than by request: a request's key moves as a
     /// title's IDs and logo address fill in, and a card then started over

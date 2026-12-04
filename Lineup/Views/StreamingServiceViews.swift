@@ -130,7 +130,7 @@ struct StreamingServicePoster: View {
             .frame(width: proxy.size.width, height: proxy.size.height)
             .clipped()
             .task(id: ReelKey(urls: urls, pixels: pixels, rotates: motion == .running)) {
-                await run(urls, pixels: pixels, rotates: motion == .running)
+                await run(entries, pixels: pixels, rotates: motion == .running)
             }
         }
         .accessibilityElement(children: .ignore)
@@ -243,11 +243,22 @@ struct StreamingServicePoster: View {
 
     /// Puts a picture up as soon as there is one, then, while the poster
     /// moves, changes it on the clock's beat.
-    private func run(_ urls: [URL], pixels: Int, rotates: Bool) async {
+    private func run(_ entries: [StreamingPosterReel.Entry], pixels: Int, rotates: Bool) async {
+        let urls = entries.map(\.url)
         guard pixels > 0, !urls.isEmpty else { return }
         let schedule = StreamingPosterSchedule(order: order)
-        // The whole reel is fetched now, so each change finds its picture made.
+        // The whole reel (backdrops + title clearlogos) is fetched ahead, so
+        // every rotation lands with both its backdrop and clearlogo ready.
         for url in urls { LineupArt.prefetch(url, pixels: pixels) }
+        let logoItems = entries.map(\.item)
+        let library = media
+        let logoTask = Task { @MainActor in
+            for item in logoItems {
+                if Task.isCancelled { return }
+                await LineupTitleArtwork.prefetch(for: item, in: library)
+            }
+        }
+        defer { logoTask.cancel() }
 
         if loaded == nil {
             if let opening = StreamingPosterSchedule.opening(urls, pixels: pixels, order: order) {
