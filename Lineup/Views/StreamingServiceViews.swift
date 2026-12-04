@@ -80,7 +80,7 @@ struct StreamingServicePoster: View {
     /// How often one title gives way to the next, and how long the fade
     /// takes. A drift runs longer than a title is up, so a picture is still
     /// moving under the next one as that fades in.
-    static let interval: Double = 7
+    static let interval: Double = 4.5
     static let fade: Double = 1.4
     static let span: Double = 10
 

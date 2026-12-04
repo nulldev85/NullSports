@@ -220,7 +220,7 @@ final class StreamingPosterCanvas: UIView {
     /// through a soft smoothstep alpha ramp (never a harsh binary pop or noisy
     /// white overlay), creating a slow, silky digital dissolve on the GPU.
     private enum DigitalDissolveAtlas {
-        static let frames = 56
+        static let frames = 72
         static let cols = 84
         static let rows = 126
 
@@ -330,8 +330,8 @@ final class StreamingPosterCanvas: UIView {
         outgoing.mask = maskLayer
         CATransaction.commit()
 
-        // Unhurried, silky 2.4s dissolve cadence.
-        let dissolveDuration = max(2.4, duration)
+        // Unhurried, silky 3.0s dissolve cadence.
+        let dissolveDuration = max(3.0, duration)
         let state = DissolveState(
             outgoing: outgoing,
             maskLayer: maskLayer,
