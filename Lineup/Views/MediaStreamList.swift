@@ -95,27 +95,16 @@ struct MediaStreamBoard: View {
             MediaStreamPinnedCanvas(url: heading.backdrop, tint: baseTint)
                 .ignoresSafeArea()
 
-            ScrollViewReader { scrollProxy in
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 0) {
-                        header
-                        if statuses.count > 1 { tabs }
-                        list
-                    }
-                    .frame(maxWidth: Style.boardWidth, alignment: .leading)
-                    .padding(.horizontal, Style.sideInset)
-                    .frame(maxWidth: .infinity)
-                    .padding(.bottom, Style.bottomInset)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    header
+                    if statuses.count > 1 { tabs }
+                    list
                 }
-                #if os(tvOS)
-                .onChange(of: focus) { _, target in
-                    if case .source(let id)? = target {
-                        withAnimation(.easeInOut(duration: 0.22)) {
-                            scrollProxy.scrollTo(id, anchor: .center)
-                        }
-                    }
-                }
-                #endif
+                .frame(maxWidth: Style.boardWidth, alignment: .leading)
+                .padding(.horizontal, Style.sideInset)
+                .frame(maxWidth: .infinity)
+                .padding(.bottom, Style.bottomInset)
             }
         }
         .foregroundStyle(LineupPresentationStyle.text)
@@ -465,7 +454,6 @@ struct MediaStreamBoard: View {
         .lineupFlatButton()
         .focused($focus, equals: .source(source.id))
         .zIndex(isFocused ? 10 : 0)
-        .id(source.id)
         #else
         Button { choose(source) } label: { label }
             .lineupFlatButton()
