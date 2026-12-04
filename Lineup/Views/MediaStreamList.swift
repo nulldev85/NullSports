@@ -133,11 +133,7 @@ struct MediaStreamBoard: View {
         }
         #if os(tvOS)
         .onAppear {
-            TVRemoteHost.shared.registerModalNavigator(
-                id: remoteModalID,
-                move: { handleRemoteMove($0) },
-                select: { handleRemoteSelect() }
-            )
+            registerRemoteNavigator()
             if focus == nil {
                 if let first = orderedSources.first {
                     focus = .source(first.id)
@@ -147,12 +143,19 @@ struct MediaStreamBoard: View {
             }
         }
         .onChange(of: orderedSources.map(\.id)) { _, ids in
+            registerRemoteNavigator()
             guard let first = ids.first else { return }
             if focus == nil {
                 focus = .source(first)
             } else if case .source(let current)? = focus, !ids.contains(current) {
                 focus = .source(first)
             }
+        }
+        .onChange(of: statuses.map(\.name)) { _, _ in
+            registerRemoteNavigator()
+        }
+        .onChange(of: filter) { _, _ in
+            registerRemoteNavigator()
         }
         .onDisappear {
             TVRemoteHost.shared.unregisterModalNavigator(id: remoteModalID)
@@ -161,6 +164,14 @@ struct MediaStreamBoard: View {
     }
 
     #if os(tvOS)
+    private func registerRemoteNavigator() {
+        TVRemoteHost.shared.registerModalNavigator(
+            id: remoteModalID,
+            move: { handleRemoteMove($0) },
+            select: { handleRemoteSelect() }
+        )
+    }
+
     private var orderedSources: [MediaPlaybackSource] {
         MediaStreamSection.sections(of: visible).flatMap(\.sources)
     }
