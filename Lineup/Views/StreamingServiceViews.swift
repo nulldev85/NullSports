@@ -277,6 +277,36 @@ struct StreamingServicePoster: View {
         // One title only drifts to and fro; it has nothing to change to,
         // unless the reel has moved on from the one on show.
         guard rotates, urls.count > 1 || loaded.map({ !urls.contains($0.url) }) == true else { return }
+
+        // Start the first dissolve promptly: on tvOS right after the remote
+        // settles on the card (0.35s), and on iOS on an early staggered lead
+        // (0.5s–1.85s) instead of waiting a full interval on first appearance.
+        #if os(tvOS)
+        let firstWait: Double = 0.35
+        try? await Task.sleep(for: .seconds(firstWait))
+        if Task.isCancelled { return }
+        if advanceToNext(urls: urls, pixels: pixels, schedule: schedule, tick: CACurrentMediaTime(),
+                         preferred: ((loaded?.index ?? -1) + 1) % urls.count) == false {
+            for url in urls { LineupArt.prefetch(url, pixels: pixels) }
+        }
+        #else
+        let nowStart = CACurrentMediaTime()
+        let firstScheduled = schedule.nextTick(after: nowStart, anchor: nowStart)
+        let earlyLead = 0.5 + Double(order % 4) * 0.45
+        if firstScheduled - nowStart > earlyLead + 0.6 {
+            try? await Task.sleep(for: .seconds(earlyLead))
+            if Task.isCancelled { return }
+            if advanceToNext(urls: urls, pixels: pixels, schedule: schedule, tick: CACurrentMediaTime(),
+                             preferred: ((loaded?.index ?? -1) + 1) % urls.count) {
+                // Let the full 3.0s dissolve finish cleanly before joining the shared beat.
+                try? await Task.sleep(for: .seconds(Self.interval))
+                if Task.isCancelled { return }
+            } else {
+                for url in urls { LineupArt.prefetch(url, pixels: pixels) }
+            }
+        }
+        #endif
+
         let anchor = CACurrentMediaTime()
         while !Task.isCancelled {
             let now = CACurrentMediaTime()
@@ -284,24 +314,32 @@ struct StreamingServicePoster: View {
             try? await Task.sleep(for: .seconds(max(0, tick - now)))
             if Task.isCancelled { return }
             let target = schedule.target(at: tick, count: urls.count, after: loaded?.index)
-            guard let next = StreamingPosterSchedule.nextReady(urls, from: target, pixels: pixels,
-                                                               excluding: loaded?.url) else {
+            if advanceToNext(urls: urls, pixels: pixels, schedule: schedule, tick: tick, preferred: target) == false {
                 // Nothing else made yet -- evicted, or still on its way. The
                 // one on show keeps drifting, and the rest are asked for again.
                 for url in urls { LineupArt.prefetch(url, pixels: pixels) }
-                continue
-            }
-            withAnimation(.easeInOut(duration: Self.fade)) {
-                loaded = next.began(schedule.began(at: tick))
-            }
-            if !reduceMotion {
-                withAnimation(.easeOut(duration: 0.45)) { glowPulse = true }
-                Task { @MainActor in
-                    try? await Task.sleep(for: .milliseconds(550))
-                    withAnimation(.easeInOut(duration: 0.9)) { glowPulse = false }
-                }
             }
         }
+    }
+
+    @discardableResult
+    private func advanceToNext(urls: [URL], pixels: Int, schedule: StreamingPosterSchedule,
+                               tick: CFTimeInterval, preferred target: Int) -> Bool {
+        guard let next = StreamingPosterSchedule.nextReady(urls, from: target, pixels: pixels,
+                                                           excluding: loaded?.url) else {
+            return false
+        }
+        withAnimation(.easeInOut(duration: Self.fade)) {
+            loaded = next.began(schedule.began(at: tick))
+        }
+        if !reduceMotion {
+            withAnimation(.easeOut(duration: 0.45)) { glowPulse = true }
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(550))
+                withAnimation(.easeInOut(duration: 0.9)) { glowPulse = false }
+            }
+        }
+        return true
     }
 
     /// Wide art fills the card's height and runs well past its sides, so it
