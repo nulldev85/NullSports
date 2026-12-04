@@ -231,15 +231,19 @@ struct MobileSiloTabs: View {
                             .background {
                                 if isChosen {
                                     ZStack {
-                                        Capsule().fill(LineupStyle.surface)
-                                        Capsule().fill(LinearGradient(colors: brand.cardTints.map { $0.opacity(0.19) },
-                                                                      startPoint: .leading, endPoint: .trailing))
+                                        Capsule().fill(Color(red: 0.095, green: 0.10, blue: 0.12))
+                                        Capsule().fill(LineupStyle.highlight.opacity(0.18))
                                     }
                                 } else {
-                                    Capsule().fill(LineupStyle.surface)
+                                    Capsule().fill(Color(red: 0.095, green: 0.10, blue: 0.12))
                                 }
                             }
-                            .overlay(Capsule().strokeBorder(Color.white.opacity(0.045), lineWidth: 1))
+                            .overlay(
+                                Capsule().strokeBorder(
+                                    isChosen ? LineupStyle.highlight.opacity(0.60) : Color.white.opacity(0.08),
+                                    lineWidth: isChosen ? 1 : 0.75
+                                )
+                            )
                             .animation(.easeOut(duration: 0.18), value: isChosen)
                     }
                     .buttonStyle(.plain)

@@ -132,8 +132,20 @@ struct LiveChipLabel: View {
             }
         }
         .padding(.leading, league == nil ? 10 : 18).padding(.trailing, 20).frame(height: 52)
-        .background(focused ? Color.white.opacity(0.20) : LineupPanelStyle.fill, in: Capsule())
-        .overlay(Capsule().strokeBorder(Color.white.opacity(focused ? 0.50 : 0.12), lineWidth: focused ? 1.5 : 1))
+        .background(
+            league != nil
+                ? LineupStyle.highlight.opacity(focused ? 0.34 : 0.22)
+                : (focused ? Color.white.opacity(0.20) : Color.black.opacity(0.36)),
+            in: Capsule()
+        )
+        .overlay(
+            Capsule().strokeBorder(
+                league != nil
+                    ? LineupStyle.highlight.opacity(focused ? 0.95 : 0.65)
+                    : Color.white.opacity(focused ? 0.55 : 0.16),
+                lineWidth: (focused || league != nil) ? 1.5 : 1
+            )
+        )
         .lineupShadow(.lifted, on: focused)
         .animation(.spring(response: 0.22, dampingFraction: 0.8), value: focused)
     }

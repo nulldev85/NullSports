@@ -82,7 +82,7 @@ struct LivePlaybackHealth {
         }
         if let bufferedAhead, bufferedAhead.isFinite, bufferedAhead >= 0 {
             let baseline = lastBuffer ?? 0
-            if bufferedAhead > baseline + 0.05 {
+            if bufferedAhead > baseline + 0.05 || (playing && bufferedAhead >= 1.5) {
                 lastData = now
                 lastBuffer = bufferedAhead
             } else if bufferedAhead < baseline {

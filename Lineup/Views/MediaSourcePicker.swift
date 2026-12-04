@@ -282,11 +282,14 @@ struct MediaSourcePicker: View {
         #if os(tvOS)
         MediaStreamBoard(heading: heading, statuses: serverStatus, sources: sources,
                          loading: loading, error: error, filter: $providerFilter,
-                         choose: { selectedSource = $0 })
+                         choose: { selectedSource = $0 },
+                         onRefresh: { Task { await loadSources() } })
         #else
         MobileStreamPickerBoard(heading: heading, statuses: serverStatus, sources: sources,
                                 loading: loading, error: error, filter: $providerFilter,
-                                choose: { selectedSource = $0 }, cancel: dismiss.callAsFunction)
+                                choose: { selectedSource = $0 },
+                                onRefresh: { Task { await loadSources() } },
+                                cancel: dismiss.callAsFunction)
         #endif
     }
 
@@ -500,7 +503,7 @@ struct MediaSourcePicker: View {
             return line.isEmpty ? nil : line
         }
         let art = media.backdropURL(for: item)?.absoluteString ?? media.imageURL(for: item)?.absoluteString
-        let logo = media.series(of: item) ?? item
+        let logo = media.displayItem(media.series(of: item) ?? item)
         if let series = item.seriesName, !series.isEmpty {
             return TVPlayerSynopsis(
                 title: series,
@@ -602,7 +605,7 @@ struct MediaSourcePicker: View {
                              sourceQuality: source.quality,
                              sourceChapters: source.chapters,
                              synopsis: playerSynopsis,
-                             titleLogoItem: media.series(of: item) ?? item,
+                             titleLogoItem: media.displayItem(media.series(of: item) ?? item),
                              segmentsLookup: ["Episode", "Movie"].contains(item.type) ? {
                                  await media.playbackSegments(for: trackedItem)
                              } : nil,

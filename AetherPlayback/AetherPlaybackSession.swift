@@ -56,7 +56,21 @@ public final class AetherPlaybackSession {
         guard isOpen, !liveSource else { return [] }
         return engine.mediaChapters.map { ($0.startSeconds, $0.name) }
     }
-    public var forwardBufferSeconds: Double? { engine.liveTelemetry?.forwardBufferSeconds }
+    public var forwardBufferSeconds: Double? {
+        if let software = engine.liveTelemetry?.forwardBufferSeconds { return software }
+        guard let item = engine.currentAVPlayerItem else { return nil }
+        let current = item.currentTime().seconds
+        guard current.isFinite else { return nil }
+        for value in item.loadedTimeRanges {
+            let range = value.timeRangeValue
+            let start = range.start.seconds
+            let end = start + range.duration.seconds
+            if start.isFinite, end.isFinite, current >= start - 0.5, current <= end {
+                return max(0, end - current)
+            }
+        }
+        return nil
+    }
     public var droppedFrames: Int? { engine.liveTelemetry?.droppedFrameCount }
     public var networkMbps: Double? { engine.liveTelemetry?.networkThroughputMbps }
 
@@ -143,9 +157,12 @@ public final class AetherPlaybackSession {
         #endif
         // A custom transport owns Now Playing through the engine's session,
         // never by writing MPNowPlayingInfoCenter directly on tvOS 26.
+        // A live source reset (HLS discontinuity, ad splice, or upstream
+        // timestamp wrap) is not a fatal disconnect: clear stale subtitle cues
+        // and let AetherEngine recover in place without tearing down playback.
         engine.liveSourceReset.receive(on: DispatchQueue.main).sink { [weak self] in
             guard let self, self.isOpen else { return }
-            self.failure = "The live stream disconnected."
+            self.canvas.display(cues: [], at: 0, videoSize: self.videoSize)
         }.store(in: &subscriptions)
         Publishers.CombineLatest(engine.clock.$sourceTime, engine.$subtitleCues)
             .filter { _, cues in !cues.isEmpty }
@@ -215,8 +232,14 @@ public final class AetherPlaybackSession {
             && (phase == .playing || phase == .paused || phase == .buffering)
     }
     public var bytesReceived: Int? {
-        guard let value = engine.liveTelemetry?.demuxerBytesFetched else { return nil }
-        return Int(clamping: value)
+        if let value = engine.liveTelemetry?.demuxerBytesFetched {
+            return Int(clamping: value)
+        }
+        if let events = engine.currentAVPlayerItem?.accessLog()?.events, !events.isEmpty {
+            let total = events.reduce(Int64(0)) { $0 &+ max(0, $1.numberOfBytesTransferred) }
+            if total > 0 { return Int(clamping: total) }
+        }
+        return nil
     }
     public var volume: Float {
         get { level }
@@ -261,9 +284,6 @@ public final class AetherPlaybackSession {
         #endif
         var options = LoadOptions()
         options.isLive = isLive
-        #if !os(tvOS)
-        options.liveJoinProfile = .fastZap
-        #endif
         options.autoplay = false
         if requireNativeVideo { options.escalatesToSoftwarePath = false }
         #if targetEnvironment(simulator)

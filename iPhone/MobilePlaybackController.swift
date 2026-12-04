@@ -1046,7 +1046,7 @@ final class MobilePlaybackController: ObservableObject {
             return
         }
         engine = selected
-        health = LivePlaybackHealth(now: ProcessInfo.processInfo.systemUptime, stallLimit: isLive ? 12 : 30,
+        health = LivePlaybackHealth(now: ProcessInfo.processInfo.systemUptime, stallLimit: isLive ? 20 : 30,
                                     neverPlayedLimit: startupLimit)
         diag.record("openNext \(url.lastPathComponent) engine=\(engine.rawValue) remaining=\(candidates.count)")
         loading = true
@@ -1324,7 +1324,7 @@ final class MobilePlaybackController: ObservableObject {
                 diag.record("catch-up: resumed from the pause, \(Int(Date().timeIntervalSince(pause)))s behind live")
                 return
             }
-            health = LivePlaybackHealth(now: ProcessInfo.processInfo.systemUptime, stallLimit: isLive ? 12 : 30,
+            health = LivePlaybackHealth(now: ProcessInfo.processInfo.systemUptime, stallLimit: isLive ? 20 : 30,
                                     neverPlayedLimit: startupLimit)
             switch engine {
             case .aether:
@@ -1801,7 +1801,7 @@ final class MobilePlaybackController: ObservableObject {
             // Nothing to resume once the session is over: playing an empty
             // player only held the screen awake with nothing on it.
             guard monitor != nil else { break }
-            health = LivePlaybackHealth(now: ProcessInfo.processInfo.systemUptime, stallLimit: isLive ? 12 : 30,
+            health = LivePlaybackHealth(now: ProcessInfo.processInfo.systemUptime, stallLimit: isLive ? 20 : 30,
                                     neverPlayedLimit: startupLimit)
             switch engine {
             case .aether:

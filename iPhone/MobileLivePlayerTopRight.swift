@@ -331,7 +331,7 @@ struct MobileLiveQualityPopover: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             ScrollView(.vertical, showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 0) {
+                LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(versions) { version in
                         Button {
                             UIImpactFeedbackGenerator(style: .light).impactOccurred()

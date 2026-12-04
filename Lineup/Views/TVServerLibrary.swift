@@ -65,14 +65,7 @@ private struct TVServerLibraryChipFace: View {
     let brand: MediaServerBrand?
     let chosen: Bool
 
-    private var tints: [Color] {
-        brand?.cardTints ?? (usesBrandMark
-            ? [Color(red: 0.90, green: 0.14, blue: 0.18), Color(red: 0.08, green: 0.02, blue: 0.03)]
-            : [LineupStyle.highlight, .white])
-    }
-
     var body: some View {
-        let strength = (brand == nil && !usesBrandMark) ? (focused ? 0.28 : 0.18) : (focused ? 0.44 : 0.32)
         HStack(spacing: 11) {
             if usesBrandMark {
                 Image("LineupBrandMark")
@@ -85,20 +78,28 @@ private struct TVServerLibraryChipFace: View {
             } else if let symbol {
                 Image(systemName: symbol).font(.system(size: 22, weight: .bold))
             }
-            Text(title).font(.inter(24, chosen ? .bold : .semibold)).lineLimit(1)
+            Text(title)
+                .font(logo?.wordmarkFont(size: 24) ?? .inter(24, chosen ? .bold : .semibold))
+                .tracking(logo?.wordmarkTracking ?? 0)
+                .lineLimit(1)
             if let detail { Text(detail).font(.inter(19, .semibold)).opacity(0.6) }
         }
         .foregroundStyle(chosen || focused ? LineupStyle.text.opacity(0.96) : LineupPanelStyle.quiet)
         .padding(.horizontal, 26).frame(height: 60)
-        .background {
-            if chosen {
-                Capsule().fill(LinearGradient(colors: tints.map { $0.opacity(strength) },
-                                              startPoint: .leading, endPoint: .trailing))
-            }
-        }
-        .background(focused && !chosen ? LineupPanelStyle.well : LineupPanelStyle.fill, in: Capsule())
-        .overlay(Capsule().strokeBorder(focused ? Color.white.opacity(0.65) : Color.white.opacity(chosen ? 0.18 : 0.08),
-                                        lineWidth: focused ? 2 : 1))
+        .background(
+            chosen
+                ? LineupStyle.highlight.opacity(focused ? 0.30 : 0.18)
+                : (focused ? Color.white.opacity(0.14) : Color.black.opacity(0.36)),
+            in: Capsule()
+        )
+        .overlay(
+            Capsule().strokeBorder(
+                chosen
+                    ? LineupStyle.highlight.opacity(focused ? 0.92 : 0.58)
+                    : Color.white.opacity(focused ? 0.55 : 0.14),
+                lineWidth: (focused || chosen) ? 1.5 : 1
+            )
+        )
         .animation(.easeOut(duration: 0.12), value: focused)
     }
 }
@@ -114,8 +115,12 @@ struct TVServerLibraryScreen: View {
             let silo = media.siloPagesModel(for: profile)
             TVServerLibraryContent(model: model, silo: silo)
                 .id(profile.id)
-                .task { await model.start() }
-                .task { await silo?.refresh() }
+                .task(id: profile.id) {
+                    await withTaskGroup(of: Void.self) { group in
+                        group.addTask { await model.start() }
+                        if let silo { group.addTask { await silo.refresh() } }
+                    }
+                }
         } else {
             VStack(spacing: 0) {
                 TVServerLibrarySwitcher()
@@ -339,12 +344,16 @@ private struct TVServerLibraryContent: View {
 
     @ViewBuilder
     private var recommended: some View {
-        switch model.homePhase {
-        case .failed(let message): failure(message)
-        case .loaded where model.home.rows.isEmpty: empty("Nothing to recommend here yet.")
-        case .loaded:
-            ForEach(model.home.rows) { row in rowView(row) }
-        default: loading
+        if case .failed(let message) = model.librariesPhase {
+            failure(message)
+        } else {
+            switch model.homePhase {
+            case .failed(let message): failure(message)
+            case .loaded where model.home.rows.isEmpty: empty("Nothing to recommend here yet.")
+            case .loaded:
+                ForEach(model.home.rows) { row in rowView(row) }
+            default: loading
+            }
         }
     }
 
@@ -365,12 +374,9 @@ private struct TVServerLibraryContent: View {
                                 }
                                 .foregroundStyle(LineupStyle.text)
                                 .frame(width: 240, height: 360)
-                                .background(LinearGradient(colors: brand.cardTints.map { $0.opacity(0.14) },
-                                                           startPoint: .leading, endPoint: .trailing),
-                                            in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                                 .background(LineupPanelStyle.fill, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                                 .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                    .strokeBorder(Color.white.opacity(0.06), lineWidth: 1))
+                                    .strokeBorder(Color.white.opacity(0.10), lineWidth: 1))
                             }
                         }
                     } else {

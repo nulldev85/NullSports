@@ -28,6 +28,8 @@ struct StreamingServicePoster: View {
     @State private var reel = StreamingPosterReel()
     /// The picture on show, kept until another is ready to take its place.
     @State private var loaded: StreamingPosterPicture?
+    /// Brief luminous swell in the brand bloom as a new title arrives.
+    @State private var glowPulse = false
 
     /// Each service as a card in its own colour, the logo on it in the one
     /// colour the service sets it in on that ground.
@@ -78,7 +80,7 @@ struct StreamingServicePoster: View {
     /// How often one title gives way to the next, and how long the fade
     /// takes. A drift runs longer than a title is up, so a picture is still
     /// moving under the next one as that fades in.
-    static let interval: Double = 7
+    static let interval: Double = 4.5
     static let fade: Double = 1.4
     static let span: Double = 10
 
@@ -101,63 +103,136 @@ struct StreamingServicePoster: View {
     var body: some View {
         GeometryReader { proxy in
             let brand = Self.brand(service.id)
-            let urls = reel.urls(for: service, in: media)
+            let entries = reel.entries(for: service, in: media)
+            let urls = entries.map(\.url)
             let pixels = Self.pixels(for: proxy.size, scale: displayScale)
             // The cache is asked here as well, so a poster coming back into
             // view draws its picture in its very first frame.
             let picture = urls.isEmpty ? nil
                 : loaded ?? StreamingPosterSchedule.opening(urls, pixels: pixels, order: order)
             let hasArt = picture != nil
+            let activeItem = picture.flatMap { current in
+                entries.first(where: { $0.url == current.url })?.item
+            }
             ZStack {
                 brand.fill
                 // Always there, so the layers it draws with -- and the drift
                 // they are part way through -- live as long as the card.
-                StreamingPosterArt(picture: picture, motion: motion, span: Self.span, fade: Self.fade)
+                StreamingPosterArt(picture: picture, motion: motion, span: Self.span, fade: Self.fade,
+                                   accent: UIColor(brand.fill))
                     .frame(width: proxy.size.width, height: proxy.size.height)
                 if hasArt {
-                    // The service's colour rises from the foot of the card
-                    // so its mark always sits on its own ground.
-                    LinearGradient(stops: [
-                        .init(color: .black.opacity(0.05), location: 0),
-                        .init(color: brand.fill.opacity(0), location: 0.34),
-                        .init(color: brand.fill.opacity(0.82), location: 0.66),
-                        .init(color: brand.fill, location: 0.88)
-                    ], startPoint: .top, endPoint: .bottom)
-                    .transition(.opacity)
+                    posterAtmosphere(brand, in: proxy.size)
+                        .transition(.opacity)
                 }
-                mark(brand, in: proxy.size, hasArt: hasArt)
+                mark(brand, in: proxy.size, hasArt: hasArt, titleItem: activeItem)
             }
             .frame(width: proxy.size.width, height: proxy.size.height)
             .clipped()
             .task(id: ReelKey(urls: urls, pixels: pixels, rotates: motion == .running)) {
-                await run(urls, pixels: pixels, rotates: motion == .running)
+                await run(entries, pixels: pixels, rotates: motion == .running)
             }
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(service.name)
     }
 
+    /// Layered cinema scrim + luminous brand bloom so more of the featured
+    /// artwork stays rich while the service mark floats cleanly over its glow.
     @ViewBuilder
-    private func mark(_ brand: Brand, in size: CGSize, hasArt: Bool) -> some View {
-        Group {
+    private func posterAtmosphere(_ brand: Brand, in size: CGSize) -> some View {
+        ZStack {
+            // Subtle top depth vignette.
+            LinearGradient(stops: [
+                .init(color: .black.opacity(0.24), location: 0),
+                .init(color: .clear, location: 0.24)
+            ], startPoint: .top, endPoint: .bottom)
+
+            if brand.ink == .black {
+                // Dark-ink marks (e.g. Hulu) sit on their vivid brand cradle.
+                LinearGradient(stops: [
+                    .init(color: brand.fill.opacity(0), location: 0.42),
+                    .init(color: brand.fill.opacity(glowPulse ? 0.88 : 0.78), location: 0.72),
+                    .init(color: brand.fill, location: 0.92)
+                ], startPoint: .top, endPoint: .bottom)
+            } else {
+                // Moody dark cinema scrim so artwork stays crisp and dramatic.
+                LinearGradient(stops: [
+                    .init(color: .clear, location: 0.36),
+                    .init(color: .black.opacity(0.46), location: 0.66),
+                    .init(color: .black.opacity(0.84), location: 1.0)
+                ], startPoint: .top, endPoint: .bottom)
+
+                // Luminous brand-colored bloom rising behind the mark.
+                RadialGradient(stops: [
+                    .init(color: brand.fill.opacity(glowPulse ? 0.90 : 0.72), location: 0),
+                    .init(color: brand.fill.opacity(glowPulse ? 0.38 : 0.26), location: 0.52),
+                    .init(color: .clear, location: 1.0)
+                ], center: UnitPoint(x: 0.5, y: 1.04), startRadius: 4, endRadius: max(size.width, size.height) * 0.72)
+            }
+
+            // Whisper-thin top glass highlight.
+            VStack(spacing: 0) {
+                LinearGradient(
+                    colors: [Color.white.opacity(0.24), Color.white.opacity(0.0)],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .frame(height: 1.5)
+                Spacer(minLength: 0)
+            }
+        }
+        .allowsHitTesting(false)
+    }
+
+    @ViewBuilder
+    private func mark(_ brand: Brand, in size: CGSize, hasArt: Bool, titleItem: MediaItem?) -> some View {
+        let serviceMark = Group {
             if UIImage(named: service.logoAsset) != nil {
                 logo(brand.ink)
                     .scaledToFit()
-                    .frame(maxWidth: size.width * (hasArt ? 0.62 : 0.7),
-                           maxHeight: size.height * (hasArt ? 0.17 : 0.24))
+                    .frame(maxWidth: size.width * (hasArt ? 0.52 : 0.70),
+                           maxHeight: size.height * (hasArt ? 0.125 : 0.24))
             } else {
                 // A mark not yet in the catalog: its name, set plainly.
                 Text(service.name)
-                    .font(.inter(size.width * 0.12, .heavy))
+                    .font(.inter(size.width * (hasArt ? 0.105 : 0.12), .heavy))
                     .foregroundStyle(brand.ink == .black ? Color.black : Color.white)
                     .multilineTextAlignment(.center)
                     .minimumScaleFactor(0.6)
                     .padding(.horizontal, size.width * 0.1)
             }
         }
-        // Centred on the flat card; settled into the foot once there is art.
-        .padding(.bottom, hasArt ? size.height * 0.1 : 0)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: hasArt ? .bottom : .center)
+        .shadow(color: brand.ink == .black ? .clear : .black.opacity(hasArt ? 0.48 : 0.20),
+                radius: hasArt ? 5 : 3, y: 2)
+
+        if hasArt {
+            VStack(spacing: size.height * 0.038) {
+                if let titleItem {
+                    LineupTitleLogo(
+                        item: media.displayItem(titleItem),
+                        width: size.width * 0.78,
+                        height: size.height * 0.21,
+                        alignment: .bottom,
+                        collapsesWhenMissing: true,
+                        shadowed: true,
+                        keepsFirst: true,
+                        keepKey: "streaming-poster-logo|\(titleItem.libraryKey)"
+                    ) {
+                        EmptyView()
+                    }
+                    .id(titleItem.libraryKey)
+                    .transition(.opacity)
+                }
+                serviceMark
+            }
+            .padding(.bottom, size.height * 0.055)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.75), value: titleItem?.libraryKey)
+        } else {
+            serviceMark
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+        }
     }
 
     private struct ReelKey: Equatable {
@@ -168,11 +243,22 @@ struct StreamingServicePoster: View {
 
     /// Puts a picture up as soon as there is one, then, while the poster
     /// moves, changes it on the clock's beat.
-    private func run(_ urls: [URL], pixels: Int, rotates: Bool) async {
+    private func run(_ entries: [StreamingPosterReel.Entry], pixels: Int, rotates: Bool) async {
+        let urls = entries.map(\.url)
         guard pixels > 0, !urls.isEmpty else { return }
         let schedule = StreamingPosterSchedule(order: order)
-        // The whole reel is fetched now, so each change finds its picture made.
+        // The whole reel (backdrops + title clearlogos) is fetched ahead, so
+        // every rotation lands with both its backdrop and clearlogo ready.
         for url in urls { LineupArt.prefetch(url, pixels: pixels) }
+        let logoItems = entries.map(\.item)
+        let library = media
+        let logoTask = Task { @MainActor in
+            for item in logoItems {
+                if Task.isCancelled { return }
+                await LineupTitleArtwork.prefetch(for: item, in: library)
+            }
+        }
+        defer { logoTask.cancel() }
 
         if loaded == nil {
             if let opening = StreamingPosterSchedule.opening(urls, pixels: pixels, order: order) {
@@ -191,6 +277,36 @@ struct StreamingServicePoster: View {
         // One title only drifts to and fro; it has nothing to change to,
         // unless the reel has moved on from the one on show.
         guard rotates, urls.count > 1 || loaded.map({ !urls.contains($0.url) }) == true else { return }
+
+        // Start the first dissolve promptly: on tvOS right after the remote
+        // settles on the card (0.35s), and on iOS on an early staggered lead
+        // (0.5s–1.85s) instead of waiting a full interval on first appearance.
+        #if os(tvOS)
+        let firstWait: Double = 0.35
+        try? await Task.sleep(for: .seconds(firstWait))
+        if Task.isCancelled { return }
+        if advanceToNext(urls: urls, pixels: pixels, schedule: schedule, tick: CACurrentMediaTime(),
+                         preferred: ((loaded?.index ?? -1) + 1) % urls.count) == false {
+            for url in urls { LineupArt.prefetch(url, pixels: pixels) }
+        }
+        #else
+        let nowStart = CACurrentMediaTime()
+        let firstScheduled = schedule.nextTick(after: nowStart, anchor: nowStart)
+        let earlyLead = 0.5 + Double(order % 4) * 0.45
+        if firstScheduled - nowStart > earlyLead + 0.6 {
+            try? await Task.sleep(for: .seconds(earlyLead))
+            if Task.isCancelled { return }
+            if advanceToNext(urls: urls, pixels: pixels, schedule: schedule, tick: CACurrentMediaTime(),
+                             preferred: ((loaded?.index ?? -1) + 1) % urls.count) {
+                // Let the full 3.0s dissolve finish cleanly before joining the shared beat.
+                try? await Task.sleep(for: .seconds(Self.interval))
+                if Task.isCancelled { return }
+            } else {
+                for url in urls { LineupArt.prefetch(url, pixels: pixels) }
+            }
+        }
+        #endif
+
         let anchor = CACurrentMediaTime()
         while !Task.isCancelled {
             let now = CACurrentMediaTime()
@@ -198,17 +314,32 @@ struct StreamingServicePoster: View {
             try? await Task.sleep(for: .seconds(max(0, tick - now)))
             if Task.isCancelled { return }
             let target = schedule.target(at: tick, count: urls.count, after: loaded?.index)
-            guard let next = StreamingPosterSchedule.nextReady(urls, from: target, pixels: pixels,
-                                                               excluding: loaded?.url) else {
+            if advanceToNext(urls: urls, pixels: pixels, schedule: schedule, tick: tick, preferred: target) == false {
                 // Nothing else made yet -- evicted, or still on its way. The
                 // one on show keeps drifting, and the rest are asked for again.
                 for url in urls { LineupArt.prefetch(url, pixels: pixels) }
-                continue
-            }
-            withAnimation(.easeInOut(duration: Self.fade)) {
-                loaded = next.began(schedule.began(at: tick))
             }
         }
+    }
+
+    @discardableResult
+    private func advanceToNext(urls: [URL], pixels: Int, schedule: StreamingPosterSchedule,
+                               tick: CFTimeInterval, preferred target: Int) -> Bool {
+        guard let next = StreamingPosterSchedule.nextReady(urls, from: target, pixels: pixels,
+                                                           excluding: loaded?.url) else {
+            return false
+        }
+        withAnimation(.easeInOut(duration: Self.fade)) {
+            loaded = next.began(schedule.began(at: tick))
+        }
+        if !reduceMotion {
+            withAnimation(.easeOut(duration: 0.45)) { glowPulse = true }
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(550))
+                withAnimation(.easeInOut(duration: 0.9)) { glowPulse = false }
+            }
+        }
+        return true
     }
 
     /// Wide art fills the card's height and runs well past its sides, so it
@@ -324,30 +455,35 @@ struct StreamingPosterSchedule {
 /// for each change of the row, rather than on every redraw.
 @MainActor
 private final class StreamingPosterReel {
+    struct Entry {
+        let url: URL
+        let item: MediaItem
+    }
+
     static let length = 5
 
     private var key = ""
-    private var held: [URL] = []
+    private var held: [Entry] = []
 
-    func urls(for service: StreamingService, in media: MediaLibrary) -> [URL] {
+    func entries(for service: StreamingService, in media: MediaLibrary) -> [Entry] {
         let key = service.id + "|" + media.streamingMemoKey
         if key == self.key { return held }
         let titles = media.streamingTitles(for: service)
         let ranked = StreamingSort.popular.sorted(titles.movies + titles.shows)
         var seen = Set<URL>()
-        var urls: [URL] = []
+        var result: [Entry] = []
         for title in ranked {
             // A title's wide art first, which has room to travel and carries
             // no lettering of its own to crowd the mark; its poster where it
             // has none.
             guard let url = media.backdropURL(for: title.item) ?? media.imageURL(for: title.item),
                   seen.insert(url).inserted else { continue }
-            urls.append(url)
-            if urls.count == Self.length { break }
+            result.append(Entry(url: url, item: title.item))
+            if result.count == Self.length { break }
         }
         self.key = key
-        held = urls
-        return urls
+        held = result
+        return result
     }
 }
 

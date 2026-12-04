@@ -283,16 +283,9 @@ struct MediaServersView: View {
     }
 
     #if !os(tvOS)
-    private static let lineupBrandColors: [Color] = [
-        Color(red: 0.90, green: 0.14, blue: 0.18),
-        Color(red: 0.08, green: 0.02, blue: 0.03)
-    ]
-
     private var librarySwitcherPill: some View {
         let server = serverLibraryProfile
         let title = server?.name ?? "Lineup"
-        let tintColors = server.map { Self.libraryRowColors(for: $0.brand) }
-            ?? Self.lineupBrandColors
         return Button {
             setOptions(!optionsOpen)
         } label: {
@@ -308,26 +301,21 @@ struct MediaServersView: View {
                         .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
                 }
                 Text(title)
-                    .font(.inter(12.5, .bold))
-                    .foregroundStyle(.white)
+                    .font(server?.brand.wordmarkFont(size: 13) ?? .inter(13, .bold))
+                    .tracking(server?.brand.wordmarkTracking ?? -0.2)
+                    .foregroundStyle(LineupStyle.mediaText)
                     .lineLimit(1)
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 10, weight: .heavy, design: .rounded))
-                    .foregroundStyle(Color.white.opacity(0.74))
-                    .rotationEffect(.degrees(optionsOpen ? 180 : 0))
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: 9, weight: .bold, design: .rounded))
+                    .foregroundStyle(LineupStyle.mediaText.opacity(0.74))
             }
-            .padding(.horizontal, 11).frame(height: 36)
+            .padding(.horizontal, 12).frame(height: 36)
             .background {
-                ZStack {
-                    Capsule().fill(.ultraThinMaterial)
-                    Capsule().fill(Color.black.opacity(0.46))
-                    Capsule().fill(
-                        LinearGradient(colors: tintColors.map { $0.opacity(0.24) },
-                                       startPoint: .leading, endPoint: .trailing)
-                    )
+                if optionsOpen {
+                    Capsule().fill(Color.white.opacity(0.16))
                 }
             }
-            .overlay(Capsule().strokeBorder(Color.white.opacity(0.20), lineWidth: 0.8))
+            .lineupPlayerControlGlass(Capsule())
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
@@ -349,12 +337,10 @@ struct MediaServersView: View {
     private var optionsSections: [MobileMenuSection] {
         let shown = serverLibraryProfile
         let lineup = MobileMenuItem("Lineup", imageName: "LineupBrandMark",
-                                    rowTintColors: Self.lineupBrandColors,
                                     id: "server-library-lineup",
                                     isSelected: shown == nil) { serverLibrary = "" }
         let servers = media.serverLibraryProfiles.map { server in
             MobileMenuItem(server.name, serverBrand: server.brand,
-                           rowTintColors: Self.libraryRowColors(for: server.brand),
                            id: "server-library-" + server.id.uuidString,
                            isSelected: shown?.id == server.id) { serverLibrary = server.id.uuidString }
         }
@@ -370,24 +356,6 @@ struct MediaServersView: View {
             ]))
         }
         return sections
-    }
-
-    private static func libraryRowColors(for brand: MediaServerBrand) -> [Color] {
-        switch brand {
-        case .jellyfin:
-            return [Color(red: 170/255, green: 92/255, blue: 195/255), Color(red: 0, green: 164/255, blue: 220/255)]
-        case .emby:
-            return [Color(red: 82/255, green: 181/255, blue: 75/255), Color(red: 0.18, green: 0.52, blue: 0.20)]
-        case .silo:
-            return [
-                Color(red: 0.09, green: 0.31, blue: 1.0),
-                Color(red: 0.09, green: 0.31, blue: 1.0),
-                Color(red: 0.09, green: 0.31, blue: 1.0),
-                Color(red: 0.11, green: 0.34, blue: 1.0),
-                Color(red: 0.91, green: 0.12, blue: 0.26),
-                Color(red: 1.0, green: 0.52, blue: 0.08)
-            ]
-        }
     }
     #endif
 }

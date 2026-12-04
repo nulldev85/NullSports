@@ -31,15 +31,24 @@ struct MobileLibraryVODRow: View {
     }
 
     private func tile(_ provider: XtreamProfile) -> some View {
+        MobileVODFolderTile(provider: provider)
+    }
+}
+
+/// One IPTV provider's VOD folder tile with a fanned 7-poster collage lazily
+/// populated from that specific provider's movies and shows.
+private struct MobileVODFolderTile: View {
+    @Environment(MediaLibrary.self) private var media
+    let provider: XtreamProfile
+    @State private var posterURLs: [URL] = []
+
+    private var cacheKey: String { "vod|\(provider.id.uuidString)" }
+
+    var body: some View {
+        let shown = posterURLs.isEmpty ? (FolderPosterPreviewCache.shared.cached(for: cacheKey) ?? []) : posterURLs
         VStack(alignment: .leading, spacing: 10) {
-            ZStack {
-                LineupPanelStyle.fill
-                Image(systemName: "film.stack.fill")
-                    .font(.system(size: 30, weight: .semibold))
-                    .foregroundStyle(LineupStyle.highlight)
-            }
-            .frame(height: 205 * 9 / 16)
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            FolderPosterFan(urls: shown, symbol: "film.stack.fill", cornerRadius: 12)
+                .frame(height: 205 * 9 / 16)
             Text(provider.name).font(.inter(.subheadline, .bold)).lineLimit(1)
             Text("Movies and shows").font(.inter(.caption2)).foregroundStyle(LineupPanelStyle.quiet).lineLimit(1)
         }
@@ -48,6 +57,32 @@ struct MobileLibraryVODRow: View {
         .foregroundStyle(LineupStyle.text)
         .accessibilityElement(children: .combine)
         .accessibilityHint("Opens this provider's movie and show categories")
+        .task(id: provider.id) {
+            let loaded = await FolderPosterPreviewCache.shared.load(key: cacheKey) {
+                await fetchProviderPosters()
+            }
+            if !Task.isCancelled, !loaded.isEmpty {
+                withAnimation(.easeInOut(duration: 0.25)) { posterURLs = loaded }
+            }
+        }
+    }
+
+    @MainActor
+    private func fetchProviderPosters() async -> [URL] {
+        guard let categories = await media.providerVODCategories(provider.id) else { return [] }
+        var seen = Set<URL>()
+        var urls: [URL] = []
+        let sampleCategories = [categories.films.first, categories.shows.first].compactMap { $0 }
+        for category in sampleCategories {
+            guard let items = try? await media.items(in: category) else { continue }
+            for item in items {
+                guard let url = media.betterPosterURL(for: item) ?? media.imageURL(for: item, width: 240),
+                      seen.insert(url).inserted else { continue }
+                urls.append(url)
+                if urls.count >= 7 { return urls }
+            }
+        }
+        return urls
     }
 }
 

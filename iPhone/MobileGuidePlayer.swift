@@ -72,6 +72,7 @@ struct MobileGuidePlayer: View {
     @State private var activeTool: MobileLiveToolKind? = nil
     @State private var showToolsMenu = false
     @State private var activeTopRightPopover: MobileLiveTopRightPopover? = nil
+    @State private var cachedQualityVersions: [SportsLibrary.ChannelQualityVersion] = []
     @State private var editingTopRightSlider = false
     @StateObject private var volumeController = MobileSystemVolumeController()
     @StateObject private var brightnessController = MobileScreenBrightnessController()
@@ -82,6 +83,7 @@ struct MobileGuidePlayer: View {
     @State private var sleepTask: Task<Void, Never>?
     @State private var editingTimeline = false
     @State private var timelineBounds = CGRect.zero
+    @State private var drawerBarBounds = CGRect.zero
     @State private var measuredHeaderHeight: CGFloat = 76
     @ScaledMetric(relativeTo: .caption2) private var previewInfoHeight: CGFloat = 32
     @ScaledMetric(relativeTo: .caption2) private var providerInfoHeight = MobilePlayerLayout.inlineProviderHeight
@@ -225,6 +227,26 @@ struct MobileGuidePlayer: View {
         .background(LineupStyle.background)
         .onChange(of: stream.id) { _, _ in
             showControls()
+            if activeTopRightPopover == .quality {
+                cachedQualityVersions = library.qualityVersions(for: stream, liveCodec: controller.mediaInfo.videoCodec)
+            }
+        }
+        .onChange(of: activeTopRightPopover) { _, next in
+            if next == .quality {
+                cachedQualityVersions = library.qualityVersions(for: stream, liveCodec: controller.mediaInfo.videoCodec)
+            } else {
+                cachedQualityVersions = []
+            }
+            MobileDismissSuspension.shared.isSuspended = hasOpenPopover || activeDrawerTab != nil
+        }
+        .onChange(of: activeDrawerTab) { _, _ in
+            MobileDismissSuspension.shared.isSuspended = hasOpenPopover || activeDrawerTab != nil
+        }
+        .onChange(of: hasOpenBottomRightPopover) { _, _ in
+            MobileDismissSuspension.shared.isSuspended = hasOpenPopover || activeDrawerTab != nil
+        }
+        .onDisappear {
+            MobileDismissSuspension.shared.isSuspended = false
         }
         .onChange(of: controller.error) { _, newError in
             guard newError != nil, expanded, autoSwitchQualityOnFreeze,
@@ -559,6 +581,7 @@ struct MobileGuidePlayer: View {
                     showControls()
                 }
             }
+            .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .named("GuidePlayer")) }) { drawerBarBounds = $0 }
 
             if let tab = activeDrawerTab {
                 MobileLiveDrawerContent(
@@ -915,7 +938,7 @@ struct MobileGuidePlayer: View {
             switch activeTopRightPopover {
             case .quality:
                 MobileLiveQualityPopover(
-                    versions: library.qualityVersions(for: stream, liveCodec: controller.mediaInfo.videoCodec),
+                    versions: cachedQualityVersions,
                     autoSwitchOnFreeze: $autoSwitchQualityOnFreeze,
                     onSelectVersion: { version in
                         autoSwitchedStreamIDs.removeAll()
@@ -1056,6 +1079,7 @@ struct MobileGuidePlayer: View {
         DragGesture(minimumDistance: 18, coordinateSpace: .named("GuidePlayer"))
             .onEnded { value in
                 guard !timelineBounds.contains(value.startLocation),
+                      !drawerBarBounds.contains(value.startLocation),
                       !editingTimeline, !editingTopRightSlider, !controller.isScrubbing, let onStepChannel,
                       let swipe = MobileChannelSwipe.direction(width: Double(value.translation.width),
                                                                height: Double(value.translation.height))

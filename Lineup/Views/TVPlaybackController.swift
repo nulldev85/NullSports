@@ -771,7 +771,7 @@ struct PlaybackClockReader<Content: View>: View {
             case .frozenWhileArriving:
                 reason = "The picture stood still for \(isLive ? 45 : 60) seconds while the stream kept arriving"
             case .nothingArriving:
-                reason = "Nothing arrived for \(isLive ? 12 : 30) seconds"
+                reason = "Nothing arrived for \(isLive ? 20 : 30) seconds"
             case .neverPlayed:
                 reason = "No picture came after \(Int(health.age(now: now))) seconds"
             case .failed, nil:
@@ -1533,12 +1533,12 @@ struct PlaybackClockReader<Content: View>: View {
     /// to open its own after.
     private static var lastStreamClosed: (at: TimeInterval, by: ObjectIdentifier)?
 
-    /// A channel's picture standing still for twelve seconds means the feed is
-    /// gone. A film on a slow link can buffer for longer and come back by
-    /// itself, and reopening it costs the buffer it was filling.
+    /// A channel's picture standing still for twenty seconds with nothing
+    /// arriving means the feed is gone. Giving transient IPTV/HLS hiccups
+    /// twenty seconds avoids tearing down streams that recover on their own.
     private func freshHealth() -> LivePlaybackHealth {
         // A game, with other channels to try, waits less for a first picture.
-        LivePlaybackHealth(now: uptime(), stallLimit: isLive ? 12 : 30,
+        LivePlaybackHealth(now: uptime(), stallLimit: isLive ? 20 : 30,
                            neverPlayedLimit: isLive && failover != nil ? 15 : 30)
     }
 
@@ -1789,15 +1789,27 @@ struct TVPlaybackStatus: View {
                 .padding(.horizontal, 22).padding(.vertical, 14)
                 .lineupLiquidGlass(Capsule(), fallback: Color.black.opacity(0.8), border: .clear)
         } else if controller.reconnecting {
-            ProgressView("Reconnecting…").padding(26)
-                .lineupLiquidGlass(RoundedRectangle(cornerRadius: 24, style: .continuous),
-                                   fallback: Color.black.opacity(0.8), border: .clear)
-                .allowsHitTesting(false)
+            VStack(spacing: 14) {
+                LineupBarsLoader(size: 46)
+                Text("Reconnecting…")
+                    .font(.inter(20, .semibold))
+                    .foregroundStyle(LineupStyle.mediaText)
+            }
+            .padding(.horizontal, 30).padding(.vertical, 24)
+            .lineupLiquidGlass(RoundedRectangle(cornerRadius: 24, style: .continuous),
+                               fallback: Color.black.opacity(0.8), border: .clear)
+            .allowsHitTesting(false)
         } else if controller.loading {
-            ProgressView("Loading stream…").padding(26)
-                .lineupLiquidGlass(RoundedRectangle(cornerRadius: 24, style: .continuous),
-                                   fallback: Color.black.opacity(0.8), border: .clear)
-                .allowsHitTesting(false)
+            VStack(spacing: 14) {
+                LineupBarsLoader(size: 46)
+                Text("Loading stream…")
+                    .font(.inter(20, .semibold))
+                    .foregroundStyle(LineupStyle.mediaText)
+            }
+            .padding(.horizontal, 30).padding(.vertical, 24)
+            .lineupLiquidGlass(RoundedRectangle(cornerRadius: 24, style: .continuous),
+                               fallback: Color.black.opacity(0.8), border: .clear)
+            .allowsHitTesting(false)
         }
     }
 }
