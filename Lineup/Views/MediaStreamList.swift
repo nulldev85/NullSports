@@ -59,6 +59,15 @@ struct MediaStreamBoard: View {
     var onRefresh: (() -> Void)? = nil
 
     @State private var ambientTint: Color? = nil
+    #if os(tvOS)
+    private enum FocusTarget: Hashable {
+        case refresh
+        case tab(String?)
+        case source(String)
+    }
+    @FocusState private var focus: FocusTarget?
+    @State private var remoteModalID = UUID()
+    #endif
 
     private typealias Style = MediaStreamStyle
 
@@ -111,7 +120,131 @@ struct MediaStreamBoard: View {
                 withAnimation(.easeInOut(duration: 0.35)) { ambientTint = sampled }
             }
         }
+        #if os(tvOS)
+        .onAppear {
+            TVRemoteHost.shared.registerModalNavigator(
+                id: remoteModalID,
+                move: { handleRemoteMove($0) },
+                select: { handleRemoteSelect() }
+            )
+        }
+        .onDisappear {
+            TVRemoteHost.shared.unregisterModalNavigator(id: remoteModalID)
+        }
+        #endif
     }
+
+    #if os(tvOS)
+    private var orderedSources: [MediaPlaybackSource] {
+        MediaStreamSection.sections(of: visible).flatMap(\.sources)
+    }
+
+    private var orderedTabValues: [String?] {
+        guard statuses.count > 1 else { return [] }
+        return [nil] + statuses.map { Optional($0.name) }
+    }
+
+    private func handleRemoteMove(_ direction: MoveCommandDirection) -> Bool {
+        let items = orderedSources
+        let tabValues = orderedTabValues
+        switch focus {
+        case .refresh?:
+            switch direction {
+            case .down:
+                if !tabValues.isEmpty {
+                    let activeTab = tabValues.contains(where: { $0 == filter }) ? filter : nil
+                    focus = .tab(activeTab)
+                } else if let first = items.first {
+                    focus = .source(first.id)
+                }
+                return true
+            case .left:
+                if let lastTab = tabValues.last {
+                    focus = .tab(lastTab)
+                }
+                return true
+            default:
+                return true
+            }
+        case .tab(let current)?:
+            guard let idx = tabValues.firstIndex(where: { $0 == current }) else {
+                if let first = items.first { focus = .source(first.id) }
+                return true
+            }
+            switch direction {
+            case .left:
+                if idx > 0 { focus = .tab(tabValues[idx - 1]) }
+                return true
+            case .right:
+                if idx + 1 < tabValues.count {
+                    focus = .tab(tabValues[idx + 1])
+                } else if onRefresh != nil {
+                    focus = .refresh
+                }
+                return true
+            case .up:
+                if onRefresh != nil { focus = .refresh }
+                return true
+            case .down:
+                if let first = items.first { focus = .source(first.id) }
+                return true
+            default:
+                return true
+            }
+        case .source(let id)?:
+            let ids = items.map(\.id)
+            let idx = ids.firstIndex(of: id) ?? 0
+            switch direction {
+            case .up:
+                if idx > 0 {
+                    focus = .source(ids[idx - 1])
+                } else if !tabValues.isEmpty {
+                    let activeTab = tabValues.contains(where: { $0 == filter }) ? filter : nil
+                    focus = .tab(activeTab)
+                } else if onRefresh != nil {
+                    focus = .refresh
+                }
+                return true
+            case .down:
+                if idx + 1 < ids.count {
+                    focus = .source(ids[idx + 1])
+                }
+                return true
+            default:
+                return true
+            }
+        case nil:
+            if let first = items.first {
+                focus = .source(first.id)
+            } else if !tabValues.isEmpty {
+                let activeTab = tabValues.contains(where: { $0 == filter }) ? filter : nil
+                focus = .tab(activeTab)
+            } else if onRefresh != nil {
+                focus = .refresh
+            }
+            return true
+        }
+    }
+
+    private func handleRemoteSelect() -> Bool {
+        switch focus {
+        case .refresh?:
+            onRefresh?()
+            return true
+        case .tab(let value)?:
+            filter = value
+            return true
+        case .source(let id)?:
+            if let match = orderedSources.first(where: { $0.id == id }) {
+                choose(match)
+                return true
+            }
+            return false
+        case nil:
+            return false
+        }
+    }
+    #endif
 
     // MARK: Header
 
@@ -148,6 +281,7 @@ struct MediaStreamBoard: View {
                         .background(Color.white.opacity(0.12), in: Circle())
                         .overlay(Circle().strokeBorder(Color.white.opacity(0.22), lineWidth: 1))
                 }
+                .focused($focus, equals: .refresh)
                 .accessibilityLabel("Refresh streams")
                 #endif
             }
@@ -194,6 +328,9 @@ struct MediaStreamBoard: View {
             MediaStreamTab(title: title, mark: mark, active: filter == value, brand: brand)
         }
         .lineupFlatButton()
+        #if os(tvOS)
+        .focused($focus, equals: .tab(value))
+        #endif
     }
 
     // MARK: List
@@ -244,6 +381,7 @@ struct MediaStreamBoard: View {
         TVSelectable(scale: LineupStyle.cardLift, fillRadius: Style.rowRadius, action: { choose(source) }) {
             label
         }
+        .focused($focus, equals: .source(source.id))
         #else
         Button { choose(source) } label: { label }
             .lineupFlatButton()
