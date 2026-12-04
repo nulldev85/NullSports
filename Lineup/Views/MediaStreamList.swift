@@ -546,14 +546,14 @@ struct MediaStreamRow: View {
         .padding(.horizontal, Style.rowInsetH).padding(.vertical, Style.rowInsetV)
         .frame(maxWidth: .infinity, alignment: .leading)
         #if os(tvOS)
-        .background(
+        .background {
             ZStack {
                 Color.black.opacity(0.36)
                 if let tint { tint.opacity(0.45) }
                 Color.white.opacity(0.05)
-            },
-            in: RoundedRectangle(cornerRadius: Style.rowRadius, style: .continuous)
-        )
+            }
+            .clipShape(RoundedRectangle(cornerRadius: Style.rowRadius, style: .continuous))
+        }
         .overlay(RoundedRectangle(cornerRadius: Style.rowRadius, style: .continuous)
             .strokeBorder(Color.white.opacity(0.14), lineWidth: 1))
         #else
