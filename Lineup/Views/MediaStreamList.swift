@@ -77,17 +77,14 @@ struct MediaStreamBoard: View {
 
     var body: some View {
         ZStack {
-            // Full-screen artwork-tinted ambient wash.
-            LinearGradient(
-                stops: [
-                    .init(color: baseTint.opacity(0.92), location: 0.0),
-                    .init(color: baseTint.opacity(0.84), location: 0.48),
-                    .init(color: Color.black.opacity(0.94), location: 1.0)
-                ],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            .ignoresSafeArea()
+            // 100% opaque solid base so the detail page behind the sheet can
+            // never bleed through.
+            Color.black.ignoresSafeArea()
+
+            // Pinned full-screen artwork backdrop + ambient tint wash, staying
+            // consistent and smooth while scrolling up or down.
+            MediaStreamPinnedCanvas(url: heading.backdrop, tint: baseTint)
+                .ignoresSafeArea()
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
@@ -99,9 +96,6 @@ struct MediaStreamBoard: View {
                 .padding(.horizontal, Style.sideInset)
                 .frame(maxWidth: .infinity)
                 .padding(.bottom, Style.bottomInset)
-                // Part of what scrolls, so it leaves with the title and the rows
-                // below the first screen sit on the ambient tint.
-                .background(alignment: .top) { MediaStreamBackdrop(url: heading.backdrop, tint: baseTint) }
             }
         }
         .foregroundStyle(LineupPresentationStyle.text)
@@ -114,7 +108,7 @@ struct MediaStreamBoard: View {
                 return
             }
             if let sampled = await MediaStreamArtworkTint.sample(url: url) {
-                withAnimation(.easeInOut(duration: 0.45)) { ambientTint = sampled }
+                withAnimation(.easeInOut(duration: 0.35)) { ambientTint = sampled }
             }
         }
     }
@@ -396,6 +390,54 @@ private enum MediaStreamArtworkTint {
     }
 }
 
+/// Pinned, 100% opaque full-screen artwork backdrop + ambient tint wash for
+/// the tvOS stream results sheet. Stays fixed while scrolling and composites
+/// cleanly on the GPU with zero blur cost.
+private struct MediaStreamPinnedCanvas: View {
+    let url: URL?
+    let tint: Color
+
+    var body: some View {
+        ZStack {
+            tint
+            GeometryReader { proxy in
+                LineupArtView(url: url, width: MediaStreamStyle.backdropWidth) { image in
+                    if let image {
+                        image
+                            .resizable()
+                            .scaledToFill()
+                            .frame(width: proxy.size.width, height: proxy.size.height)
+                            .clipped()
+                            .opacity(0.42)
+                    } else {
+                        Color.clear
+                    }
+                }
+            }
+            // Rich atmospheric veil: lets the title's own artwork shine softly
+            // behind the header and cards while keeping every stream legible.
+            LinearGradient(
+                stops: [
+                    .init(color: tint.opacity(0.45), location: 0.0),
+                    .init(color: tint.opacity(0.76), location: 0.42),
+                    .init(color: tint.opacity(0.92), location: 0.78),
+                    .init(color: Color.black.opacity(0.94), location: 1.0)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            LinearGradient(
+                colors: [tint.opacity(0.68), tint.opacity(0.18), .clear],
+                startPoint: .leading,
+                endPoint: .trailing
+            )
+        }
+        .drawingGroup()
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
 /// The title's own wide picture behind the top of the list, fading smoothly
 /// into the artwork-tinted ambient background.
 struct MediaStreamBackdrop: View {
@@ -548,14 +590,14 @@ struct MediaStreamRow: View {
         #if os(tvOS)
         .background {
             ZStack {
-                Color.black.opacity(0.36)
-                if let tint { tint.opacity(0.45) }
-                Color.white.opacity(0.05)
+                Color.black.opacity(0.58)
+                if let tint { tint.opacity(0.52) }
+                Color.white.opacity(0.06)
             }
             .clipShape(RoundedRectangle(cornerRadius: Style.rowRadius, style: .continuous))
         }
         .overlay(RoundedRectangle(cornerRadius: Style.rowRadius, style: .continuous)
-            .strokeBorder(Color.white.opacity(0.14), lineWidth: 1))
+            .strokeBorder(Color.white.opacity(0.16), lineWidth: 1))
         #else
         // A panel of its own, as every card on the phone is.
         .background(LineupPresentationStyle.card, in: RoundedRectangle(cornerRadius: Style.rowRadius, style: .continuous))
