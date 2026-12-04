@@ -1,5 +1,16 @@
 import SwiftUI
 import UIKit
+import Observation
+
+/// Temporarily disables the fullscreen pull-down-to-dismiss gesture whenever a
+/// scrollable player popover or drawer (e.g. Quality switcher, Info/Matches)
+/// is open so scrolling back up to the top never closes the video.
+@Observable
+@MainActor
+final class MobileDismissSuspension {
+    static let shared = MobileDismissSuspension()
+    var isSuspended = false
+}
 
 enum MobileDismissPolicy {
     static func shouldDismiss(x: CGFloat, y: CGFloat, projectedY: CGFloat) -> Bool {
@@ -21,8 +32,8 @@ struct MobileDismissGesture: ViewModifier {
     let onDismiss: () -> Void
 
     func body(content: Content) -> some View {
-        // A locked screen can't be pulled closed.
-        let enabled = self.enabled && !MobileScreenLock.shared.isLocked
+        // A locked screen or an open scrollable popover/drawer can't be pulled closed.
+        let enabled = self.enabled && !MobileScreenLock.shared.isLocked && !MobileDismissSuspension.shared.isSuspended
         return content
             .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { height = $0 }
             .offset(y: reduceMotion ? 0 : (completing ? exitOffset : drag))
