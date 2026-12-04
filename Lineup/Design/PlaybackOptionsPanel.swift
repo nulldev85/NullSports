@@ -236,7 +236,7 @@ struct PlaybackOptionsPanel: View {
 
     #if os(tvOS)
     private func handleRemoteMove(_ direction: MoveCommandDirection) -> Bool {
-        let activeRows = rows(tab).filter { $0.action != nil }
+        let navigableRows = rows(tab)
         switch focus {
         case .tab(let currentTab)?:
             guard let idx = tabs.firstIndex(of: currentTab) else { return false }
@@ -249,7 +249,7 @@ struct PlaybackOptionsPanel: View {
                 else { focus = .close }
                 return true
             case .down:
-                if let first = activeRows.first { focus = .row(first.id) }
+                if let first = navigableRows.first { focus = .row(first.id) }
                 return true
             default:
                 return true
@@ -260,13 +260,13 @@ struct PlaybackOptionsPanel: View {
                 if let last = tabs.last { focus = .tab(last) }
                 return true
             case .down:
-                if let first = activeRows.first { focus = .row(first.id) }
+                if let first = navigableRows.first { focus = .row(first.id) }
                 return true
             default:
                 return true
             }
         case .row(let id)?:
-            let ids = activeRows.map(\.id)
+            let ids = navigableRows.map(\.id)
             let idx = ids.firstIndex(of: id) ?? 0
             switch direction {
             case .up:
@@ -441,7 +441,7 @@ struct PlaybackOptionsPanel: View {
         #if os(iOS)
         verticalSizeClass == .compact ? 176 : 218
         #else
-        460
+        560
         #endif
     }
 
@@ -603,17 +603,22 @@ struct PlaybackOptionsPanel: View {
         #endif
         let tileShape = RoundedRectangle(cornerRadius: tileRadius, style: .continuous)
         let statusTint = Self.statusColor(for: row)
-        return VStack(alignment: .leading, spacing: 8) {
+        #if os(tvOS)
+        let isFocused = focus == .row(row.id)
+        #else
+        let isFocused = false
+        #endif
+        let tile = VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
                 if let symbol = row.symbol ?? Self.defaultStatSymbol(for: row.title) {
                     Image(systemName: symbol)
                         .font(.system(size: iconSize, weight: .semibold, design: .rounded))
-                        .foregroundStyle(statusTint ?? Color.white.opacity(0.48))
+                        .foregroundStyle(statusTint ?? Color.white.opacity(isFocused ? 0.78 : 0.48))
                 }
                 Text(row.title.uppercased())
                     .font(.inter(statLabelSize, .bold))
                     .tracking(0.8)
-                    .foregroundStyle(Color.white.opacity(0.50))
+                    .foregroundStyle(Color.white.opacity(isFocused ? 0.76 : 0.50))
                     .lineLimit(1)
             }
             HStack(spacing: 9) {
@@ -637,8 +642,19 @@ struct PlaybackOptionsPanel: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, hPad)
         .padding(.vertical, vPad)
-        .background(Color.white.opacity(0.06), in: tileShape)
-        .overlay(tileShape.strokeBorder(Color.white.opacity(0.09), lineWidth: 1))
+        .background(Color.white.opacity(isFocused ? 0.14 : 0.06), in: tileShape)
+        .overlay(tileShape.strokeBorder(Color.white.opacity(isFocused ? 0.42 : 0.09), lineWidth: isFocused ? 1.5 : 1))
+        #if os(tvOS)
+        return Button(action: {}) {
+            tile
+                .scaleEffect(isFocused ? 1.02 : 1)
+                .animation(.spring(response: 0.16, dampingFraction: 0.8), value: isFocused)
+        }
+        .lineupFlatButton()
+        .focused($focus, equals: .row(row.id))
+        #else
+        return tile
+        #endif
     }
 
     private static func statusColor(for row: PlaybackOptionRow) -> Color? {
@@ -668,7 +684,7 @@ struct PlaybackOptionsPanel: View {
     private func optionGroups(_ entries: [PlaybackOptionRow]) -> some View {
         let groups = Self.group(entries)
         #if os(tvOS)
-        let firstActions = Array(entries.lazy.filter { $0.action != nil }.prefix(2).map(\.id))
+        let firstActions = Array(entries.prefix(2).map(\.id))
         let groupSpacing: CGFloat = 20
         let outerPadding: CGFloat = 24
         #else
@@ -725,25 +741,21 @@ struct PlaybackOptionsPanel: View {
     #if os(tvOS)
     @ViewBuilder
     private func rowView(_ row: PlaybackOptionRow, firstActions: [String]) -> some View {
-        if let action = row.action {
-            let isFocused = focus == .row(row.id)
-            let control = Button(action: action) {
-                rowLabel(row, focused: isFocused)
-            }
-            .lineupFlatButton()
-            .accessibilityAddTraits(row.selected ? [.isSelected] : [])
-            let focusedControl = control.focused($focus, equals: .row(row.id))
-            if row.id == firstActions.first {
-                focusedControl.onMoveCommand { direction in
-                    // A full-width row is geometrically closer to the trailing tabs.
-                    if direction == .up { focus = .tab(tab) }
-                    if direction == .down, let next = firstActions.dropFirst().first { focus = .row(next) }
-                }
-            } else {
-                focusedControl
+        let isFocused = focus == .row(row.id)
+        let control = Button(action: row.action ?? {}) {
+            rowLabel(row, focused: isFocused)
+        }
+        .lineupFlatButton()
+        .accessibilityAddTraits(row.selected ? [.isSelected] : [])
+        let focusedControl = control.focused($focus, equals: .row(row.id))
+        if row.id == firstActions.first {
+            focusedControl.onMoveCommand { direction in
+                // A full-width row is geometrically closer to the trailing tabs.
+                if direction == .up { focus = .tab(tab) }
+                if direction == .down, let next = firstActions.dropFirst().first { focus = .row(next) }
             }
         } else {
-            rowLabel(row, focused: false)
+            focusedControl
         }
     }
     #else
@@ -785,11 +797,24 @@ struct PlaybackOptionsPanel: View {
                 #else
                 .font(.inter(.subheadline, .regular))
                 #endif
-                .foregroundStyle(Color.white.opacity(0.82))
+                .foregroundStyle(Color.white.opacity(focused ? 0.96 : 0.82))
                 .lineSpacing(4)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, hPad)
                 .padding(.vertical, vPad)
+                #if os(tvOS)
+                .background {
+                    if focused {
+                        let highlightShape = RoundedRectangle(cornerRadius: cardRadius - 4, style: .continuous)
+                        highlightShape
+                            .fill(Color.white.opacity(0.12))
+                            .overlay(highlightShape.strokeBorder(Color.white.opacity(0.36), lineWidth: 1.5))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 3)
+                    }
+                }
+                .animation(.spring(response: 0.16, dampingFraction: 0.8), value: focused)
+                #endif
         } else {
             let isToggle = row.style == .toggle || (row.action != nil && (row.detail == "On" || row.detail == "Off"))
             HStack(spacing: 14) {

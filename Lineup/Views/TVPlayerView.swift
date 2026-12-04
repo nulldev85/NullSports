@@ -764,8 +764,9 @@ struct PlayerView: View {
                 PlaybackOptionsPanel(tabs: PlaybackOptionsTab.allCases.filter { $0 != .chapters || !chapters.isEmpty },
                                      close: closePlaybackOptions, rows: playbackOptionRows)
                     .frame(maxWidth: 1280)
-                    .padding(.horizontal, 72).padding(.top, 36)
+                    .padding(.horizontal, 72).padding(.top, 28)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                    .ignoresSafeArea(edges: .top)
                     .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .top)))
             }
             if statsShown, let statsGame {
