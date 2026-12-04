@@ -397,6 +397,7 @@ struct MobileGuideView: View {
                             } : nil,
                             nextProgram: upcomingProgram,
                             embedsProviderInMetadata: true)
+                            .environment(library)
                             .frame(height: fillsScreen ? fullHeight : videoHeight + providerHeight + metadataHeight + timelineHeight, alignment: .top)
                             .background(LineupStyle.background)
                     }
