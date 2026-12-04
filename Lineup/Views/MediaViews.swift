@@ -291,8 +291,6 @@ struct MediaServersView: View {
     private var librarySwitcherPill: some View {
         let server = serverLibraryProfile
         let title = server?.name ?? "Lineup"
-        let tintColors = server.map { Self.libraryRowColors(for: $0.brand) }
-            ?? Self.lineupBrandColors
         return Button {
             setOptions(!optionsOpen)
         } label: {
@@ -308,26 +306,21 @@ struct MediaServersView: View {
                         .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
                 }
                 Text(title)
-                    .font(.inter(12.5, .bold))
-                    .foregroundStyle(.white)
+                    .font(server?.brand.wordmarkFont(size: 13) ?? .inter(13, .bold))
+                    .tracking(server?.brand.wordmarkTracking ?? -0.2)
+                    .foregroundStyle(LineupStyle.mediaText)
                     .lineLimit(1)
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 10, weight: .heavy, design: .rounded))
-                    .foregroundStyle(Color.white.opacity(0.74))
-                    .rotationEffect(.degrees(optionsOpen ? 180 : 0))
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: 9, weight: .bold, design: .rounded))
+                    .foregroundStyle(LineupStyle.mediaText.opacity(0.74))
             }
-            .padding(.horizontal, 11).frame(height: 36)
+            .padding(.horizontal, 12).frame(height: 36)
             .background {
-                ZStack {
-                    Capsule().fill(.ultraThinMaterial)
-                    Capsule().fill(Color.black.opacity(0.46))
-                    Capsule().fill(
-                        LinearGradient(colors: tintColors.map { $0.opacity(0.24) },
-                                       startPoint: .leading, endPoint: .trailing)
-                    )
+                if optionsOpen {
+                    Capsule().fill(Color.white.opacity(0.16))
                 }
             }
-            .overlay(Capsule().strokeBorder(Color.white.opacity(0.20), lineWidth: 0.8))
+            .lineupPlayerControlGlass(Capsule())
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
@@ -349,12 +342,10 @@ struct MediaServersView: View {
     private var optionsSections: [MobileMenuSection] {
         let shown = serverLibraryProfile
         let lineup = MobileMenuItem("Lineup", imageName: "LineupBrandMark",
-                                    rowTintColors: Self.lineupBrandColors,
                                     id: "server-library-lineup",
                                     isSelected: shown == nil) { serverLibrary = "" }
         let servers = media.serverLibraryProfiles.map { server in
             MobileMenuItem(server.name, serverBrand: server.brand,
-                           rowTintColors: Self.libraryRowColors(for: server.brand),
                            id: "server-library-" + server.id.uuidString,
                            isSelected: shown?.id == server.id) { serverLibrary = server.id.uuidString }
         }

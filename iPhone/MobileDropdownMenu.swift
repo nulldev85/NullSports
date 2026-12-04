@@ -97,7 +97,7 @@ struct MobileDropdownPanel: View {
     private var shownSections: [MobileMenuSection] { opened?.children ?? sections }
 
     var body: some View {
-        let shape = LineupPanelStyle.shape
+        let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
         let list = shownSections
         let rows = list.reduce(0) { $0 + $1.items.count }
         let content = CGFloat(rows) * Self.rowHeight
@@ -105,23 +105,23 @@ struct MobileDropdownPanel: View {
             + CGFloat(list.filter { $0.title != nil }.count) * 23
         VStack(spacing: 0) {
             header
-                .padding(.horizontal, LineupPanelStyle.inset)
+                .padding(.horizontal, 18)
                 .frame(height: Self.headerHeight - 1)
-            Rectangle().fill(LineupPresentationStyle.divider).frame(height: 1)
-                .padding(.horizontal, LineupPanelStyle.inset)
+            Rectangle().fill(Color.white.opacity(0.14)).frame(height: 1)
+                .padding(.horizontal, 16)
             ScrollView {
                 VStack(spacing: 0) {
                     ForEach(Array(list.enumerated()), id: \.element.id) { index, section in
                         if index > 0 {
-                            Rectangle().fill(LineupPresentationStyle.divider).frame(height: 1)
-                                .padding(.horizontal, 12).padding(.vertical, 4)
+                            Rectangle().fill(Color.white.opacity(0.14)).frame(height: 1)
+                                .padding(.horizontal, 16).padding(.vertical, 4)
                         }
                         VStack(alignment: .leading, spacing: 0) {
                             if let title = section.title {
                                 Text(title)
                                     .font(.inter(12, .semibold))
                                     .foregroundStyle(LineupPresentationStyle.secondary)
-                                    .padding(.horizontal, 10)
+                                    .padding(.horizontal, 14)
                                     .padding(.top, 2)
                                     .padding(.bottom, 4)
                             }
@@ -133,7 +133,7 @@ struct MobileDropdownPanel: View {
                         }
                     }
                 }
-                .padding(Self.inset)
+                .padding(.vertical, Self.inset)
                 // A list gone into starts at its top, not where its parent
                 // was scrolled to.
                 .id(openedID ?? "")
@@ -142,8 +142,10 @@ struct MobileDropdownPanel: View {
             .scrollIndicators(.hidden)
             .frame(height: min(content, max(Self.rowHeight * 2, maxHeight - Self.headerHeight)))
         }
-        .mobileMenuSurface(shape)
-        .lineupPresentation()
+        .lineupPlayerPanelGlass(shape)
+        .shadow(color: .black.opacity(0.38), radius: 22, y: 12)
+        .environment(\.colorScheme, .dark)
+        .foregroundStyle(LineupStyle.mediaText)
         .onAppear {
             withAnimation(reduceMotion ? .easeOut(duration: 0.15)
                           : .spring(response: 0.32, dampingFraction: 0.88)) { shown = true }
@@ -211,73 +213,66 @@ struct MobileMenuRow: View {
     }
 
     private var label: some View {
-        let rowShape = RoundedRectangle(cornerRadius: 16, style: .continuous).inset(by: 2)
-        return HStack(spacing: 12) {
+        HStack(spacing: 14) {
             if let brand = item.serverBrand {
                 MediaServerLogo(brand: brand)
-                    .frame(width: 26, height: 26)
-                    .frame(width: 30, height: 30)
+                    .frame(width: 24, height: 24)
+                    .frame(width: 28, height: 28)
                     .accessibilityHidden(true)
             } else if let imageName = item.imageName {
                 Image(imageName).renderingMode(.original).resizable().scaledToFit()
-                    .frame(width: 26, height: 26)
-                    .frame(width: 30, height: 30)
+                    .frame(width: 24, height: 24)
+                    .frame(width: 28, height: 28)
                     .accessibilityHidden(true)
             } else if let symbol = item.symbol {
-                LineupIconTile(symbol: symbol, size: 28)
+                Image(systemName: symbol)
+                    .font(.system(size: 16, weight: .semibold, design: .rounded))
+                    .foregroundStyle(item.isDestructive ? LineupPresentationStyle.destructive : LineupStyle.mediaText.opacity(0.84))
+                    .frame(width: 28, height: 28)
+                    .accessibilityHidden(true)
             }
-            (item.namesEngine ? PlaybackEngineMark.text(item.title, pointSize: 16) : Text(item.title))
-                .font(.inter(16, .bold))
-                .foregroundStyle(item.isDestructive ? LineupPresentationStyle.destructive : LineupPresentationStyle.text)
-                .lineLimit(2)
-                .multilineTextAlignment(.leading)
-                .minimumScaleFactor(0.85)
+            Group {
+                if item.namesEngine {
+                    PlaybackEngineMark.text(item.title, pointSize: 16)
+                } else if let brand = item.serverBrand {
+                    Text(item.title)
+                        .font(brand.wordmarkFont(size: 16.5))
+                        .tracking(brand.wordmarkTracking)
+                } else {
+                    Text(item.title)
+                        .font(.inter(16, item.isSelected ? .bold : .semibold))
+                }
+            }
+            .foregroundStyle(item.isDestructive ? LineupPresentationStyle.destructive : LineupStyle.mediaText)
+            .lineLimit(2)
+            .multilineTextAlignment(.leading)
+            .minimumScaleFactor(0.85)
             Spacer(minLength: 8)
             if let badge = item.badge {
                 Text(badge)
                     .font(.inter(11, .semibold))
                     .foregroundStyle(presentationTint ?? LineupStyle.highlight)
                     .padding(.horizontal, 7).padding(.vertical, 3)
-                    .background(MobileMenuGlass.well, in: Capsule())
+                    .background(Color.white.opacity(0.10), in: Capsule())
             }
             if item.isSelected {
                 Image(systemName: "checkmark")
-                    .font(.system(size: 13, weight: .heavy, design: .rounded))
-                    .foregroundStyle(item.rowTintColors?.first ?? presentationTint ?? LineupStyle.highlight)
+                    .font(.system(size: 14, weight: .bold, design: .rounded))
+                    .foregroundStyle(LineupStyle.mediaText)
             }
             if item.children != nil {
                 Image(systemName: "chevron.right")
                     .font(.system(size: 13, weight: .bold, design: .rounded))
-                    .foregroundStyle(LineupPresentationStyle.secondary)
+                    .foregroundStyle(LineupStyle.mediaText.opacity(0.55))
             }
         }
-        .padding(.horizontal, 10).padding(.vertical, 6)
+        .padding(.horizontal, 18).padding(.vertical, 8)
         .frame(minHeight: MobileDropdownPanel.rowHeight)
         .background {
-            if let tintColors = item.rowTintColors, !tintColors.isEmpty {
-                let stops = tintColors.count == 1 ? tintColors + tintColors : tintColors
-                let strength = item.isSelected ? 0.44 : 0.30
-                ZStack {
-                    rowShape.fill(Color(red: 0.08, green: 0.085, blue: 0.10).opacity(0.92))
-                    rowShape.fill(LinearGradient(colors: stops.map { $0.opacity(strength) },
-                                                 startPoint: .leading, endPoint: .trailing))
-                }
-            } else {
-                rowShape.fill(item.isSelected
-                              ? LineupPresentationStyle.selection(presentationTint ?? LineupStyle.highlight)
-                              : MobileMenuGlass.well)
-            }
-        }
-        .overlay {
-            if let tintColors = item.rowTintColors, !tintColors.isEmpty {
-                let stops = tintColors.count == 1 ? tintColors + tintColors : tintColors
-                rowShape.strokeBorder(
-                    LinearGradient(colors: stops.map { $0.opacity(item.isSelected ? 0.55 : 0.24) },
-                                   startPoint: .leading, endPoint: .trailing),
-                    lineWidth: item.isSelected ? 1.2 : 1
-                )
-            } else {
-                rowShape.strokeBorder(MobileMenuGlass.wellEdge, lineWidth: 1)
+            if item.isSelected {
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(Color.white.opacity(0.08))
+                    .padding(.horizontal, 8)
             }
         }
         .contentShape(Rectangle())

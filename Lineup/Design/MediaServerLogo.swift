@@ -191,3 +191,25 @@ struct MediaServerLogoTile: View {
                     in: RoundedRectangle(cornerRadius: size * 0.26, style: .continuous))
     }
 }
+
+extension MediaServerBrand {
+    /// Official-style wordmark typography paired beside each server's logo.
+    func wordmarkFont(size: CGFloat) -> Font {
+        switch self {
+        case .jellyfin:
+            return .system(size: size, weight: .semibold, design: .rounded)
+        case .emby:
+            return .system(size: size, weight: .medium, design: .default)
+        case .silo:
+            return .inter(size, .heavy)
+        }
+    }
+
+    var wordmarkTracking: CGFloat {
+        switch self {
+        case .jellyfin: 0.1
+        case .emby: 0.25
+        case .silo: -0.4
+        }
+    }
+}

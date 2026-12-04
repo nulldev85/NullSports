@@ -69,17 +69,16 @@ private struct MobileServerLibraryContent: View {
     /// its teams' colours, rather than painted on anything.
     private var accent: Color { LineupPanelStyle.quiet }
 
-    /// What is chosen: the server's colours rich across a dark card.
+    /// Unified tinted-plate chosen fill matching the rest of Lineup.
     private func chosenFill<S: Shape>(_ shape: S) -> some View {
         ZStack {
-            shape.fill(Color(red: 0.10, green: 0.105, blue: 0.13))
-            shape.fill(LinearGradient(colors: brand.cardTints.map { $0.opacity(0.32) },
-                                      startPoint: .leading, endPoint: .trailing))
+            shape.fill(Color(red: 0.095, green: 0.10, blue: 0.12))
+            shape.fill(LineupStyle.highlight.opacity(0.18))
         }
     }
 
     private var brandStroke: Color {
-        (brand.cardTints.first ?? LineupStyle.highlight).opacity(0.46)
+        LineupStyle.highlight.opacity(0.60)
     }
 
     /// Three across on a phone held upright, and as many more as fit on a
