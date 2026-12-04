@@ -232,6 +232,74 @@ final class StreamingPosterCanvas: UIView {
         group.preferredFrameRateRange = Self.frameRate
         sheen.add(group, forKey: Self.sheenKey)
     }
+
+    /// Dissolves the outgoing artwork one tiny square box at a time in a
+    /// smooth diagonal + organic digital cascade, revealing the incoming
+    /// artwork seamlessly underneath on the GPU.
+    private func applyDigitalTileDissolve(to outgoing: CALayer, duration: Double, seed: Int) {
+        let size = outgoing.bounds.size
+        guard size.width >= 1, size.height >= 1 else { return }
+
+        let cols = 10
+        let tileW = size.width / CGFloat(cols)
+        let rows = max(1, Int((size.height / tileW).rounded()))
+        let tileH = size.height / CGFloat(rows)
+
+        let maskHost = CALayer()
+        maskHost.frame = outgoing.bounds
+
+        let tileDuration = min(duration * 0.28, 0.40)
+        let maxDelay = max(0, duration - tileDuration)
+        let reverse = !seed.isMultiple(of: 2)
+        let timing = CAMediaTimingFunction(name: .easeInEaseOut)
+        let black = UIColor.black.cgColor
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        outgoing.mask = maskHost
+        let baseTime = maskHost.convertTime(CACurrentMediaTime(), from: nil)
+
+        for r in 0..<rows {
+            let ny = Double(r) / Double(max(rows - 1, 1))
+            for c in 0..<cols {
+                let nx = Double(c) / Double(max(cols - 1, 1))
+                let diag = (nx + ny) * 0.5
+                let wave = reverse ? (1.0 - diag) : diag
+
+                let h = (UInt64(c + 1) &* 73856093)
+                    ^ (UInt64(r + 1) &* 19349663)
+                    ^ (UInt64(bitPattern: Int64(seed)) &+ 1) &* 83492791
+                let mixed = (h ^ (h >> 13)) &* 1274126177
+                let jitter = Double((mixed ^ (mixed >> 16)) & 0xFFFF) / 65535.0
+
+                let order = wave * 0.52 + jitter * 0.48
+                let delay = order * maxDelay
+
+                let tile = CALayer()
+                tile.backgroundColor = black
+                tile.frame = CGRect(
+                    x: CGFloat(c) * tileW - 0.25,
+                    y: CGFloat(r) * tileH - 0.25,
+                    width: tileW + 0.5,
+                    height: tileH + 0.5
+                )
+                tile.opacity = 1.0
+                maskHost.addSublayer(tile)
+
+                let anim = CABasicAnimation(keyPath: "opacity")
+                anim.fromValue = 1.0
+                anim.toValue = 0.0
+                anim.beginTime = baseTime + delay
+                anim.duration = tileDuration
+                anim.timingFunction = timing
+                anim.fillMode = .both
+                anim.isRemovedOnCompletion = false
+                anim.preferredFrameRateRange = Self.frameRate
+                tile.add(anim, forKey: "tile-fade")
+            }
+        }
+        CATransaction.commit()
+    }
     #endif
 
     // MARK: Pictures
@@ -256,7 +324,16 @@ final class StreamingPosterCanvas: UIView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         next.frame.addSublayer(next.art)
+        #if !os(tvOS)
+        let usesTileDissolve = previous != nil && fade > 0 && bounds.width >= 1 && bounds.height >= 1
+        if usesTileDissolve, let previous {
+            layer.insertSublayer(next.frame, below: previous.frame)
+        } else {
+            layer.addSublayer(next.frame)
+        }
+        #else
         layer.addSublayer(next.frame)
+        #endif
         size(next)
         startDrift(next, began: picture.began ?? CACurrentMediaTime())
         if fade > 0 {
@@ -269,21 +346,16 @@ final class StreamingPosterCanvas: UIView {
             fadeIn.preferredFrameRateRange = Self.frameRate
             next.frame.add(fadeIn, forKey: Self.fadeKey)
             #else
-            let curve = CAMediaTimingFunction(controlPoints: 0.22, 1.0, 0.36, 1.0)
-            let fadeIn = CABasicAnimation(keyPath: "opacity")
-            fadeIn.fromValue = 0
-            fadeIn.toValue = 1
-
-            let settleIn = CABasicAnimation(keyPath: "transform.scale")
-            settleIn.fromValue = previous == nil ? 1.03 : 1.06
-            settleIn.toValue = 1.0
-
-            let incoming = CAAnimationGroup()
-            incoming.animations = [fadeIn, settleIn]
-            incoming.duration = fade
-            incoming.timingFunction = curve
-            incoming.preferredFrameRateRange = Self.frameRate
-            next.frame.add(incoming, forKey: Self.fadeKey)
+            if !usesTileDissolve {
+                let curve = CAMediaTimingFunction(controlPoints: 0.22, 1.0, 0.36, 1.0)
+                let fadeIn = CABasicAnimation(keyPath: "opacity")
+                fadeIn.fromValue = 0
+                fadeIn.toValue = 1
+                fadeIn.duration = fade
+                fadeIn.timingFunction = curve
+                fadeIn.preferredFrameRateRange = Self.frameRate
+                next.frame.add(fadeIn, forKey: Self.fadeKey)
+            }
             #endif
         }
         CATransaction.commit()
@@ -305,23 +377,25 @@ final class StreamingPosterCanvas: UIView {
         }
         let old = previous.frame
         #if !os(tvOS)
-        let recede = CABasicAnimation(keyPath: "transform.scale")
-        recede.fromValue = 1.0
-        recede.toValue = 0.96
-        let fadeOut = CABasicAnimation(keyPath: "opacity")
-        fadeOut.fromValue = 1.0
-        fadeOut.toValue = 0.0
-        let outgoing = CAAnimationGroup()
-        outgoing.animations = [recede, fadeOut]
-        outgoing.duration = fade
-        outgoing.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-        outgoing.fillMode = .forwards
-        outgoing.isRemovedOnCompletion = false
-        outgoing.preferredFrameRateRange = Self.frameRate
-        old.add(outgoing, forKey: Self.fadeKey)
+        if usesTileDissolve {
+            applyDigitalTileDissolve(to: old, duration: fade, seed: picture.index)
+        } else {
+            let fadeOut = CABasicAnimation(keyPath: "opacity")
+            fadeOut.fromValue = 1.0
+            fadeOut.toValue = 0.0
+            fadeOut.duration = fade
+            fadeOut.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            fadeOut.fillMode = .forwards
+            fadeOut.isRemovedOnCompletion = false
+            fadeOut.preferredFrameRateRange = Self.frameRate
+            old.add(fadeOut, forKey: Self.fadeKey)
+        }
+        let cleanupDelay = fade + 0.08
+        #else
+        let cleanupDelay = fade
         #endif
         leaving.append(old)
-        DispatchQueue.main.asyncAfter(deadline: .now() + fade) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + cleanupDelay) { [weak self] in
             guard let self, let index = self.leaving.firstIndex(where: { $0 === old }) else { return }
             old.removeFromSuperlayer()
             self.leaving.remove(at: index)
