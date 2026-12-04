@@ -114,8 +114,12 @@ struct TVServerLibraryScreen: View {
             let silo = media.siloPagesModel(for: profile)
             TVServerLibraryContent(model: model, silo: silo)
                 .id(profile.id)
-                .task { await model.start() }
-                .task { await silo?.refresh() }
+                .task(id: profile.id) {
+                    await withTaskGroup(of: Void.self) { group in
+                        group.addTask { await model.start() }
+                        if let silo { group.addTask { await silo.refresh() } }
+                    }
+                }
         } else {
             VStack(spacing: 0) {
                 TVServerLibrarySwitcher()
@@ -339,12 +343,16 @@ private struct TVServerLibraryContent: View {
 
     @ViewBuilder
     private var recommended: some View {
-        switch model.homePhase {
-        case .failed(let message): failure(message)
-        case .loaded where model.home.rows.isEmpty: empty("Nothing to recommend here yet.")
-        case .loaded:
-            ForEach(model.home.rows) { row in rowView(row) }
-        default: loading
+        if case .failed(let message) = model.librariesPhase {
+            failure(message)
+        } else {
+            switch model.homePhase {
+            case .failed(let message): failure(message)
+            case .loaded where model.home.rows.isEmpty: empty("Nothing to recommend here yet.")
+            case .loaded:
+                ForEach(model.home.rows) { row in rowView(row) }
+            default: loading
+            }
         }
     }
 
