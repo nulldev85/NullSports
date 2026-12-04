@@ -503,7 +503,7 @@ struct MediaSourcePicker: View {
             return line.isEmpty ? nil : line
         }
         let art = media.backdropURL(for: item)?.absoluteString ?? media.imageURL(for: item)?.absoluteString
-        let logo = media.series(of: item) ?? item
+        let logo = media.displayItem(media.series(of: item) ?? item)
         if let series = item.seriesName, !series.isEmpty {
             return TVPlayerSynopsis(
                 title: series,
@@ -605,7 +605,7 @@ struct MediaSourcePicker: View {
                              sourceQuality: source.quality,
                              sourceChapters: source.chapters,
                              synopsis: playerSynopsis,
-                             titleLogoItem: media.series(of: item) ?? item,
+                             titleLogoItem: media.displayItem(media.series(of: item) ?? item),
                              segmentsLookup: ["Episode", "Movie"].contains(item.type) ? {
                                  await media.playbackSegments(for: trackedItem)
                              } : nil,

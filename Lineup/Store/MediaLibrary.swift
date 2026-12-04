@@ -1548,7 +1548,7 @@ final class MediaLibrary {
     }
 
     func tmdbTitleLogo(for item: MediaItem) async -> URL? {
-        await metadataResolver.titleLogo(for: item)
+        await metadataResolver.titleLogo(for: displayItem(item))
     }
 
     /// The title's key art without words, for the iPhone Library's hero.
@@ -2795,9 +2795,11 @@ final class MediaLibrary {
             if ids.count == 1 { identified = ids.first }
         }
         guard let seriesID = identified, !seriesID.isEmpty else { return nil }
-        return MediaItem(id: seriesID, name: episode.seriesName ?? episode.name, type: "Series", overview: nil,
-                         productionYear: nil, primaryImageAspectRatio: nil, childCount: nil,
-                         serverID: serverID(of: episode))
+        let base = MediaItem(id: seriesID, name: episode.seriesName ?? episode.name, type: "Series", overview: nil,
+                             productionYear: episode.productionYear, primaryImageAspectRatio: nil, childCount: nil,
+                             providerIDs: episode.providerIDs, logoArtworkURL: episode.logoArtworkURL,
+                             serverID: serverID(of: episode))
+        return displayItem(base)
     }
 
     /// The show's saved position also remains available when its Continue
