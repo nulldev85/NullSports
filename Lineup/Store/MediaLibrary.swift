@@ -4156,7 +4156,9 @@ final class MediaLibrary {
         guard let profile = profile(for: item) else { return nil }
         if item.type == "Episode" {
             guard let series = series(of: item) else { return nil }
-            guard item.seriesThumbImageTag != nil || seriesLandscapes[series.libraryKey] == true else { return nil }
+            guard item.seriesThumbImageTag != nil
+                || series.imageTags?["Thumb"] != nil
+                || seriesLandscapes[series.libraryKey] == true else { return nil }
             return try? client(for: profile).artworkURL(for: series, type: "thumb", maxWidth: width)
         }
         guard item.imageTags?["Thumb"] != nil else { return nil }
@@ -4175,19 +4177,32 @@ final class MediaLibrary {
     func knowsLandscape(for episode: MediaItem) -> Bool {
         let episode = displayItem(episode)
         guard episode.type == "Episode", episode.seriesThumbImageTag == nil,
+              profile(for: episode) != nil,
               let series = series(of: episode) else { return true }
+        if series.imageTags?["Thumb"] != nil { return true }
         return seriesLandscapes[series.libraryKey] != nil
     }
 
     func resolveLandscape(for episode: MediaItem) async {
         let episode = displayItem(episode)
         guard episode.type == "Episode", episode.seriesThumbImageTag == nil,
+              profile(for: episode) != nil,
               let series = series(of: episode) else { return }
+        if series.imageTags?["Thumb"] != nil {
+            seriesLandscapes[series.libraryKey] = true
+            return
+        }
         let key = series.libraryKey
         guard seriesLandscapes[key] == nil, seriesLandscapeLookups.insert(key).inserted else { return }
-        defer { seriesLandscapeLookups.remove(key) }
-        let whole = try? await details(of: series)
-        seriesLandscapes[key] = whole?.imageTags?["Thumb"] != nil
+        // Run detached from SwiftUI's view `.task` lifecycle so scrolling away
+        // from a Continue Watching / Up Next card on tvOS never cancels the
+        // lookup mid-flight and leaves the card blank.
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { self.seriesLandscapeLookups.remove(key) }
+            let whole = try? await self.details(of: series)
+            self.seriesLandscapes[key] = whole?.imageTags?["Thumb"] != nil
+        }
     }
 
     func logoURL(for item: MediaItem, width: Int = 800) -> URL? {
