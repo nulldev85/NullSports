@@ -126,7 +126,8 @@ public final class MPVPlaybackSession {
         core.setString("video-aspect-override", aspectOverride ?? "-1")
     }
     public func setAudioDelay(_ seconds: Double) { core.setNumber("audio-delay", seconds) }
-    public func setSubtitlesAtTop(_ top: Bool) { core.setNumber("sub-pos", top ? 5 : 100) }
+    public func setSubtitlesAtTop(_ top: Bool) { core.setNumber("sub-pos", top ? 5 : 92) }
+    public func setUserAgent(_ userAgent: String?) { core.setUserAgent(userAgent) }
 
     public func play() { core.setFlag("pause", false) }
     public func pause() { core.setFlag("pause", true) }
@@ -150,7 +151,19 @@ public final class MPVPlaybackSession {
         core.addSubtitle(url: url, title: title, language: language)
     }
     public func configureSubtitles(scale: Double, background: Bool, delay: Double, language: String = "") {
-        core.configureSubtitles(scale: scale, background: background, delay: delay, language: language)
+        core.configureSubtitles(scale: scale, font: "default", color: "white",
+                                backgroundStyle: background ? "semiTransparent" : "none",
+                                edge: "outline", bold: false, position: "bottom",
+                                customStyle: false, delay: delay, language: language)
+    }
+    public func configureSubtitles(scale: Double, font: String, color: String,
+                                   backgroundStyle: String, edge: String, bold: Bool,
+                                   position: String, customStyle: Bool,
+                                   delay: Double, language: String = "") {
+        core.configureSubtitles(scale: scale, font: font, color: color,
+                                backgroundStyle: backgroundStyle, edge: edge,
+                                bold: bold, position: position, customStyle: customStyle,
+                                delay: delay, language: language)
     }
 
     public static func openSourceNotices() -> String {
@@ -320,6 +333,14 @@ private final class MPVPlaybackCore: @unchecked Sendable {
         }
     }
 
+    func setUserAgent(_ userAgent: String?) {
+        let trimmed = userAgent?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        queue.async { [weak self] in
+            guard let self, let context = self.context else { return }
+            _ = mpv_set_property_string(context, "user-agent", trimmed.isEmpty ? "libmpv" : trimmed)
+        }
+    }
+
     func play() { setFlag("pause", false) }
     func pause() { setFlag("pause", true) }
     func stop() {
@@ -379,12 +400,58 @@ private final class MPVPlaybackCore: @unchecked Sendable {
             self.resetTrackCache()
         }
     }
-    func configureSubtitles(scale: Double, background: Bool, delay: Double, language: String) {
+    func configureSubtitles(scale: Double, font: String, color: String,
+                            backgroundStyle: String, edge: String, bold: Bool,
+                            position: String, customStyle: Bool,
+                            delay: Double, language: String) {
         queue.async { [weak self] in
             guard let self, let context = self.context else { return }
             let fontSize = min(max(55 * scale, 20), 100)
             self.command(context, ["set", "sub-font-size", String(format: "%.1f", fontSize)])
-            self.command(context, ["set", "sub-back-color", background ? "#80000000" : "#00000000"])
+            let hexColor: String
+            switch color {
+            case "yellow": hexColor = "#FFE640"
+            case "cyan": hexColor = "#40EBFF"
+            case "green": hexColor = "#59F573"
+            default: hexColor = "#FFFFFF"
+            }
+            self.command(context, ["set", "sub-color", hexColor])
+            let backColor: String
+            switch backgroundStyle {
+            case "solid": backColor = "#FF000000"
+            case "semiTransparent": backColor = "#A6000000"
+            default: backColor = "#00000000"
+            }
+            self.command(context, ["set", "sub-back-color", backColor])
+            let fontName: String
+            switch font {
+            case "rounded": fontName = "SF Pro Rounded"
+            case "serif": fontName = "Georgia"
+            case "monospaced": fontName = "Menlo"
+            default: fontName = "Helvetica Neue"
+            }
+            self.command(context, ["set", "sub-font", fontName])
+            self.command(context, ["set", "sub-bold", bold ? "yes" : "no"])
+            switch edge {
+            case "none":
+                self.command(context, ["set", "sub-border-size", "0"])
+                self.command(context, ["set", "sub-shadow-offset", "0"])
+            case "shadow":
+                self.command(context, ["set", "sub-border-size", "0"])
+                self.command(context, ["set", "sub-shadow-offset", "2.5"])
+                self.command(context, ["set", "sub-shadow-color", "#CC000000"])
+            default:
+                self.command(context, ["set", "sub-border-size", "3.0"])
+                self.command(context, ["set", "sub-shadow-offset", "0"])
+            }
+            let pos: String
+            switch position {
+            case "top": pos = "5"
+            case "lower": pos = "100"
+            default: pos = "92"
+            }
+            self.command(context, ["set", "sub-pos", pos])
+            self.command(context, ["set", "sub-ass-override", customStyle ? "force" : "yes"])
             self.command(context, ["set", "sub-delay", String(format: "%.3f", locale: Locale(identifier: "en_US_POSIX"), delay)])
             if !language.isEmpty { self.command(context, ["set", "slang", language]) }
         }

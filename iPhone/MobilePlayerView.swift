@@ -78,6 +78,7 @@ struct MobilePlayerView: View {
     @State private var showingSubtitleSettings = false
     @State private var onlineSubtitleSession = UUID()
     @State private var recentlySkipped: MobileSkipAction?
+    @AppStorage(PlaybackSettingsStore.autoSkipKey) private var autoSkip = false
 
     var body: some View {
         ZStack {
@@ -255,7 +256,12 @@ struct MobilePlayerView: View {
             controller.shutdown()
             hideControlsTask?.cancel()
         }
-        .onChange(of: controller.progress) { _, _ in reportProgress() }
+        .onChange(of: controller.progress) { _, _ in
+            reportProgress()
+            if autoSkip, controller.isPlaying, let action = skipAction {
+                performSkip(action)
+            }
+        }
         // A title played to its end is saved as watched and the player closes.
         .onChange(of: controller.finished) { _, finished in
             guard finished else { return }

@@ -217,4 +217,8 @@ enum PlaybackSettingsStore {
             .trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? nil : trimmed
     }
+
+    static func liveStreamFormat(in defaults: UserDefaults = .standard) -> LiveStreamFormat {
+        defaults.string(forKey: liveStreamFormatKey).flatMap(LiveStreamFormat.init(rawValue:)) ?? .auto
+    }
 }

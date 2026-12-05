@@ -5,6 +5,49 @@ struct MobileSubtitleSettingsSheet: View {
     @ObservedObject var controller: MobilePlaybackController
     @State private var choosingLanguage = false
     @State private var choosingSize = false
+    @AppStorage(PlaybackSettingsStore.subtitleStyleModeKey) private var styleModeRaw = PlaybackSettingsStore.SubtitleStyleMode.system.rawValue
+    @AppStorage(PlaybackSettingsStore.subtitleFontKey) private var fontRaw = PlaybackSettingsStore.SubtitleFont.default.rawValue
+    @AppStorage(PlaybackSettingsStore.subtitleTextColorKey) private var colorRaw = PlaybackSettingsStore.SubtitleColor.white.rawValue
+    @AppStorage(PlaybackSettingsStore.subtitleBackgroundStyleKey) private var backgroundRaw = PlaybackSettingsStore.SubtitleBackground.semiTransparent.rawValue
+    @AppStorage(PlaybackSettingsStore.subtitleEdgeKey) private var edgeRaw = PlaybackSettingsStore.SubtitleEdge.shadow.rawValue
+    @AppStorage(PlaybackSettingsStore.subtitleBoldKey) private var subtitleBold = false
+
+    private var isCustomStyle: Bool {
+        PlaybackSettingsStore.SubtitleStyleMode(rawValue: styleModeRaw) == .custom
+    }
+
+    private var previewFont: Font {
+        let size = 18 * controller.subtitlePreferences.scale
+        let weight: Font.Weight = (isCustomStyle && subtitleBold) ? .bold : .semibold
+        guard isCustomStyle else { return .system(size: size, weight: weight) }
+        switch PlaybackSettingsStore.SubtitleFont(rawValue: fontRaw) ?? .default {
+        case .default: return .system(size: size, weight: weight)
+        case .rounded: return .system(size: size, weight: weight, design: .rounded)
+        case .serif: return .system(size: size, weight: weight, design: .serif)
+        case .monospaced: return .system(size: size, weight: weight, design: .monospaced)
+        }
+    }
+
+    private var previewColor: Color {
+        guard isCustomStyle else { return .white }
+        switch PlaybackSettingsStore.SubtitleColor(rawValue: colorRaw) ?? .white {
+        case .white: return .white
+        case .yellow: return Color(red: 1.0, green: 0.90, blue: 0.25)
+        case .cyan: return Color(red: 0.25, green: 0.92, blue: 1.0)
+        case .green: return Color(red: 0.35, green: 0.96, blue: 0.45)
+        }
+    }
+
+    private var previewBackground: Color {
+        if isCustomStyle {
+            switch PlaybackSettingsStore.SubtitleBackground(rawValue: backgroundRaw) ?? .semiTransparent {
+            case .none: return .clear
+            case .semiTransparent: return Color.black.opacity(0.72)
+            case .solid: return .black
+            }
+        }
+        return controller.subtitlePreferences.background ? Color.black.opacity(0.8) : .clear
+    }
 
     var body: some View {
         VStack(spacing: 18) {
@@ -20,10 +63,11 @@ struct MobileSubtitleSettingsSheet: View {
             ScrollView {
                 VStack(spacing: 16) {
                     Text("This is how your subtitles will look.")
-                        .font(.system(size: 18 * controller.subtitlePreferences.scale, weight: .semibold))
-                        .multilineTextAlignment(.center).foregroundStyle(.white).padding(10)
-                        .background(controller.subtitlePreferences.background ? Color.black.opacity(0.8) : .clear,
-                                    in: RoundedRectangle(cornerRadius: 6))
+                        .font(previewFont)
+                        .multilineTextAlignment(.center).foregroundStyle(previewColor).padding(10)
+                        .shadow(color: (!isCustomStyle || edgeRaw != PlaybackSettingsStore.SubtitleEdge.none.rawValue) ? .black : .clear,
+                                radius: 2, y: 1.5)
+                        .background(previewBackground, in: RoundedRectangle(cornerRadius: 6))
                         .frame(maxWidth: .infinity, minHeight: 96)
                         .background(Color.black.opacity(0.25), in: RoundedRectangle(cornerRadius: 18))
                     VStack(spacing: 0) {
@@ -31,7 +75,14 @@ struct MobileSubtitleSettingsSheet: View {
                         Divider()
                         choice("Text Size", value: controller.subtitlePreferences.sizeName) { choosingSize = true }
                         Divider()
-                        Toggle("Text Background", isOn: Binding(get: { controller.subtitlePreferences.background }, set: { value in
+                        Toggle("Text Background", isOn: Binding(get: {
+                            isCustomStyle ? (backgroundRaw != PlaybackSettingsStore.SubtitleBackground.none.rawValue) : controller.subtitlePreferences.background
+                        }, set: { value in
+                            if isCustomStyle {
+                                backgroundRaw = value
+                                    ? PlaybackSettingsStore.SubtitleBackground.semiTransparent.rawValue
+                                    : PlaybackSettingsStore.SubtitleBackground.none.rawValue
+                            }
                             var preferences = controller.subtitlePreferences; preferences.background = value
                             controller.setSubtitlePreferences(preferences)
                         })).tint(LineupStyle.highlight).padding(14)

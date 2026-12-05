@@ -162,6 +162,9 @@ struct MediaSourcePicker: View {
         _originalItem = State(initialValue: item.withMetadata(nil))
         _startsOver = State(initialValue: startsOver)
         givenScope = scope
+        #if !os(tvOS)
+        _autoPicks = State(initialValue: UserDefaults.standard.bool(forKey: PlaybackSettingsStore.vodChooseAutomaticallyKey))
+        #endif
     }
     /// Set when the picker went straight to the only stream there was, so
     /// closing the player closes the picker too, rather than leaving a list

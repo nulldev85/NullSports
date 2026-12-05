@@ -901,7 +901,21 @@ final class MobilePlaybackController: ObservableObject {
         // recording itself is what is being opened, which says so afterwards.
         stopPlayback(releasingAudio: urls.isEmpty)
         presentation = MobilePlaybackPresentation()
-        preference = MobilePlaybackPreference.selected(in: defaults)
+        subtitlePreferences = MobileSubtitlePreferences(defaults: defaults)
+        let customSubMode = PlaybackSettingsStore.SubtitleStyleMode(
+            rawValue: defaults.string(forKey: PlaybackSettingsStore.subtitleStyleModeKey) ?? ""
+        ) == .custom
+        subtitlesAtTop = customSubMode && PlaybackSettingsStore.SubtitlePosition(
+            rawValue: defaults.string(forKey: PlaybackSettingsStore.subtitlePositionKey) ?? ""
+        ) == .top
+        switch PlaybackSettingsStore.preferredEngine(isLive: isLive, in: defaults) {
+        case .mpv:
+            preference = .mpv
+        case .aether:
+            preference = .aether
+        case .auto:
+            preference = MobilePlaybackPreference.selected(in: defaults)
+        }
         failedEngines.removeAll()
         sourceIsRecording = recording
         // A recording belongs to its channel. Another channel -- the viewer's
@@ -924,7 +938,22 @@ final class MobilePlaybackController: ObservableObject {
         retries.reset()
         // Keep a playback-confirmed live transport first. Fresh provider lists
         // still start HLS first, and Library ordering/PiP behavior is unchanged.
-        candidates = MobileEngineSelection.ordered(urls, live: isLive)
+        var ordered = MobileEngineSelection.ordered(urls, live: isLive)
+        if isLive && !recording {
+            switch PlaybackSettingsStore.liveStreamFormat(in: defaults) {
+            case .hls:
+                let hls = ordered.filter { $0.pathExtension.lowercased() == "m3u8" }
+                let rest = ordered.filter { $0.pathExtension.lowercased() != "m3u8" }
+                ordered = hls + rest
+            case .mpegts:
+                let ts = ordered.filter { $0.pathExtension.lowercased() != "m3u8" }
+                let hls = ordered.filter { $0.pathExtension.lowercased() == "m3u8" }
+                ordered = ts + hls
+            case .auto:
+                break
+            }
+        }
+        candidates = ordered
         guard let first = candidates.first else {
             openNext()
             return
@@ -1129,6 +1158,7 @@ final class MobilePlaybackController: ObservableObject {
             }
             Self.hasOpenedMPV = true
             #endif
+            session.setUserAgent(PlaybackSettingsStore.customUserAgent(in: defaults))
             session.load(url: url, startPosition: isLive ? nil : openingPlace,
                          isLive: isLive && !sourceIsRecording,
                          preferredSubtitleLanguage: preferredSubtitleLanguages.first,
@@ -1519,7 +1549,6 @@ final class MobilePlaybackController: ObservableObject {
     // MARK: - Subtitles
 
     func setSubtitlePreferences(_ value: MobileSubtitlePreferences) {
-        guard value != subtitlePreferences else { return }
         subtitlePreferences = value
         value.save(to: defaults)
         applySubtitleAppearance()
@@ -1543,14 +1572,65 @@ final class MobilePlaybackController: ObservableObject {
     }
 
     private func applySubtitleAppearance() {
+        let styleMode = PlaybackSettingsStore.SubtitleStyleMode(
+            rawValue: defaults.string(forKey: PlaybackSettingsStore.subtitleStyleModeKey) ?? ""
+        ) ?? .system
+        let isCustom = styleMode == .custom
+        let font = isCustom
+            ? (PlaybackSettingsStore.SubtitleFont(rawValue: defaults.string(forKey: PlaybackSettingsStore.subtitleFontKey) ?? "") ?? .default).rawValue
+            : "default"
+        let color = isCustom
+            ? (PlaybackSettingsStore.SubtitleColor(rawValue: defaults.string(forKey: PlaybackSettingsStore.subtitleTextColorKey) ?? "") ?? .white).rawValue
+            : "white"
+        let backgroundStyle: String
+        if isCustom {
+            backgroundStyle = (PlaybackSettingsStore.SubtitleBackground(
+                rawValue: defaults.string(forKey: PlaybackSettingsStore.subtitleBackgroundStyleKey) ?? ""
+            ) ?? .semiTransparent).rawValue
+        } else {
+            backgroundStyle = subtitlePreferences.background ? "semiTransparent" : "none"
+        }
+        let edge = isCustom
+            ? (PlaybackSettingsStore.SubtitleEdge(rawValue: defaults.string(forKey: PlaybackSettingsStore.subtitleEdgeKey) ?? "") ?? .shadow).rawValue
+            : "outline"
+        let bold = isCustom ? defaults.bool(forKey: PlaybackSettingsStore.subtitleBoldKey) : false
+        let position: String
+        if subtitlesAtTop {
+            position = "top"
+        } else if isCustom {
+            let saved = PlaybackSettingsStore.SubtitlePosition(
+                rawValue: defaults.string(forKey: PlaybackSettingsStore.subtitlePositionKey) ?? ""
+            ) ?? .bottom
+            position = saved == .top ? "bottom" : saved.rawValue
+        } else {
+            position = "bottom"
+        }
+
         switch engine {
         case .aether:
-            aetherSession?.configureSubtitles(scale: subtitlePreferences.scale,
-                background: subtitlePreferences.background, delay: subtitleDelaySeconds)
+            aetherSession?.configureSubtitles(AetherPlaybackSession.SubtitleAppearance(
+                scale: subtitlePreferences.scale,
+                font: font,
+                color: color,
+                backgroundStyle: backgroundStyle,
+                edge: edge,
+                bold: bold,
+                position: position,
+                delay: subtitleDelaySeconds
+            ))
         case .mpv:
-            mpvSession?.configureSubtitles(scale: subtitlePreferences.scale,
-                background: subtitlePreferences.background, delay: subtitleDelaySeconds,
-                language: subtitlePreferences.language)
+            mpvSession?.configureSubtitles(
+                scale: subtitlePreferences.scale,
+                font: font,
+                color: color,
+                backgroundStyle: backgroundStyle,
+                edge: edge,
+                bold: bold,
+                position: position,
+                customStyle: isCustom,
+                delay: subtitleDelaySeconds,
+                language: subtitlePreferences.language
+            )
         }
     }
 
