@@ -84,6 +84,12 @@ struct MobilePlayerView: View {
     @AppStorage(PlaybackSettingsStore.showAgeRatingKey) private var showAgeRating = true
     @State private var ageRatingVisible = false
     @State private var ageRatingShown = false
+    /// When the picture first played, so a show's rating that arrives a
+    /// moment late still shows near the start, and never midway through.
+    @State private var pictureStartedAt: Date?
+    /// An episode without a rating of its own takes its show's.
+    @State private var showRating: String?
+    @Environment(MediaLibrary.self) private var media: MediaLibrary?
 
     var body: some View {
         ZStack {
@@ -117,8 +123,13 @@ struct MobilePlayerView: View {
                 .lineupPlayerPanelGlass(RoundedRectangle(cornerRadius: 24, style: .continuous))
                 .padding(32)
             } else if controller.loading {
-                ProgressView(controller.loadingMessage).padding(24)
-                    .lineupPlayerPanelGlass(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                // The Lineup bars, as the Live TV player shows while it loads.
+                LineupBarsLoader(size: 32)
+                    .frame(width: 72, height: 72)
+                    .lineupPlayerControlGlass(Circle(), prominent: true)
+                    .allowsHitTesting(false)
+                    .accessibilityLabel(controller.loadingMessage)
+                    .transition(.opacity)
             }
             if let notice = controller.failoverNotice {
                 VStack {
@@ -296,21 +307,43 @@ struct MobilePlayerView: View {
             if playing { onPlaybackStarted?(); scheduleAutoHide(); showAgeRatingOnce() }
             else { hideControlsTask?.cancel(); controlsVisible = true }
         }
+        // The picture is up once loading ends while playing: a slow stream
+        // was still buffering when "playing" first came.
+        .onChange(of: controller.loading) { _, loading in
+            if !loading { showAgeRatingOnce() }
+        }
+        .task(id: discoveryItem?.libraryKey) { await findShowRating() }
+        .onChange(of: showRating) { _, _ in showAgeRatingOnce() }
         .animation(.easeInOut(duration: 0.35), value: ageRatingVisible)
     }
 
-    /// The rating of the film or episode playing, when it has one.
+    /// The rating of the film or episode playing -- an episode's own, else
+    /// its show's -- when there is one.
     private var ageRating: String? {
-        guard !isLive, let rating = discoveryItem?.officialRating?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !rating.isEmpty else { return nil }
-        return rating
+        guard !isLive else { return nil }
+        let own = discoveryItem?.officialRating?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let rating = own.isEmpty ? (showRating ?? "") : own
+        return rating.isEmpty ? nil : rating
     }
 
-    /// Once, as the title first plays: its rating for five seconds.
+    /// Many servers rate a show rather than each of its episodes.
+    private func findShowRating() async {
+        guard let media, let episode = discoveryItem, episode.type == "Episode",
+              (episode.officialRating ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              let show = media.series(of: episode),
+              let whole = try? await media.details(of: show) else { return }
+        guard !Task.isCancelled else { return }
+        showRating = whole.officialRating?.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Once, when the title's picture first plays: its rating for five
+    /// seconds.
     private func showAgeRatingOnce() {
-        guard !ageRatingShown else { return }
+        guard !ageRatingShown, controller.isPlaying, !controller.loading, controller.error == nil else { return }
+        let started = pictureStartedAt ?? Date()
+        pictureStartedAt = started
+        guard showAgeRating, ageRating != nil, Date().timeIntervalSince(started) < 10 else { return }
         ageRatingShown = true
-        guard showAgeRating, ageRating != nil else { return }
         ageRatingVisible = true
         Task {
             try? await Task.sleep(for: .seconds(5))
