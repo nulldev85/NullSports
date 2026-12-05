@@ -70,14 +70,24 @@ final class MobilePlaybackController: ObservableObject {
     @Published private(set) var mediaInfo = PlaybackMediaInfo()
     @Published private(set) var chapters: [PlaybackChapter] = []
     @Published private(set) var playbackSpeed = 1.0
-    @Published private(set) var subtitlesAtTop = false
+    @Published private(set) var subtitlesAtTop = PlaybackSettingsStore.SubtitleStyleMode(
+        rawValue: UserDefaults.standard.string(forKey: PlaybackSettingsStore.subtitleStyleModeKey) ?? ""
+    ) == .custom && PlaybackSettingsStore.SubtitlePosition(
+        rawValue: UserDefaults.standard.string(forKey: PlaybackSettingsStore.subtitlePositionKey) ?? ""
+    ) == .top
     func setSubtitlesAtTop(_ top: Bool) {
         subtitlesAtTop = top
         aetherSession?.setSubtitlesAtTop(top)
         mpvSession?.setSubtitlesAtTop(top)
     }
-    @Published private(set) var videoFills = false
-    @Published private(set) var videoAspectMode: MobileVideoAspectMode = .original
+    @Published private(set) var videoFills = PlaybackSettingsStore.defaultAspectRatio() == .fill
+    @Published private(set) var videoAspectMode: MobileVideoAspectMode = {
+        switch PlaybackSettingsStore.defaultAspectRatio() {
+        case .original: return .original
+        case .fill: return .fill
+        case .stretch: return .stretch
+        }
+    }()
     @Published private(set) var audioDelaySeconds: Double = 0
     var forwardBufferSeconds: Double? { engine == .aether ? aetherSession?.forwardBufferSeconds : mpvSession?.forwardBufferSeconds }
     var droppedFrames: Int? { engine == .aether ? aetherSession?.droppedFrames : nil }
