@@ -183,7 +183,6 @@ enum PlaybackSettingsStore {
     // MARK: - Multiple Versions
 
     static let vodChooseAutomaticallyKey = "Lineup.playback.vodChooseAutomatically.v1"
-    static let vodSharedProgressKey = "Lineup.playback.vodSharedProgress.v1"
     static let channelsGroupSimilarKey = "Lineup.playback.channelsGroupSimilar.v1"
     static let channelsChooseAutomaticallyKey = "Lineup.playback.channelsChooseAutomatically.v1"
     static let channelsSwitchOnFreezeKey = "Lineup.playback.channelsSwitchOnFreeze.v1"

@@ -794,7 +794,6 @@ struct MobileWhileWatchingSettingsView: View {
 
 struct MobileMultipleVersionsSettingsView: View {
     @AppStorage(PlaybackSettingsStore.vodChooseAutomaticallyKey) private var vodChooseAuto = false
-    @AppStorage(PlaybackSettingsStore.vodSharedProgressKey) private var vodSharedProgress = true
     @AppStorage(PlaybackSettingsStore.channelsGroupSimilarKey) private var groupSimilarChannels = true
     @AppStorage(PlaybackSettingsStore.channelsChooseAutomaticallyKey) private var channelsChooseAuto = false
     @AppStorage(PlaybackSettingsStore.channelsSwitchOnFreezeKey) private var switchOnFreeze = false
@@ -810,12 +809,6 @@ struct MobileMultipleVersionsSettingsView: View {
                         title: "Choose automatically",
                         detail: "When a movie or series has several versions, the one you prefer starts right away. If none is in your language, you’ll be asked.",
                         isOn: $vodChooseAuto
-                    )
-                    PlaybackCardDivider(leading: 16)
-                    PlaybackPlainToggleRow(
-                        title: "Shared progress across versions",
-                        detail: "Versions of the same movie or series (FHD, 4K, other languages) resume from the same point and are marked as watched together.",
-                        isOn: $vodSharedProgress
                     )
                 }
 
