@@ -98,7 +98,8 @@ struct MobileGameAlertBanner: View {
 
     /// "BOS 21 – NYY 17" once there is a score, else the matchup.
     static func scoreline(_ game: SportsGame) -> String {
-        guard !game.isEvent, game.isLive, !game.awayScore.isEmpty, !game.homeScore.isEmpty else {
+        guard !game.isEvent, game.isLive, !game.awayScore.isEmpty, !game.homeScore.isEmpty,
+              !SportsSpoilerSettings.hidesScore(for: game) else {
             return matchup(game)
         }
         return "\(abbreviation(game.awayAbbreviation, team: game.awayTeam)) \(game.awayScore) – "

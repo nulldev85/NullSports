@@ -117,7 +117,10 @@ struct LineupApp: App {
                     }
                 }
                 .onChange(of: library.gamesRevision, initial: true) {
-                    reminders.updateGames(library.gamesByLeague.values.flatMap { $0 })
+                    reminders.updateGames(library.gamesByLeague.values.flatMap { $0 }, followedTeams: library.followedTeams)
+                }
+                .onChange(of: library.followedTeams) {
+                    reminders.updateFollowedTeams(library.followedTeams)
                 }
                 .task { await media.prepareProviderVOD() }
                 #if os(tvOS)

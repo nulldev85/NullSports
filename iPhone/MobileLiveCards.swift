@@ -175,8 +175,14 @@ struct MobileLiveScoreboard: View {
 /// line.
 struct MobileNowPlayingStrip: View {
     let game: SportsGame
+    @AppStorage(SportsSpoilerSettings.hideAllKey) private var noSpoilers = false
+    @AppStorage(SportsSpoilerSettings.teamsKey) private var noSpoilerTeamsRaw = ""
 
     static let height: CGFloat = 58
+
+    private var showsScore: Bool {
+        game.isLive && !SportsSpoilerSettings.hidesScore(for: game, hideAll: noSpoilers, teamRaw: noSpoilerTeamsRaw)
+    }
 
     var body: some View {
         HStack(spacing: 10) {
@@ -191,7 +197,7 @@ struct MobileNowPlayingStrip: View {
                 Spacer(minLength: 4)
             } else {
                 badge(logo: game.awayLogo, code: SportsGame.code(game.awayAbbreviation, game.awayTeam), rank: game.awayRank)
-                if game.isLive { score(game.awayScore, leads: leads(game.awayScore, game.homeScore)) }
+                if showsScore { score(game.awayScore, leads: leads(game.awayScore, game.homeScore)) }
                 VStack(spacing: 1) {
                     if game.isLive { clock } else {
                         Text(game.startLabel).font(.interDigits(12, .heavy))
@@ -205,7 +211,7 @@ struct MobileNowPlayingStrip: View {
                     }
                 }
                 .frame(maxWidth: .infinity)
-                if game.isLive { score(game.homeScore, leads: leads(game.homeScore, game.awayScore)) }
+                if showsScore { score(game.homeScore, leads: leads(game.homeScore, game.awayScore)) }
                 badge(logo: game.homeLogo, code: SportsGame.code(game.homeAbbreviation, game.homeTeam), rank: game.homeRank)
             }
         }
@@ -333,15 +339,20 @@ struct MobileFeaturedGameHero: View {
     let game: SportsGame
     var awayFollowed = false
     var homeFollowed = false
+    @AppStorage(SportsSpoilerSettings.hideAllKey) private var noSpoilers = false
+    @AppStorage(SportsSpoilerSettings.teamsKey) private var noSpoilerTeamsRaw = ""
 
+    private var showsLiveScore: Bool {
+        game.isLive && !SportsSpoilerSettings.hidesScore(for: game, hideAll: noSpoilers, teamRaw: noSpoilerTeamsRaw)
+    }
     private var awayValue: Int? { Int(game.awayScore) }
     private var homeValue: Int? { Int(game.homeScore) }
     private var awayLeads: Bool {
-        guard game.isLive, let away = awayValue, let home = homeValue else { return true }
+        guard showsLiveScore, let away = awayValue, let home = homeValue else { return true }
         return away >= home
     }
     private var homeLeads: Bool {
-        guard game.isLive, let away = awayValue, let home = homeValue else { return true }
+        guard showsLiveScore, let away = awayValue, let home = homeValue else { return true }
         return home >= away
     }
     private var crunchBadge: MobileGameCrunchBadge? {
@@ -453,7 +464,7 @@ struct MobileFeaturedGameHero: View {
                              record: game.awayRecord, tint: awayColor, leads: awayLeads, followed: awayFollowed)
 
                     VStack(spacing: 4) {
-                        if game.isLive {
+                        if showsLiveScore {
                             if let sets = game.tennis {
                                 TennisSetColumns(score: sets, isAway: true, size: 17)
                                 TennisSetColumns(score: sets, isAway: false, size: 17)

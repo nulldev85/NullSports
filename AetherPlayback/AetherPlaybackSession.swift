@@ -388,13 +388,59 @@ public final class AetherPlaybackSession {
     public func selectSubtitle(index: Int?) {
         if let index { engine.selectSubtitleTrack(index: index) } else { engine.clearSubtitle() }
     }
+    /// Full custom subtitle styling passed from Playback Settings.
+    public struct SubtitleAppearance: Equatable, Sendable {
+        public var scale: Double
+        public var font: String
+        public var color: String
+        public var backgroundStyle: String
+        public var edge: String
+        public var bold: Bool
+        public var position: String
+        public var delay: Double
+
+        public init(scale: Double = 1.0,
+                    font: String = "default",
+                    color: String = "white",
+                    backgroundStyle: String = "none",
+                    edge: String = "outline",
+                    bold: Bool = false,
+                    position: String = "bottom",
+                    delay: Double = 0) {
+            self.scale = scale
+            self.font = font
+            self.color = color
+            self.backgroundStyle = backgroundStyle
+            self.edge = edge
+            self.bold = bold
+            self.position = position
+            self.delay = delay
+        }
+    }
+
     /// Host text appearance changes in place. Bitmap subtitles retain their art.
     /// Native PiP renditions keep their original appearance and timing.
     public func configureSubtitles(scale: Double, background: Bool, delay: Double) {
-        subtitleDelay = delay.isFinite ? min(30, max(-30, delay)) : 0
-        canvas.subtitleScale = CGFloat(scale.isFinite ? min(1.5, max(0.8, scale)) : 1)
-        canvas.subtitleBackground = background
+        configureSubtitles(SubtitleAppearance(
+            scale: scale,
+            backgroundStyle: background ? "semiTransparent" : "none",
+            edge: "outline",
+            position: canvas.subtitlesAtTop ? "top" : "bottom",
+            delay: delay
+        ))
+    }
+
+    public func configureSubtitles(_ appearance: SubtitleAppearance) {
+        subtitleDelay = appearance.delay.isFinite ? min(30, max(-30, appearance.delay)) : 0
+        var clamped = appearance
+        clamped.scale = appearance.scale.isFinite ? min(1.5, max(0.8, appearance.scale)) : 1
+        clamped.delay = subtitleDelay
+        canvas.subtitleAppearance = clamped
+        canvas.subtitleScale = CGFloat(clamped.scale)
+        canvas.subtitleBackground = clamped.backgroundStyle != "none"
+        canvas.subtitlesAtTop = clamped.position == "top"
         engine.setSoftwareSubtitleDelay(subtitleDelay)
+        canvas.applyShadowToLabels()
         canvas.display(cues: engine.subtitleCues, at: engine.sourceTime - subtitleDelay, videoSize: videoSize)
         canvas.setNeedsLayout()
         canvas.layoutIfNeeded()
@@ -457,6 +503,18 @@ private final class AetherPlaybackCanvas: UIView {
     var subtitlesAtTop = false
     var subtitleScale: CGFloat = 1
     var subtitleBackground = false
+    var subtitleAppearance = AetherPlaybackSession.SubtitleAppearance()
+
+    func applyShadowToLabels() {
+        let usesShadow = subtitleAppearance.edge == "shadow"
+        for view in subviews where view !== picture {
+            guard let label = view as? UILabel else { continue }
+            label.layer.shadowColor = UIColor.black.cgColor
+            label.layer.shadowOpacity = usesShadow ? 1 : 0
+            label.layer.shadowRadius = usesShadow ? 3 : 0
+            label.layer.shadowOffset = usesShadow ? CGSize(width: 0, height: 2) : .zero
+        }
+    }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -481,11 +539,12 @@ private final class AetherPlaybackCanvas: UIView {
                 label.numberOfLines = 0
                 let column = ((cue.placement?.alignment ?? 2) - 1) % 3
                 label.textAlignment = column == 0 ? .left : column == 2 ? .right : .center
-                label.attributedText = Self.styledText(cue)
+                label.attributedText = Self.styledText(cue, appearance: subtitleAppearance)
+                let usesShadow = subtitleAppearance.edge == "shadow"
                 label.layer.shadowColor = UIColor.black.cgColor
-                label.layer.shadowOpacity = 1
-                label.layer.shadowRadius = 3
-                label.layer.shadowOffset = CGSize(width: 0, height: 2)
+                label.layer.shadowOpacity = usesShadow ? 1 : 0
+                label.layer.shadowRadius = usesShadow ? 3 : 0
+                label.layer.shadowOffset = usesShadow ? CGSize(width: 0, height: 2) : .zero
                 addSubview(label)
             }
         }
@@ -506,25 +565,79 @@ private final class AetherPlaybackCanvas: UIView {
         }
     }
 
-    private static func styledText(_ cue: SubtitleCue, scale: CGFloat = 1) -> NSAttributedString {
-        let base: [NSAttributedString.Key: Any] = [
-            .font: UIFont.systemFont(ofSize: 42 * scale, weight: .semibold), .foregroundColor: UIColor.white,
-            .strokeColor: UIColor.black, .strokeWidth: -3
+    private static func subtitleFont(size: CGFloat, appearance: AetherPlaybackSession.SubtitleAppearance) -> UIFont {
+        let weight: UIFont.Weight = appearance.bold ? .bold : .semibold
+        switch appearance.font {
+        case "rounded":
+            let base = UIFont.systemFont(ofSize: size, weight: weight)
+            if let descriptor = base.fontDescriptor.withDesign(.rounded) {
+                return UIFont(descriptor: descriptor, size: size)
+            }
+            return base
+        case "serif":
+            let base = UIFont.systemFont(ofSize: size, weight: weight)
+            if let descriptor = base.fontDescriptor.withDesign(.serif) {
+                return UIFont(descriptor: descriptor, size: size)
+            }
+            return base
+        case "monospaced":
+            return UIFont.monospacedSystemFont(ofSize: size, weight: weight)
+        default:
+            return UIFont.systemFont(ofSize: size, weight: weight)
+        }
+    }
+
+    private static func subtitleTextColor(for name: String) -> UIColor {
+        switch name {
+        case "yellow": return UIColor(red: 1.0, green: 0.90, blue: 0.25, alpha: 1.0)
+        case "cyan": return UIColor(red: 0.25, green: 0.92, blue: 1.0, alpha: 1.0)
+        case "green": return UIColor(red: 0.35, green: 0.96, blue: 0.45, alpha: 1.0)
+        default: return .white
+        }
+    }
+
+    private static func subtitleBackgroundColor(for style: String) -> UIColor? {
+        switch style {
+        case "solid": return .black
+        case "semiTransparent": return UIColor.black.withAlphaComponent(0.72)
+        default: return nil
+        }
+    }
+
+    private static func styledText(_ cue: SubtitleCue, scale: CGFloat = 1,
+                                   appearance: AetherPlaybackSession.SubtitleAppearance = .init()) -> NSAttributedString {
+        let textColor = subtitleTextColor(for: appearance.color)
+        var base: [NSAttributedString.Key: Any] = [
+            .font: subtitleFont(size: 42 * scale, appearance: appearance),
+            .foregroundColor: textColor
         ]
+        if appearance.edge == "outline" {
+            base[.strokeColor] = UIColor.black
+            base[.strokeWidth] = -3.5
+        }
         guard case .richText(let runs) = cue.body else {
             return NSAttributedString(string: cue.text ?? "", attributes: base)
         }
+        let hasCustomColor = appearance.color != "white"
+        let hasCustomFont = appearance.font != "default"
         let text = NSMutableAttributedString(string: "")
         for run in runs {
             var attributes = base
             let size = CGFloat(min(max(run.fontSize ?? 42, 20), 84)) * scale
-            let font = run.fontName.flatMap { UIFont(name: $0, size: size) }
-                ?? UIFont.systemFont(ofSize: size, weight: .semibold)
+            let font: UIFont
+            if hasCustomFont {
+                font = subtitleFont(size: size, appearance: appearance)
+            } else {
+                font = run.fontName.flatMap { UIFont(name: $0, size: size) }
+                    ?? subtitleFont(size: size, appearance: appearance)
+            }
             var traits = font.fontDescriptor.symbolicTraits
-            if run.isBold { traits.insert(.traitBold) }
+            if run.isBold || appearance.bold { traits.insert(.traitBold) }
             if run.isItalic { traits.insert(.traitItalic) }
             attributes[.font] = font.fontDescriptor.withSymbolicTraits(traits).map { UIFont(descriptor: $0, size: size) } ?? font
-            if let color = run.color {
+            if hasCustomColor {
+                attributes[.foregroundColor] = textColor
+            } else if let color = run.color {
                 attributes[.foregroundColor] = UIColor(red: CGFloat(color.r) / 255, green: CGFloat(color.g) / 255,
                                                        blue: CGFloat(color.b) / 255, alpha: 1)
             }
@@ -540,14 +653,16 @@ private final class AetherPlaybackCanvas: UIView {
         picture.frame = bounds
         let video = videoSize.width > 0 && videoSize.height > 0
             ? AVMakeRect(aspectRatio: videoSize, insideRect: bounds) : bounds
-        var bottom = video.maxY - 42
+        let bottomInset: CGFloat = subtitleAppearance.position == "lower" ? 14 : 46
+        var bottom = video.maxY - bottomInset
         var top = video.minY + 42
         for (cue, view) in zip(cues.reversed(), subviews.dropFirst().reversed()) {
             if let label = view as? UILabel {
                 let text = NSMutableAttributedString(attributedString:
-                    Self.styledText(cue, scale: max(12.0 / 42.0, bounds.width / 1920) * subtitleScale))
-                if subtitleBackground {
-                    text.addAttribute(.backgroundColor, value: UIColor.black.withAlphaComponent(0.8),
+                    Self.styledText(cue, scale: max(12.0 / 42.0, bounds.width / 1920) * subtitleScale,
+                                    appearance: subtitleAppearance))
+                if let bg = Self.subtitleBackgroundColor(for: subtitleAppearance.backgroundStyle) {
+                    text.addAttribute(.backgroundColor, value: bg,
                                       range: NSRange(location: 0, length: text.length))
                 }
                 label.attributedText = text

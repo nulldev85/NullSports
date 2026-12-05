@@ -218,7 +218,7 @@ struct ProfileSetupView: View {
 /// They were rows in the Account form, where a viewer with a preference per
 /// team turned the whole tab into a long scroll before reaching anything else.
 /// Everything here is unchanged; it simply is not in the way any more.
-private struct MobilePreferredChannelsView: View {
+struct MobilePreferredChannelsView: View {
     @Environment(SportsLibrary.self) private var library
     @Binding var clearingPreferences: Bool
 
@@ -463,7 +463,7 @@ private struct MobileSettingsRowsStyle: ViewModifier {
 /// Behind the Settings lists: the app's black, lit only by a soft glow of the
 /// chosen accent in the top left. Flat black would leave the see-through rows
 /// nothing to show.
-private struct MobileSettingsBackdrop: View {
+struct MobileSettingsBackdrop: View {
     @AppStorage(LineupAccent.storageKey) private var accentHex = LineupAccent.red.hex
 
     var body: some View {
@@ -978,16 +978,6 @@ struct MobileAccountView: View {
     @AppStorage(MobileNavigationStyle.glassKey) private var navigationGlass = false
     @AppStorage(MobilePlaybackPreference.storageKey) private var playbackEngine = MobilePlaybackPreference.aether.rawValue
     @AppStorage(AppSearchGenre.visibilityKey) private var showsSearchGenres = true
-    @AppStorage(SportsVisibility.storageKey) private var hiddenSports = ""
-    @AppStorage(CollegeFootballRankings.Poll.storageKey) private var collegePoll = CollegeFootballRankings.Poll.ap.rawValue
-    @AppStorage(MediaStreamRow.serverFormatKey) private var serverStreamFormat = true
-    @AppStorage(MediaStreamRow.badgesAboveKey) private var badgesAbove = false
-    /// The player's glow around the picture, as YouTube's ambient mode.
-    @AppStorage("Lineup.player.ambient.v1") private var ambientMode = true
-    @AppStorage(PlaybackAudioPreference.key) private var audioLanguage = ""
-    @AppStorage(MobileSubtitlePreferences.languageKey) private var subtitleLanguage = ""
-    @State private var choosingAudioLanguage = false
-    @State private var choosingSubtitleLanguage = false
     @State private var choosingAccent = false
     @State private var settingUpTV = false
     // The Library's options, which its dropdown used to hold.
@@ -1015,13 +1005,6 @@ struct MobileAccountView: View {
     private var version: String {
         let info = Bundle.main.infoDictionary
         return "\(info?["CFBundleShortVersionString"] as? String ?? "—") (\(info?["CFBundleVersion"] as? String ?? "—"))"
-    }
-
-    /// A count rather than the list, so the row says whether there is
-    /// anything behind it without reproducing it.
-    private var preferencesValue: String {
-        let teams = library.teamPreferences.listed().count
-        return teams == 0 ? "None" : teams.formatted()
     }
 
     /// Translucent card well so the top-left accent glow shines cleanly through
@@ -1370,33 +1353,11 @@ struct MobileAccountView: View {
     }
 
     @inline(never) private func playbackPage() -> AnyView {
-        AnyView(settingsPage("Playback") {
-            playbackSection
-            languagesSection
-            streamsSection
-        }
-        .lineupChoices("Audio Language", symbol: "waveform", isPresented: $choosingAudioLanguage) {
-            PlaybackAudioPreference.languages.map { code, name in
-                MobileMenuItem(name, id: "audio-" + code, isSelected: PlaybackAudioPreference.language() == code) {
-                    audioLanguage = code
-                }
-            }
-        }
-        .lineupChoices("Subtitle Language", symbol: "captions.bubble", isPresented: $choosingSubtitleLanguage) {
-            MobileSubtitlePreferences.languages.map { code, name in
-                MobileMenuItem(name, id: "subtitles-" + code, isSelected: MobileSubtitlePreferences().language == code) {
-                    // As the player's own subtitle settings save it, so
-                    // online subtitle search follows it too.
-                    var preferences = MobileSubtitlePreferences()
-                    preferences.language = code
-                    preferences.save(to: .standard)
-                }
-            }
-        })
+        AnyView(MobilePlaybackHubPage())
     }
 
     @inline(never) private func sportsPage() -> AnyView {
-        AnyView(settingsPage("Sports & Live TV") { sportsSection })
+        AnyView(MobileSportsSettingsPage(clearingPreferences: $clearingPreferences))
     }
 
     @inline(never) private func appearancePage() -> AnyView {
@@ -1534,145 +1495,6 @@ struct MobileAccountView: View {
             .buttonStyle(.plain)
             .disabled(media.removableShelves.isEmpty && !media.showsCollectionsRow)
             .opacity(media.removableShelves.isEmpty && !media.showsCollectionsRow ? 0.42 : 1)
-        }
-    }
-
-    /// The engine, and how Library playback treats intros, recaps and
-    /// credits: once inside Metadata, where no one looked for them.
-    private var playbackSection: some View {
-        settingsGroup("PLAYBACK",
-                      footer: "Skip Intro and Skip Recap use matching community timestamps from IntroDB for Library playback; nothing skips automatically. Next Episode keeps Lineup's own episode choice. Post-credit notices appear only when a movie has matching scene data. Ambient Mode spreads the picture's colours softly into the black around it.") {
-            NavigationLink { MobilePlaybackSettingsView() } label: {
-                cardRow(title: "Playback Engine", symbol: "play.rectangle.fill",
-                        tint: LineupStyle.highlight, showsChevron: true) {
-                    PlaybackEngineText((MobilePlaybackPreference(rawValue: playbackEngine) ?? .aether).title, size: 12.5)
-                        .font(.inter(12.5, .semibold))
-                        .foregroundStyle(Color.white.opacity(0.68))
-                        .lineLimit(1)
-                        .padding(.horizontal, 9).padding(.vertical, 4)
-                        .background(Color.white.opacity(0.07), in: Capsule())
-                }
-            }
-            .buttonStyle(.plain)
-
-            cardDivider
-            cardToggleRow("Skip Intro", symbol: "forward.end.fill",
-                          tint: Color(red: 0.36, green: 0.64, blue: 1.0), isOn: Bindable(media).introDBEnabled)
-            cardDivider
-            cardToggleRow("Skip Recap", symbol: "backward.end.fill",
-                          tint: Color(red: 0.48, green: 0.62, blue: 0.98), isOn: Bindable(media).recapSkippingEnabled)
-            cardDivider
-            cardToggleRow("Next Episode During Credits", symbol: "play.rectangle.on.rectangle",
-                          tint: Color(red: 0.22, green: 0.78, blue: 0.56), isOn: Bindable(media).creditsPromptEnabled)
-            cardDivider
-            cardToggleRow("Post-Credit Scene Notices", symbol: "film.stack",
-                          tint: Color(red: 0.98, green: 0.68, blue: 0.22), isOn: Bindable(media).postCreditsNoticeEnabled)
-            cardDivider
-            cardToggleRow("Ambient Mode", symbol: "sparkles.tv",
-                          tint: Color(red: 0.62, green: 0.52, blue: 0.96), isOn: $ambientMode)
-            cardDivider
-            Link(destination: URL(string: "https://introdb.app")!) {
-                cardRow(title: "Timestamps by IntroDB", symbol: "link",
-                        tint: Color(red: 0.58, green: 0.62, blue: 0.72), showsChevron: false) {
-                    Image(systemName: "arrow.up.right")
-                        .font(.system(size: 11.5, weight: .bold, design: .rounded))
-                        .foregroundStyle(Color.white.opacity(0.28))
-                }
-            }
-            .buttonStyle(.plain)
-        }
-    }
-
-    /// What a movie or episode starts with. A show keeps what was picked
-    /// while watching it, over these.
-    private var languagesSection: some View {
-        let subtitles = MobileSubtitlePreferences.languages.first { $0.0 == subtitleLanguage }?.1 ?? "Player Default"
-        return settingsGroup("LANGUAGES",
-                             footer: "What a movie or episode starts with. A show remembers the audio and subtitles you pick while watching it, and uses those instead.") {
-            Button { choosingAudioLanguage = true } label: {
-                cardRow("Audio", symbol: "waveform",
-                        tint: Color(red: 0.36, green: 0.64, blue: 1.0),
-                        value: PlaybackAudioPreference.name(for: audioLanguage))
-            }
-            .buttonStyle(.plain)
-            cardDivider
-            Button { choosingSubtitleLanguage = true } label: {
-                cardRow("Subtitles", symbol: "captions.bubble.fill",
-                        tint: Color(red: 0.24, green: 0.78, blue: 0.74),
-                        value: subtitles)
-            }
-            .buttonStyle(.plain)
-        }
-    }
-
-    private var streamsSection: some View {
-        let badges = StreamBadgeStore.shared.count
-        return settingsGroup("STREAMS",
-                             footer: "Server's Stream Format uses the text from your AIOStreams formatter. Add packs in Stream Badges to show matching badges on each stream.") {
-            cardToggleRow("Server's Stream Format", symbol: "text.alignleft",
-                          tint: Color(red: 0.24, green: 0.78, blue: 0.74), isOn: $serverStreamFormat)
-            cardDivider
-            cardToggleRow("Badges Above Stream Text", symbol: "arrow.up.to.line",
-                          tint: Color(red: 0.36, green: 0.64, blue: 1.0), isOn: $badgesAbove)
-            cardDivider
-            NavigationLink { StreamBadgeSettingsView() } label: {
-                cardRow("Stream Badges", symbol: "tag.fill",
-                        tint: Color(red: 0.96, green: 0.56, blue: 0.22),
-                        value: badges > 0 ? badges.formatted() : nil)
-            }
-            .buttonStyle(.plain)
-        }
-    }
-
-    private var sportsSection: some View {
-        let shown = SportsLeague.allCases.count - SportsVisibility.hidden(hiddenSports).count
-        return settingsGroup("SPORTS & LIVE TV",
-                             footer: "Follow your teams to spotlight their games, set preferred team channels, hide leagues, or keep duplicate channels across custom groups.") {
-            NavigationLink {
-                SportsTeamsSettingsView().environment(library)
-            } label: {
-                cardRow("My Teams", symbol: "star.fill",
-                        tint: Color(red: 1.0, green: 0.76, blue: 0.18),
-                        value: library.followedTeams.count.formatted())
-            }
-            .buttonStyle(.plain)
-
-            cardDivider
-            NavigationLink {
-                MobileSportsVisibilityView()
-            } label: {
-                cardRow("Sports Shown", symbol: "sportscourt.fill",
-                        tint: Color(red: 0.18, green: 0.78, blue: 0.46),
-                        value: shown == SportsLeague.allCases.count ? "All" : "\(shown) of \(SportsLeague.allCases.count)")
-            }
-            .buttonStyle(.plain)
-
-            cardDivider
-            NavigationLink {
-                MobilePreferredChannelsView(clearingPreferences: $clearingPreferences)
-                    .environment(library)
-            } label: {
-                cardRow("Preferred Channels", symbol: "star.square.on.square.fill",
-                        tint: Color(red: 0.36, green: 0.64, blue: 1.0),
-                        value: preferencesValue)
-            }
-            .buttonStyle(.plain)
-
-            cardDivider
-            NavigationLink {
-                MobileCollegePollView { library.refreshSchedule() }
-            } label: {
-                cardRow("College Top 25", symbol: "list.number",
-                        tint: Color(red: 0.98, green: 0.52, blue: 0.22),
-                        value: (CollegeFootballRankings.Poll(rawValue: collegePoll) ?? .ap).title)
-            }
-            .buttonStyle(.plain)
-
-            cardDivider
-            cardToggleRow("Show Duplicate Channels", symbol: "square.on.square",
-                          tint: Color(red: 0.48, green: 0.62, blue: 0.98),
-                          isOn: Binding(get: { library.showsDuplicateChannels },
-                                        set: { library.showsDuplicateChannels = $0 }))
         }
     }
 
@@ -1862,45 +1684,6 @@ struct MobileAccountView: View {
         }
         .padding(.horizontal, 13).padding(.vertical, 9)
         .contentShape(Rectangle())
-    }
-}
-
-private struct MobilePlaybackSettingsView: View {
-    @AppStorage(MobilePlaybackPreference.storageKey) private var preference = MobilePlaybackPreference.aether.rawValue
-    private var selected: MobilePlaybackPreference {
-        MobilePlaybackPreference(rawValue: preference) ?? .aether
-    }
-    var body: some View {
-        List {
-            Section {
-                ForEach(MobilePlaybackPreference.allCases) { choice in
-                    Button { preference = choice.rawValue } label: {
-                        HStack {
-                            HStack(spacing: 8) {
-                                PlaybackEngineText(choice.title, style: .body).foregroundStyle(LineupStyle.text)
-                                Text(choice.version)
-                                    .font(.inter(12, .medium))
-                                    .foregroundStyle(LineupPanelStyle.quiet)
-                                    .accessibilityLabel("version \(choice.version)")
-                            }
-                            Spacer()
-                            if choice == selected {
-                                Image(systemName: "checkmark").foregroundStyle(LineupStyle.highlight)
-                            }
-                        }
-                        .contentShape(Rectangle())
-                    }
-                    .accessibilityIdentifier("lineup.playback.preference.\(choice.rawValue)")
-                }
-            } footer: {
-                PlaybackEngineText("AetherEngine supports Picture in Picture. If it cannot play a source, Lineup tries MPVKit.", size: 13)
-                    .lineupSettingsFooter()
-            }
-            .lineupSettingsRows()
-        }
-        .lineupSettingsList()
-        .navigationTitle("Playback Engine")
-        .navigationBarTitleDisplayMode(.inline)
     }
 }
 

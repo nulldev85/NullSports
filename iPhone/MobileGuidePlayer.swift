@@ -76,7 +76,7 @@ struct MobileGuidePlayer: View {
     @State private var editingTopRightSlider = false
     @StateObject private var volumeController = MobileSystemVolumeController()
     @StateObject private var brightnessController = MobileScreenBrightnessController()
-    @AppStorage("Lineup.mobile.autoSwitchQualityOnFreeze.v1") private var autoSwitchQualityOnFreeze = true
+    @AppStorage(PlaybackSettingsStore.channelsSwitchOnFreezeKey) private var autoSwitchQualityOnFreeze = false
     @State private var autoSwitchedStreamIDs: Set<Int> = []
     @State private var showSubtitleAppearance = false
     @State private var sleepOption: MobileLiveSleepOption = .off
