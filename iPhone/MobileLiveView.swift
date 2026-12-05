@@ -73,8 +73,10 @@ struct MobileLiveView: View {
     @State private var leagueMenuOpen = false
     /// Sports turned off for this tab; see `SportsVisibility`.
     @AppStorage(SportsVisibility.storageKey) private var hiddenLeaguesRaw = ""
+    @AppStorage(SportsCompetitionVisibility.storageKey) private var hiddenCompetitionsRaw = ""
     @State private var choosingSports = false
     private var hiddenLeagues: Set<SportsLeague> { SportsVisibility.hidden(hiddenLeaguesRaw) }
+    private var hiddenCompetitions: Set<String> { SportsCompetitionVisibility.hidden(hiddenCompetitionsRaw) }
     var isActive = true
     var onFullscreenChange: (Bool) -> Void = { _ in }
     let onPlay: (XtreamStream) -> Void
@@ -101,8 +103,10 @@ struct MobileLiveView: View {
 
     private func slate() -> Slate {
         let hidden = league == nil ? hiddenLeagues : []
+        let hiddenComps = soccerCompetition == nil ? hiddenCompetitions : []
         let all = library.games(for: league).map(gameStats.shield).filter {
             !hidden.contains($0.league)
+                && !($0.league == .soccer && $0.competition.map { hiddenComps.contains($0.id) } == true)
                 && (!onlyFollowed || library.isFollowing($0))
                 && (league != .soccer || soccerCompetition == nil || $0.competition?.id == soccerCompetition)
         }
@@ -1492,9 +1496,14 @@ private struct MobileMatchupRow: View, Equatable {
 
     /// Both read from the game itself, so the card and the tests agree on what
     /// an event is and on where it is being held.
+    @AppStorage(SportsSpoilerSettings.hideAllKey) private var noSpoilers = false
+    @AppStorage(SportsSpoilerSettings.teamsKey) private var noSpoilerTeamsRaw = ""
     private var isEvent: Bool { game.isEvent }
     private var whereItIs: String? { game.placeLine }
-    private var showsScores: Bool { game.isLive || isFinal }
+    private var hidesScores: Bool {
+        SportsSpoilerSettings.hidesScore(for: game, hideAll: noSpoilers, teamRaw: noSpoilerTeamsRaw)
+    }
+    private var showsScores: Bool { (game.isLive || isFinal) && !hidesScores }
     private var awayLeads: Bool {
         guard showsScores, let away = Int(game.awayScore), let home = Int(game.homeScore) else { return true }
         return away >= home

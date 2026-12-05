@@ -144,6 +144,8 @@ struct MobileLiveDrawerContent: View {
     @State private var replayLoadedForStreamID: Int?
     @State private var selectedReplayDay: Date?
     @AppStorage(SportsVisibility.storageKey) private var hiddenLeaguesRaw = ""
+    @AppStorage(SportsSpoilerSettings.hideAllKey) private var noSpoilers = false
+    @AppStorage(SportsSpoilerSettings.teamsKey) private var noSpoilerTeamsRaw = ""
 
     var body: some View {
         Group {
@@ -342,6 +344,7 @@ struct MobileLiveDrawerContent: View {
         let awayTint = MobileTeamColor.vivid(game.awayColor) ?? Color(red: 0.18, green: 0.16, blue: 0.20)
         let homeTint = MobileTeamColor.vivid(game.homeColor) ?? Color(red: 0.14, green: 0.15, blue: 0.19)
         let hasScore = isLive && !game.awayScore.isEmpty && !game.homeScore.isEmpty
+            && !SportsSpoilerSettings.hidesScore(for: game, hideAll: noSpoilers, teamRaw: noSpoilerTeamsRaw)
 
         return Button {
             UIImpactFeedbackGenerator(style: .light).impactOccurred()

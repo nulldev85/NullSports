@@ -3653,7 +3653,7 @@ final class SportsLibrary {
     // MARK: - Preferred channels by team
 
     /// The teams in a game, in the form the pure preference model works with.
-    nonisolated private static func preferenceGame(_ game: SportsGame) -> TeamChannelGame {
+    nonisolated static func preferenceGame(_ game: SportsGame) -> TeamChannelGame {
         // A team's short code names it; a tennis player's surname does not --
         // there are two Zverevs and two Williamses -- so a player is kept by
         // their whole name.

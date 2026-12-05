@@ -218,7 +218,7 @@ struct ProfileSetupView: View {
 /// They were rows in the Account form, where a viewer with a preference per
 /// team turned the whole tab into a long scroll before reaching anything else.
 /// Everything here is unchanged; it simply is not in the way any more.
-private struct MobilePreferredChannelsView: View {
+struct MobilePreferredChannelsView: View {
     @Environment(SportsLibrary.self) private var library
     @Binding var clearingPreferences: Bool
 
@@ -463,7 +463,7 @@ private struct MobileSettingsRowsStyle: ViewModifier {
 /// Behind the Settings lists: the app's black, lit only by a soft glow of the
 /// chosen accent in the top left. Flat black would leave the see-through rows
 /// nothing to show.
-private struct MobileSettingsBackdrop: View {
+struct MobileSettingsBackdrop: View {
     @AppStorage(LineupAccent.storageKey) private var accentHex = LineupAccent.red.hex
 
     var body: some View {
@@ -978,8 +978,6 @@ struct MobileAccountView: View {
     @AppStorage(MobileNavigationStyle.glassKey) private var navigationGlass = false
     @AppStorage(MobilePlaybackPreference.storageKey) private var playbackEngine = MobilePlaybackPreference.aether.rawValue
     @AppStorage(AppSearchGenre.visibilityKey) private var showsSearchGenres = true
-    @AppStorage(SportsVisibility.storageKey) private var hiddenSports = ""
-    @AppStorage(CollegeFootballRankings.Poll.storageKey) private var collegePoll = CollegeFootballRankings.Poll.ap.rawValue
     @AppStorage(MediaStreamRow.serverFormatKey) private var serverStreamFormat = true
     @AppStorage(MediaStreamRow.badgesAboveKey) private var badgesAbove = false
     /// The player's glow around the picture, as YouTube's ambient mode.
@@ -1015,13 +1013,6 @@ struct MobileAccountView: View {
     private var version: String {
         let info = Bundle.main.infoDictionary
         return "\(info?["CFBundleShortVersionString"] as? String ?? "—") (\(info?["CFBundleVersion"] as? String ?? "—"))"
-    }
-
-    /// A count rather than the list, so the row says whether there is
-    /// anything behind it without reproducing it.
-    private var preferencesValue: String {
-        let teams = library.teamPreferences.listed().count
-        return teams == 0 ? "None" : teams.formatted()
     }
 
     /// Translucent card well so the top-left accent glow shines cleanly through
@@ -1396,7 +1387,7 @@ struct MobileAccountView: View {
     }
 
     @inline(never) private func sportsPage() -> AnyView {
-        AnyView(settingsPage("Sports & Live TV") { sportsSection })
+        AnyView(MobileSportsSettingsPage(clearingPreferences: $clearingPreferences))
     }
 
     @inline(never) private func appearancePage() -> AnyView {
@@ -1621,58 +1612,6 @@ struct MobileAccountView: View {
                         value: badges > 0 ? badges.formatted() : nil)
             }
             .buttonStyle(.plain)
-        }
-    }
-
-    private var sportsSection: some View {
-        let shown = SportsLeague.allCases.count - SportsVisibility.hidden(hiddenSports).count
-        return settingsGroup("SPORTS & LIVE TV",
-                             footer: "Follow your teams to spotlight their games, set preferred team channels, hide leagues, or keep duplicate channels across custom groups.") {
-            NavigationLink {
-                SportsTeamsSettingsView().environment(library)
-            } label: {
-                cardRow("My Teams", symbol: "star.fill",
-                        tint: Color(red: 1.0, green: 0.76, blue: 0.18),
-                        value: library.followedTeams.count.formatted())
-            }
-            .buttonStyle(.plain)
-
-            cardDivider
-            NavigationLink {
-                MobileSportsVisibilityView()
-            } label: {
-                cardRow("Sports Shown", symbol: "sportscourt.fill",
-                        tint: Color(red: 0.18, green: 0.78, blue: 0.46),
-                        value: shown == SportsLeague.allCases.count ? "All" : "\(shown) of \(SportsLeague.allCases.count)")
-            }
-            .buttonStyle(.plain)
-
-            cardDivider
-            NavigationLink {
-                MobilePreferredChannelsView(clearingPreferences: $clearingPreferences)
-                    .environment(library)
-            } label: {
-                cardRow("Preferred Channels", symbol: "star.square.on.square.fill",
-                        tint: Color(red: 0.36, green: 0.64, blue: 1.0),
-                        value: preferencesValue)
-            }
-            .buttonStyle(.plain)
-
-            cardDivider
-            NavigationLink {
-                MobileCollegePollView { library.refreshSchedule() }
-            } label: {
-                cardRow("College Top 25", symbol: "list.number",
-                        tint: Color(red: 0.98, green: 0.52, blue: 0.22),
-                        value: (CollegeFootballRankings.Poll(rawValue: collegePoll) ?? .ap).title)
-            }
-            .buttonStyle(.plain)
-
-            cardDivider
-            cardToggleRow("Show Duplicate Channels", symbol: "square.on.square",
-                          tint: Color(red: 0.48, green: 0.62, blue: 0.98),
-                          isOn: Binding(get: { library.showsDuplicateChannels },
-                                        set: { library.showsDuplicateChannels = $0 }))
         }
     }
 
