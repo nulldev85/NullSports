@@ -417,11 +417,19 @@ private final class MPVPlaybackCore: @unchecked Sendable {
             }
             self.command(context, ["set", "sub-color", hexColor])
             let backColor: String
+            let borderStyle: String
             switch backgroundStyle {
-            case "solid": backColor = "#FF000000"
-            case "semiTransparent": backColor = "#A6000000"
-            default: backColor = "#00000000"
+            case "solid":
+                backColor = "#FF000000"
+                borderStyle = "background-box"
+            case "semiTransparent":
+                backColor = "#A6000000"
+                borderStyle = "background-box"
+            default:
+                backColor = "#00000000"
+                borderStyle = "outline-and-shadow"
             }
+            self.command(context, ["set", "sub-border-style", borderStyle])
             self.command(context, ["set", "sub-back-color", backColor])
             let fontName: String
             switch font {
@@ -442,6 +450,7 @@ private final class MPVPlaybackCore: @unchecked Sendable {
                 self.command(context, ["set", "sub-shadow-color", "#CC000000"])
             default:
                 self.command(context, ["set", "sub-border-size", "3.0"])
+                self.command(context, ["set", "sub-border-color", "#FF000000"])
                 self.command(context, ["set", "sub-shadow-offset", "0"])
             }
             let pos: String

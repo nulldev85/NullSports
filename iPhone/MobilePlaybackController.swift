@@ -1590,7 +1590,7 @@ final class MobilePlaybackController: ObservableObject {
                 rawValue: defaults.string(forKey: PlaybackSettingsStore.subtitleBackgroundStyleKey) ?? ""
             ) ?? .semiTransparent).rawValue
         } else {
-            backgroundStyle = subtitlePreferences.background ? "semiTransparent" : "none"
+            backgroundStyle = "none"
         }
         let edge = isCustom
             ? (PlaybackSettingsStore.SubtitleEdge(rawValue: defaults.string(forKey: PlaybackSettingsStore.subtitleEdgeKey) ?? "") ?? .shadow).rawValue
@@ -1618,6 +1618,7 @@ final class MobilePlaybackController: ObservableObject {
                 edge: edge,
                 bold: bold,
                 position: position,
+                customStyle: isCustom,
                 delay: subtitleDelaySeconds
             ))
         case .mpv:

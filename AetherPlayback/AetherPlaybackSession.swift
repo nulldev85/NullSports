@@ -1,5 +1,6 @@
 import UIKit
 import AVFoundation
+import CoreMedia
 import Combine
 import AetherEngine
 
@@ -141,6 +142,7 @@ public final class AetherPlaybackSession {
             do {
                 try await self.engine.reloadAtCurrentPosition()
                 guard self.generation == token, !Task.isCancelled else { return }
+                self.applyNativeTextStyleRules()
                 if self.wantsToPlay { self.engine.play() } else { self.engine.pause() }
             } catch is CancellationError {} catch {
                 guard self.generation == token, !Task.isCancelled else { return }
@@ -332,6 +334,7 @@ public final class AetherPlaybackSession {
                 self.loading = false
                 self.sourceSeekableAtLoad = self.engine.isSourceSeekable
                 self.applyVolume()
+                self.applyNativeTextStyleRules()
                 if self.wantsToPlay { self.engine.play() } else { self.engine.pause() }
                 self.engine.setRate(Float(self.playbackSpeed))
                 #if os(iOS)
@@ -394,6 +397,7 @@ public final class AetherPlaybackSession {
     }
     public func selectSubtitle(index: Int?) {
         if let index { engine.selectSubtitleTrack(index: index) } else { engine.clearSubtitle() }
+        applyNativeTextStyleRules()
     }
     /// Full custom subtitle styling passed from Playback Settings.
     public struct SubtitleAppearance: Equatable, Sendable {
@@ -404,6 +408,7 @@ public final class AetherPlaybackSession {
         public var edge: String
         public var bold: Bool
         public var position: String
+        public var customStyle: Bool
         public var delay: Double
 
         public init(scale: Double = 1.0,
@@ -413,6 +418,7 @@ public final class AetherPlaybackSession {
                     edge: String = "outline",
                     bold: Bool = false,
                     position: String = "bottom",
+                    customStyle: Bool = false,
                     delay: Double = 0) {
             self.scale = scale
             self.font = font
@@ -421,6 +427,7 @@ public final class AetherPlaybackSession {
             self.edge = edge
             self.bold = bold
             self.position = position
+            self.customStyle = customStyle
             self.delay = delay
         }
     }
@@ -433,6 +440,7 @@ public final class AetherPlaybackSession {
             backgroundStyle: background ? "semiTransparent" : "none",
             edge: "outline",
             position: canvas.subtitlesAtTop ? "top" : "bottom",
+            customStyle: background || abs(scale - 1.0) > 0.01,
             delay: delay
         ))
     }
@@ -447,10 +455,72 @@ public final class AetherPlaybackSession {
         canvas.subtitleBackground = clamped.backgroundStyle != "none"
         canvas.subtitlesAtTop = clamped.position == "top"
         engine.setSoftwareSubtitleDelay(subtitleDelay)
+        applyNativeTextStyleRules()
         canvas.applyShadowToLabels()
         canvas.display(cues: engine.subtitleCues, at: engine.sourceTime - subtitleDelay, videoSize: videoSize)
         canvas.setNeedsLayout()
         canvas.layoutIfNeeded()
+    }
+
+    /// Applies custom subtitle styling to AVPlayer's native caption renderer
+    /// whenever AetherEngine plays through an AVPlayerItem (HLS / MP4 / native
+    /// subtitle renditions). When `customStyle` is false, clears rules so iOS
+    /// System Caption Settings apply.
+    private func applyNativeTextStyleRules() {
+        guard let item = engine.currentAVPlayerItem else { return }
+        let appearance = canvas.subtitleAppearance
+        guard appearance.customStyle else {
+            item.textStyleRules = nil
+            return
+        }
+        let fg: [NSNumber]
+        switch appearance.color {
+        case "yellow": fg = [1.0, 1.0, 0.90, 0.25]
+        case "cyan": fg = [1.0, 0.25, 0.92, 1.0]
+        case "green": fg = [1.0, 0.35, 0.96, 0.45]
+        default: fg = [1.0, 1.0, 1.0, 1.0]
+        }
+        let bg: [NSNumber]
+        switch appearance.backgroundStyle {
+        case "solid": bg = [1.0, 0.0, 0.0, 0.0]
+        case "semiTransparent": bg = [0.72, 0.0, 0.0, 0.0]
+        default: bg = [0.0, 0.0, 0.0, 0.0]
+        }
+        let edge: CFString
+        switch appearance.edge {
+        case "none": edge = kCMTextMarkupCharacterEdgeStyle_None
+        case "shadow": edge = kCMTextMarkupCharacterEdgeStyle_DropShadow
+        default: edge = kCMTextMarkupCharacterEdgeStyle_Uniform
+        }
+        var attrs: [String: Any] = [
+            kCMTextMarkupAttribute_ForegroundColorARGB as String: fg,
+            kCMTextMarkupAttribute_BackgroundColorARGB as String: bg,
+            kCMTextMarkupAttribute_CharacterBackgroundColorARGB as String: bg,
+            kCMTextMarkupAttribute_RelativeFontSize as String: NSNumber(value: 100.0 * appearance.scale),
+            kCMTextMarkupAttribute_BoldStyle as String: NSNumber(value: appearance.bold),
+            kCMTextMarkupAttribute_CharacterEdgeStyle as String: edge as String
+        ]
+        switch appearance.font {
+        case "rounded":
+            attrs[kCMTextMarkupAttribute_GenericFontFamilyName as String] = kCMTextMarkupGenericFontName_ProportionalSansSerif as String
+            attrs[kCMTextMarkupAttribute_FontFamilyName as String] = "SF Pro Rounded"
+        case "serif":
+            attrs[kCMTextMarkupAttribute_GenericFontFamilyName as String] = kCMTextMarkupGenericFontName_ProportionalSerif as String
+        case "monospaced":
+            attrs[kCMTextMarkupAttribute_GenericFontFamilyName as String] = kCMTextMarkupGenericFontName_Monospace as String
+        default:
+            attrs[kCMTextMarkupAttribute_GenericFontFamilyName as String] = kCMTextMarkupGenericFontName_ProportionalSansSerif as String
+        }
+        let positionPercent: Double
+        switch appearance.position {
+        case "top": positionPercent = 10.0
+        case "lower": positionPercent = 96.0
+        default: positionPercent = 85.0
+        }
+        attrs[kCMTextMarkupAttribute_OrthogonalLinePositionPercentageRelativeToWritingDirection as String] = NSNumber(value: positionPercent)
+        if let rule = AVTextStyleRule(textMarkupAttributes: attrs) {
+            item.textStyleRules = [rule]
+        }
     }
     /// Mid-session sidecars are foreground tracks in the pinned engine. This
     /// does not reload the video or change native PiP's subtitle renditions.
