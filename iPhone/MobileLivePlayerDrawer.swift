@@ -144,6 +144,7 @@ struct MobileLiveDrawerContent: View {
     @State private var replayLoadedForStreamID: Int?
     @State private var selectedReplayDay: Date?
     @AppStorage(SportsVisibility.storageKey) private var hiddenLeaguesRaw = ""
+    @AppStorage(SportsCompetitionVisibility.storageKey) private var hiddenCompetitionsRaw = ""
     @AppStorage(SportsSpoilerSettings.hideAllKey) private var noSpoilers = false
     @AppStorage(SportsSpoilerSettings.teamsKey) private var noSpoilerTeamsRaw = ""
 
@@ -303,8 +304,13 @@ struct MobileLiveDrawerContent: View {
 
     private var matchedGames: [(game: SportsGame, channel: XtreamStream)] {
         let hidden = SportsVisibility.hidden(hiddenLeaguesRaw)
+        let hiddenComps = SportsCompetitionVisibility.hidden(hiddenCompetitionsRaw)
         let all = library.gamesByLeague.values.flatMap { $0 }
-        let liveOrUpcoming = all.filter { ($0.isLive || $0.isUpcoming) && !hidden.contains($0.league) }
+        let liveOrUpcoming = all.filter {
+            ($0.isLive || $0.isUpcoming)
+                && !hidden.contains($0.league)
+                && !($0.league == .soccer && $0.competition.map { hiddenComps.contains($0.id) } == true)
+        }
         var seen: Set<String> = []
         var items: [(game: SportsGame, channel: XtreamStream)] = []
         for game in liveOrUpcoming {

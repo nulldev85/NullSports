@@ -72,9 +72,15 @@ struct SoccerCompetitionFilter: View {
     // Present through the tab-root host. An overlay attached to this button
     // is confined to its Sports header or clipped List row in Settings.
     static func choices(selection: Binding<String?>) -> [MobileMenuItem] {
-        [MobileMenuItem("All competitions", id: "all", isSelected: selection.wrappedValue == nil) {
+        let hidden = SportsCompetitionVisibility.hidden(
+            UserDefaults.standard.string(forKey: SportsCompetitionVisibility.storageKey) ?? ""
+        )
+        let visible = SportsCompetitionCatalog.bundled.competitions.filter {
+            !hidden.contains($0.id) || $0.id == selection.wrappedValue
+        }
+        return [MobileMenuItem("All competitions", id: "all", isSelected: selection.wrappedValue == nil) {
             selection.wrappedValue = nil
-        }] + SportsCompetitionCatalog.bundled.competitions.map { competition in
+        }] + visible.map { competition in
             MobileMenuItem(competition.name, id: competition.id, isSelected: selection.wrappedValue == competition.id) {
                 selection.wrappedValue = competition.id
             }

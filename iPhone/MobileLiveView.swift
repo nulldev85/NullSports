@@ -132,6 +132,7 @@ struct MobileLiveView: View {
                 && recent
                 && library.isListed($0)
                 && !hidden.contains($0.league)
+                && !($0.league == .soccer && $0.competition.map { hiddenComps.contains($0.id) } == true)
                 && (!onlyFollowed || library.isFollowing($0))
                 && (league != .soccer || soccerCompetition == nil || $0.competition?.id == soccerCompetition)
         }.sorted { $0.start > $1.start }
@@ -144,7 +145,12 @@ struct MobileLiveView: View {
     /// preview, whichever league or teams the list below it is showing.
     private func liveEverywhere() -> [SportsGame] {
         let hidden = hiddenLeagues
-        return library.games(for: nil).map(gameStats.shield).filter { $0.isLive && !hidden.contains($0.league) }
+        let hiddenComps = hiddenCompetitions
+        return library.games(for: nil).map(gameStats.shield).filter {
+            $0.isLive
+                && !hidden.contains($0.league)
+                && !($0.league == .soccer && $0.competition.map { hiddenComps.contains($0.id) } == true)
+        }
             .map { (game: $0, followed: library.isFollowing($0)) }
             .sorted { left, right in
                 if left.followed != right.followed { return left.followed }
@@ -1513,7 +1519,7 @@ private struct MobileMatchupRow: View, Equatable {
         return home >= away
     }
     private var crunchBadge: MobileGameCrunchBadge? {
-        isFinal ? nil : MobileGameCrunchBadge.badge(for: game)
+        (isFinal || hidesScores) ? nil : MobileGameCrunchBadge.badge(for: game)
     }
 
     var body: some View {

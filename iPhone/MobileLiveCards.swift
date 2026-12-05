@@ -356,7 +356,7 @@ struct MobileFeaturedGameHero: View {
         return home >= away
     }
     private var crunchBadge: MobileGameCrunchBadge? {
-        game.isLive ? MobileGameCrunchBadge.badge(for: game) : nil
+        showsLiveScore ? MobileGameCrunchBadge.badge(for: game) : nil
     }
 
     var body: some View {
