@@ -210,6 +210,12 @@ struct MobileGuideView: View {
     /// A search looks through every channel, whatever the Guide is showing.
     private var searching: Bool { !query.isEmpty }
 
+    /// Settings › Playback › Multiple Versions: a channel's HD, FHD and 4K
+    /// copies as one entry.
+    @AppStorage(PlaybackSettingsStore.channelsGroupSimilarKey) private var groupSimilarChannels = true
+    /// Settings › Playback › Multiple Versions: a channel with several
+    /// versions starts the one that measures best.
+    @AppStorage(PlaybackSettingsStore.channelsChooseAutomaticallyKey) private var chooseChannelsAutomatically = false
     @State private var loadedChannels: [XtreamStream] = []
     @State private var installedChannelRequest: ChannelRequest?
     private var channels: [XtreamStream] {
@@ -234,7 +240,8 @@ struct MobileGuideView: View {
                 recents: !searching && filter.isRecents ? library.recentStreamOrder : [],
                 hiddenCategories: hiddenCategoryIDs, gamePicker: game != nil,
                 recommendedID: recommendedStreamID,
-                categoryPrefix: searching ? nil : filter.providerID.map { $0.uuidString + "|" }))
+                categoryPrefix: searching ? nil : filter.providerID.map { $0.uuidString + "|" },
+                groupsSimilar: groupSimilarChannels))
     }
     private func updateChannels() async {
         let request = channelRequest
@@ -1126,6 +1133,26 @@ struct MobileGuideView: View {
         playback = MobilePlaybackController()
         selectedStream = stream
         setExpanded(true)
+        // Choose automatically: the version of the channel that measures
+        // best starts, the player already open while it is found.
+        guard chooseChannelsAutomatically, library.qualityVersions(for: stream).count > 1 else {
+            beginChannel(stream)
+            return
+        }
+        let request = UUID()
+        qualityRequest = request
+        qualityTask = Task { @MainActor in
+            let chosen = await library.bestVersion(of: stream) ?? stream
+            guard !Task.isCancelled, qualityRequest == request, selectedStream?.id == stream.id else { return }
+            qualityRequest = nil
+            qualityTask = nil
+            selectedStream = chosen
+            beginChannel(chosen)
+        }
+    }
+
+    /// A channel the player has just been opened on starts playing.
+    private func beginChannel(_ stream: XtreamStream) {
         playback.remoteHandoffTitle = stream.name
         playback.remoteHandoffSubtitle = library.guidePrograms(for: stream).first(where: \.isLive)?.title
         playback.start(urls: library.playbackURLs(for: stream), channelID: stream.id)

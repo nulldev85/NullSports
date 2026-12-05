@@ -180,6 +180,25 @@ final class SportsRefreshRegressionTests: XCTestCase {
         XCTAssertEqual(picker.map(\.id), [3, 2, 1, 4, 5])
     }
 
+    func testSimilarChannelsGroupByNameAndGuideButNeverAcrossGuides() async throws {
+        let channels: [(Int, String, String?)] = [
+            (1, "ESPN HD", "espn.us"), (2, "US: ESPN 4K", "espn.us"), (3, "ESPN FHD", "espn.uk"),
+            (4, "CNN", nil), (5, "CNN HD", nil), (6, "4K", nil), (7, "HD", nil)
+        ]
+        let streams = channels.map {
+            XtreamStream(num: $0.0, name: $0.1, streamType: "live", streamID: $0.0,
+                         streamIcon: nil, epgChannelID: $0.2, categoryID: "sports")
+        }
+        let grouped = try await GuideChannelList.load(streams, query: .init(groupsSimilar: true))
+        XCTAssertEqual(grouped.map(\.id), [1, 3, 4, 6, 7],
+                       "Copies of a channel on the same guide share one entry; another guide, or no name left, stays apart")
+        let ungrouped = try await GuideChannelList.load(streams, query: .init())
+        XCTAssertEqual(ungrouped.map(\.id), [1, 2, 3, 4, 5, 6, 7])
+        let favorites = try await GuideChannelList.load(streams, query: .init(favoritesOnly: true,
+            favorites: [2, 1], groupsSimilar: true))
+        XCTAssertEqual(favorites.map(\.id), [2, 1], "A personal list keeps every channel the viewer chose")
+    }
+
     func testOneProvidersChannelsAreFoundByTheirCategoriesPrefix() async throws {
         let purple = "11111111-1111-1111-1111-111111111111|", blue = "22222222-2222-2222-2222-222222222222|"
         let streams = [(1, purple + "sports"), (2, blue + "sports"), (3, purple + "news"), (4, blue + "news")].map {

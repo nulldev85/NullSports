@@ -1121,6 +1121,8 @@ final class MobilePlaybackController: ObservableObject {
                 view.removePlayerLayer()
                 view.installEngineSurface(session.surface)
             }
+            // Settings › Playback › Player & Engines, as MPVKit sends it.
+            session.userAgent = PlaybackSettingsStore.customUserAgent(in: defaults)
             session.load(url: url, startPosition: isLive ? nil : openingPlace,
                          isLive: isLive && !sourceIsRecording, expectedDuration: nil,
                          primary: isPrimaryOutput, matchContent: false,

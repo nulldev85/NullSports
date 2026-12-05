@@ -808,6 +808,9 @@ struct MediaCatalogsScreen: View {
     @State private var heroPlayableItem: MediaItem?
     @State private var isVisible = false
     #if !os(tvOS)
+    /// Settings › Playback › While Watching: a Continue Watching or Up Next
+    /// card plays straight away, rather than opening its title's page.
+    @AppStorage(PlaybackSettingsStore.playWithOneTapKey) private var playWithOneTap = true
     @State private var phoneScrollActivity = MobileLibraryScrollActivity()
     @Environment(\.mobileUsesVerticalBars) private var verticalBars
     /// The tab's page colour, which the hero sets to its title's. Its colour
@@ -1883,7 +1886,8 @@ struct MediaCatalogsScreen: View {
             #if !os(tvOS)
             let shape = MediaArtShape.forItems(items, shelfID: id, landscape: media.landscapePosters)
             MobileLibraryShelf(items: items, shape: shape, showsResumeProgress: Self.usesWatchingCards(id)) { item in
-                if let page = pageItem(for: item, opensPages: opensPages) { pushed = page }
+                if Self.usesWatchingCards(id), playWithOneTap { heroPlayableItem = item }
+                else if let page = pageItem(for: item, opensPages: opensPages) { pushed = page }
                 else { heroPlayableItem = item }
             }
             #else

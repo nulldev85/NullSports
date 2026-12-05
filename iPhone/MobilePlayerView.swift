@@ -79,6 +79,11 @@ struct MobilePlayerView: View {
     @State private var onlineSubtitleSession = UUID()
     @State private var recentlySkipped: MobileSkipAction?
     @AppStorage(PlaybackSettingsStore.autoSkipKey) private var autoSkip = false
+    /// Settings › Playback › While Watching: a film's or episode's rating in
+    /// the top corner for a few seconds as it starts.
+    @AppStorage(PlaybackSettingsStore.showAgeRatingKey) private var showAgeRating = true
+    @State private var ageRatingVisible = false
+    @State private var ageRatingShown = false
 
     var body: some View {
         ZStack {
@@ -135,6 +140,18 @@ struct MobilePlayerView: View {
                     PlaybackDiagnosticsOverlay(controller: controller)
                     Spacer()
                 }
+            }
+            if ageRatingVisible, let rating = ageRating {
+                VStack {
+                    HStack {
+                        ageRatingBadge(rating)
+                        Spacer(minLength: 0)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(.leading, 20).padding(.top, 14)
+                .allowsHitTesting(false)
+                .transition(.opacity)
             }
             if controlsVisible && !MobileScreenLock.shared.isLocked {
                 // A shade at the top and the foot, so white controls read on
@@ -276,9 +293,42 @@ struct MobilePlayerView: View {
             controller.handleScenePhase(active: phase == .active)
         }
         .onChange(of: controller.isPlaying) { _, playing in
-            if playing { onPlaybackStarted?(); scheduleAutoHide() }
+            if playing { onPlaybackStarted?(); scheduleAutoHide(); showAgeRatingOnce() }
             else { hideControlsTask?.cancel(); controlsVisible = true }
         }
+        .animation(.easeInOut(duration: 0.35), value: ageRatingVisible)
+    }
+
+    /// The rating of the film or episode playing, when it has one.
+    private var ageRating: String? {
+        guard !isLive, let rating = discoveryItem?.officialRating?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !rating.isEmpty else { return nil }
+        return rating
+    }
+
+    /// Once, as the title first plays: its rating for five seconds.
+    private func showAgeRatingOnce() {
+        guard !ageRatingShown else { return }
+        ageRatingShown = true
+        guard showAgeRating, ageRating != nil else { return }
+        ageRatingVisible = true
+        Task {
+            try? await Task.sleep(for: .seconds(5))
+            ageRatingVisible = false
+        }
+    }
+
+    private func ageRatingBadge(_ rating: String) -> some View {
+        HStack(spacing: 10) {
+            Capsule().fill(LineupStyle.highlight).frame(width: 3, height: 28)
+            Text(rating)
+                .font(.inter(17, .bold))
+                .foregroundStyle(.white)
+        }
+        .padding(.horizontal, 12).padding(.vertical, 8)
+        .background(Color.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .shadow(color: .black.opacity(0.35), radius: 8, y: 2)
+        .accessibilityLabel("Rated \(rating)")
     }
 
     @ViewBuilder

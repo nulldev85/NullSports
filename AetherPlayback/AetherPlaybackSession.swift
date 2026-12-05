@@ -41,6 +41,10 @@ public final class AetherPlaybackSession {
     private var liveSource = false
     private var subtitleDelay: Double = 0
     public private(set) var isOpen = false
+    /// A User-Agent for every request the engine makes for the next load --
+    /// its own fetches and, on native HLS, the AVURLAsset's. Nil or empty is
+    /// the engine's own.
+    public var userAgent: String?
     private var probedVideoSize: CGSize = .zero
     public var videoSize: CGSize {
         let current = engine.softwareDisplaySize ?? engine.currentAVPlayerItem?.presentationSize ?? .zero
@@ -293,6 +297,9 @@ public final class AetherPlaybackSession {
         #endif
         options.preferredAudioLanguages = preferredAudioLanguages
         options.preferredSubtitleLanguages = preferredSubtitleLanguages
+        if let agent = userAgent?.trimmingCharacters(in: .whitespacesAndNewlines), !agent.isEmpty {
+            options.httpHeaders["User-Agent"] = agent
+        }
         options.declaredDurationSeconds = expectedDuration
         options.suppressDisplayCriteria = !matchContent
         options.matchContentEnabled = matchContent

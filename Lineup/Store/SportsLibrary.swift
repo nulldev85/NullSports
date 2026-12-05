@@ -5192,6 +5192,23 @@ final class SportsLibrary {
 
     /// Finds every quality version of `current` across all connected playlists,
     /// ranked highest resolution/frame-rate first.
+    /// The version of a channel that plays best, measured -- Settings ›
+    /// Playback › Multiple Versions › Choose automatically. Nil when the
+    /// channel has no other version, or the choice was overtaken.
+    func bestVersion(of stream: XtreamStream) async -> XtreamStream? {
+        let versions = qualityVersions(for: stream)
+        guard versions.count > 1 else { return nil }
+        let context = ["channel", activeProfile?.id.uuidString ?? "", GuideChannelList.versionKey(for: stream.name)]
+            .joined(separator: "|")
+        let candidates = versions.map { version in
+            LiveQualityVerifier.Candidate(id: version.stream.id, urls: sourcePlaybackURLs(for: version.stream),
+                                          context: context, advertisedHeight: version.rankHeight)
+        }
+        let selection = await LiveQualityVerifier.shared.best(candidates, fallback: stream.id)
+        guard !selection.wasCancelled, !Task.isCancelled else { return nil }
+        return versions.first { $0.stream.id == selection.streamID }?.stream
+    }
+
     func qualityVersions(for current: XtreamStream, liveCodec: String? = nil) -> [ChannelQualityVersion] {
         let targetKey = Self.canonicalChannelKey(for: current.name)
         let targetEPG = current.epgChannelID?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -5350,21 +5367,7 @@ final class SportsLibrary {
     }
 
     private static func canonicalChannelKey(for rawName: String) -> String {
-        var text = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
-        // Strip leading country/region prefixes like "US:", "USA |", "UK -", "EN |"
-        if let range = text.range(of: #"^(?:[A-Z]{2,3}\s*[:|\-]\s*)+"#, options: [.regularExpression, .caseInsensitive]) {
-            text.removeSubrange(range)
-        }
-        let noiseTokens: Set<String> = [
-            "4k", "8k", "uhd", "fhd", "fullhd", "hd", "sd", "hevc", "h265", "x265", "h264", "av1",
-            "hdr", "hdr10", "dv", "raw", "vip", "backup", "low", "hq", "60fps", "50fps", "30fps",
-            "60hz", "50hz", "2160p", "1080p", "720p", "480p", "2160p60", "1080p60", "720p60",
-            "us", "usa", "uk", "ca", "en"
-        ]
-        let tokens = text.lowercased()
-            .components(separatedBy: CharacterSet.alphanumerics.inverted)
-            .filter { !$0.isEmpty && !noiseTokens.contains($0) }
-        return tokens.joined(separator: " ")
+        GuideChannelList.versionKey(for: rawName)
     }
     #endif
 }

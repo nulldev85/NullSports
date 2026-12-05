@@ -16,6 +16,9 @@ enum GuideChannelList {
         /// One provider's channels only, where several are combined: their
         /// categories' IDs begin with it.
         var categoryPrefix: String? = nil
+        /// One entry for a channel's HD, FHD and 4K copies: the first, in
+        /// the list's order. Settings › Playback › Multiple Versions.
+        var groupsSimilar = false
     }
 
     @MainActor
@@ -56,11 +59,45 @@ enum GuideChannelList {
                 return $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
             }
         }
+        if query.groupsSimilar, !personal, !query.gamePicker {
+            // The same channel by name, once its quality and region tags are
+            // set aside, and by guide: two channels both called ESPN with
+            // different guides are different channels.
+            var seen = Set<String>()
+            result = try result.filter { stream in
+                try Task.checkCancellation()
+                let key = versionKey(for: stream.name)
+                guard !key.isEmpty else { return true }
+                let guide = stream.epgChannelID?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+                return seen.insert(key + "|" + guide).inserted
+            }
+        }
         if query.gamePicker, let recommended = query.recommendedID,
            let index = result.firstIndex(where: { $0.id == recommended }), index != 0 {
             result.insert(result.remove(at: index), at: 0)
         }
         try Task.checkCancellation()
         return result
+    }
+
+    /// A channel's name with its quality, codec and region tags set aside,
+    /// so "US: ESPN FHD" and "ESPN 4K" are both "espn". Empty when nothing is
+    /// left of it.
+    static func versionKey(for rawName: String) -> String {
+        var text = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Leading country/region prefixes like "US:", "USA |", "UK -", "EN |".
+        if let range = text.range(of: #"^(?:[A-Z]{2,3}\s*[:|\-]\s*)+"#, options: [.regularExpression, .caseInsensitive]) {
+            text.removeSubrange(range)
+        }
+        let noiseTokens: Set<String> = [
+            "4k", "8k", "uhd", "fhd", "fullhd", "hd", "sd", "hevc", "h265", "x265", "h264", "av1",
+            "hdr", "hdr10", "dv", "raw", "vip", "backup", "low", "hq", "60fps", "50fps", "30fps",
+            "60hz", "50hz", "2160p", "1080p", "720p", "480p", "2160p60", "1080p60", "720p60",
+            "us", "usa", "uk", "ca", "en"
+        ]
+        return text.lowercased()
+            .components(separatedBy: CharacterSet.alphanumerics.inverted)
+            .filter { !$0.isEmpty && !noiseTokens.contains($0) }
+            .joined(separator: " ")
     }
 }
