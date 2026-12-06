@@ -33,9 +33,19 @@ final class MobileLibraryTint {
 /// The page colour itself, filling whatever it is put behind.
 struct MobileLibraryTintFill: View {
     let tint: MobileLibraryTint?
+    @AppStorage(LineupBackgroundTheme.storageKey) private var backgroundRaw = LineupBackgroundTheme.dynamic.rawValue
+    @AppStorage(LineupAccent.storageKey) private var accentHex = LineupAccent.red.hex
 
     var body: some View {
-        Rectangle().fill(tint?.shown ?? LineupStyle.background)
+        let mode = LineupBackgroundTheme(rawValue: backgroundRaw) ?? .dynamic
+        switch mode {
+        case .black:
+            Rectangle().fill(Color.black)
+        case .tinted:
+            Rectangle().fill(LineupAccent.accent(forHex: accentHex).tintedGround)
+        case .dynamic:
+            Rectangle().fill(tint?.shown ?? LineupStyle.background)
+        }
     }
 }
 
@@ -77,15 +87,17 @@ private struct MobileLibraryGround: ViewModifier {
 /// screen rather than one flat fill.
 private struct MobileLibraryPageGround: View {
     let tint: MobileLibraryTint?
+    @AppStorage(LineupBackgroundTheme.storageKey) private var backgroundRaw = LineupBackgroundTheme.dynamic.rawValue
 
     var body: some View {
+        let mode = LineupBackgroundTheme(rawValue: backgroundRaw) ?? .dynamic
         MobileLibraryTintFill(tint: tint)
             .overlay {
                 LinearGradient(stops: [.init(color: .clear, location: 0.5),
-                                       .init(color: .black.opacity(0.3), location: 1)],
+                                       .init(color: .black.opacity(mode == .tinted ? 0.22 : 0.3), location: 1)],
                                startPoint: .top, endPoint: .bottom)
-                    // The plain ground is dark enough already.
-                    .opacity(tint?.shown == nil ? 0 : 1)
+                    // Black is already pure black; plain dynamic ground is dark enough already.
+                    .opacity(mode == .black || (mode == .dynamic && tint?.shown == nil) ? 0 : 1)
             }
     }
 }

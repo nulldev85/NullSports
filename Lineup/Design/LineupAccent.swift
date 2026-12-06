@@ -111,4 +111,61 @@ struct LineupAccent: Identifiable, Equatable, Sendable {
         func byte(_ value: CGFloat) -> Int { Int((min(max(value, 0), 1) * 255).rounded()) }
         return String(format: "%02X%02X%02X", byte(red), byte(green), byte(blue))
     }
+
+    /// Deep, rich accent-tinted page canvas matching the reference Red theme
+    /// luminance/saturation across every accent hue.
+    var tintedGround: Color {
+        Color(hue: hsb.hue, saturation: min(0.74, max(0.50, hsb.saturation * 0.80)), brightness: 0.22)
+    }
+
+    /// Soft ambient charcoal-tinted ground used by TV Guide in Dynamic mode.
+    var dynamicGuideGround: Color {
+        Color(hue: hsb.hue, saturation: 0.16, brightness: 0.19)
+    }
+
+    /// Center glow on the Theme preview screen.
+    var themeGlowCenter: Color {
+        Color(hue: hsb.hue, saturation: min(0.78, max(0.54, hsb.saturation * 0.84)), brightness: 0.34)
+    }
+
+    /// Outer edge tone on the Theme preview screen.
+    var themeGlowEdge: Color {
+        Color(hue: hsb.hue, saturation: min(0.72, max(0.48, hsb.saturation * 0.78)), brightness: 0.14)
+    }
+
+    /// Squircle icon tile backdrop on the Theme preview screen.
+    var themeTileFill: Color {
+        Color(hue: hsb.hue, saturation: min(0.74, max(0.50, hsb.saturation * 0.80)), brightness: 0.25)
+    }
+
+    /// Active segment pill color on the Theme screen's Background selector.
+    var themePillFill: Color {
+        Color(hue: hsb.hue, saturation: min(0.86, max(0.60, hsb.saturation * 0.92)), brightness: 0.68)
+    }
+}
+
+/// App-wide background treatment for Library, TV Guide, and Settings.
+enum LineupBackgroundTheme: String, CaseIterable, Identifiable, Sendable {
+    case black
+    case tinted
+    case dynamic
+
+    static let storageKey = "lineup.appearance.backgroundTheme"
+    var id: String { rawValue }
+
+    static var current: LineupBackgroundTheme {
+        guard let raw = UserDefaults.standard.string(forKey: storageKey),
+              let value = LineupBackgroundTheme(rawValue: raw) else {
+            return .dynamic
+        }
+        return value
+    }
+
+    func label(for accent: LineupAccent) -> String {
+        switch self {
+        case .black: "Black"
+        case .tinted: accent.name
+        case .dynamic: "Dynamic"
+        }
+    }
 }

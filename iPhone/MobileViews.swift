@@ -465,13 +465,24 @@ private struct MobileSettingsRowsStyle: ViewModifier {
 /// nothing to show.
 struct MobileSettingsBackdrop: View {
     @AppStorage(LineupAccent.storageKey) private var accentHex = LineupAccent.red.hex
+    @AppStorage(LineupBackgroundTheme.storageKey) private var backgroundRaw = LineupBackgroundTheme.dynamic.rawValue
 
     var body: some View {
-        let accent = LineupAccent.accent(forHex: accentHex).color
+        let accent = LineupAccent.accent(forHex: accentHex)
+        let mode = LineupBackgroundTheme(rawValue: backgroundRaw) ?? .dynamic
         ZStack {
-            LineupPresentationStyle.ground
-            RadialGradient(colors: [accent.opacity(0.26), .clear], center: UnitPoint(x: 0.1, y: 0.02),
-                           startRadius: 0, endRadius: 460)
+            switch mode {
+            case .black:
+                Color.black
+            case .tinted:
+                accent.tintedGround
+                RadialGradient(colors: [accent.color.opacity(0.22), .clear], center: UnitPoint(x: 0.1, y: 0.02),
+                               startRadius: 0, endRadius: 460)
+            case .dynamic:
+                LineupPresentationStyle.ground
+                RadialGradient(colors: [accent.color.opacity(0.26), .clear], center: UnitPoint(x: 0.1, y: 0.02),
+                               startRadius: 0, endRadius: 460)
+            }
         }
         .ignoresSafeArea()
         .accessibilityHidden(true)
@@ -975,6 +986,7 @@ struct MobileAccountView: View {
     @EnvironmentObject private var cloud: CloudSettingsSync
     @State private var clearingPreferences = false
     @AppStorage(LineupAccent.storageKey) private var accentHex = LineupAccent.red.hex
+    @AppStorage(LineupBackgroundTheme.storageKey) private var backgroundThemeRaw = LineupBackgroundTheme.dynamic.rawValue
     @AppStorage(MobileNavigationStyle.glassKey) private var navigationGlass = false
     @AppStorage(MobilePlaybackPreference.storageKey) private var playbackEngine = MobilePlaybackPreference.aether.rawValue
     @AppStorage(AppSearchGenre.visibilityKey) private var showsSearchGenres = true
@@ -1523,16 +1535,20 @@ struct MobileAccountView: View {
 
     private var appearanceSection: some View {
         let accent = LineupAccent.accent(forHex: accentHex)
+        let bgMode = LineupBackgroundTheme(rawValue: backgroundThemeRaw) ?? .dynamic
+        let themeLabel = bgMode == .tinted ? accent.name : "\(accent.name) · \(bgMode.label(for: accent))"
         let footerText = MobileNavigationStyle.supportsGlass
             ? "Off uses Lineup’s rectangular navigation bar. On uses Apple’s Liquid Glass."
             : "Lineup’s rectangular navigation bar is enabled. Liquid Glass requires iOS 26 or later."
         return settingsGroup("APPEARANCE", footer: footerText) {
-            Button { choosingAccent = true } label: {
-                cardRow(title: "Accent Color", symbol: "paintpalette.fill",
+            NavigationLink {
+                MobileThemeSettingsView()
+            } label: {
+                cardRow(title: "Theme", symbol: "paintpalette.fill",
                         tint: accent.color, showsChevron: true) {
                     HStack(spacing: 6) {
                         Circle().fill(accent.color).frame(width: 10, height: 10)
-                        Text(accent.name)
+                        Text(themeLabel)
                             .font(.inter(12.5, .semibold))
                             .foregroundStyle(Color.white.opacity(0.66))
                     }

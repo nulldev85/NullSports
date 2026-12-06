@@ -1837,10 +1837,19 @@ final class MobileGuideCategoryMemo {
 /// quiet live time pill at rest and turns into a tappable `NOW` jump button
 /// once scrolled into future hours.
 private struct MobileGuideBackdrop: View {
+    @AppStorage(LineupBackgroundTheme.storageKey) private var backgroundRaw = LineupBackgroundTheme.dynamic.rawValue
+    @AppStorage(LineupAccent.storageKey) private var accentHex = LineupAccent.red.hex
+
     var body: some View {
-        ZStack {
-            Color(white: 0.035)
-            LineupStyle.highlight.opacity(0.14)
+        let mode = LineupBackgroundTheme(rawValue: backgroundRaw) ?? .dynamic
+        let accent = LineupAccent.accent(forHex: accentHex)
+        switch mode {
+        case .black:
+            Color.black
+        case .tinted:
+            accent.tintedGround
+        case .dynamic:
+            accent.dynamicGuideGround
         }
     }
 }
