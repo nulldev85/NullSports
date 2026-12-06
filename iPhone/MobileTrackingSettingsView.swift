@@ -589,17 +589,28 @@ struct MobileSimklLinkView: View {
                 remainingSeconds = max(0, Int(pin.expiresAt.timeIntervalSinceNow.rounded()))
                 loading = false
 
-                var nextPoll = Date().addingTimeInterval(pin.pollInterval)
+                var pollInterval = pin.pollInterval
+                var nextPoll = Date().addingTimeInterval(pollInterval)
                 while !Task.isCancelled {
                     let left = Int(pin.expiresAt.timeIntervalSinceNow.rounded())
                     remainingSeconds = max(0, left)
                     if left <= 0 { break }
                     if Date() >= nextPoll {
-                        nextPoll = Date().addingTimeInterval(pin.pollInterval)
-                        if (try? await simkl.pollPIN(pin)) == true {
+                        nextPoll = Date().addingTimeInterval(pollInterval)
+                        let outcome = (try? await simkl.pollPIN(pin)) ?? .pending
+                        switch outcome {
+                        case .linked:
                             UINotificationFeedbackGenerator().notificationOccurred(.success)
                             dismiss()
                             return
+                        case .slowDown:
+                            pollInterval += 5
+                            nextPoll = Date().addingTimeInterval(pollInterval)
+                        case .expired:
+                            remainingSeconds = 0
+                            return
+                        case .pending:
+                            break
                         }
                     }
                     try? await Task.sleep(for: .seconds(1))
