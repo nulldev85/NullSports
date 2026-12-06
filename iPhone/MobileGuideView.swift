@@ -1285,7 +1285,7 @@ struct MobileGuideView: View {
     }
 
     private func resetGuideScrollPosition() {
-        gridScroll.x = window.x(window.anchor)
+        gridScroll.x = 0
         resetPosition = UUID()
     }
 
@@ -1503,7 +1503,7 @@ struct MobileGuideView: View {
                 .background(MobileGuideScrollConfiguration(
                     horizontal: true,
                     resetToken: resetPosition,
-                    initialOffsetX: window.x(window.anchor)
+                    initialOffsetX: 0
                 ))
                 .background {
                     GeometryReader { position in
@@ -1841,8 +1841,7 @@ private struct MobileGuideRulerCorner: View {
     }
 
     var body: some View {
-        let anchorX = window.x(window.anchor)
-        let scrolledAway = abs(scroll.x - anchorX) > 28
+        let scrolledAway = scroll.x > 28
         ZStack(alignment: .leading) {
             Color.black
             Button(action: onReturnToNow) {
