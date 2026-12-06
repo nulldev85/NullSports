@@ -53,7 +53,7 @@ enum SimklError: LocalizedError {
 }
 
 /// Manages Simkl AUTH V2 PIN-code linking, secure Keychain token storage,
-/// automatic refresh-token rotation, and watch history sync.
+/// automatic refresh-token rotation, and two-way watch history sync.
 @MainActor
 @Observable
 final class SimklTrackingStore {
@@ -63,6 +63,7 @@ final class SimklTrackingStore {
     private static let accountDefaultsKey = "Lineup.tracking.simklAccount.v1"
     private static let lastSyncedKey = "Lineup.tracking.simklLastSynced.v1"
     private static let syncedCountKey = "Lineup.tracking.simklSyncedCount.v1"
+    private static let recordsDefaultsKey = "Lineup.tracking.simklRecords.v1"
     private static let tokenExpiresAtKey = "Lineup.tracking.simklTokenExpiresAt.v1"
     private static let keychainService = "com.nulldev85.Lineup.simkl"
     private static let keychainAccessAccount = "access_token"
@@ -74,6 +75,11 @@ final class SimklTrackingStore {
     private(set) var lastSynced: Date?
     private(set) var syncedCount: Int = 0
     private(set) var lastError: String?
+    private(set) var records: [MDBListTrackingRecord] = []
+
+    /// Invoked whenever Simkl watch history records change (sync, write, or unlink)
+    /// so `MediaLibrary` can merge them into Watched badges, History, and Up Next.
+    @ObservationIgnored var onRecordsUpdated: (([MDBListTrackingRecord]) -> Void)?
 
     var isLinked: Bool { account != nil && accessToken != nil }
 
@@ -121,6 +127,13 @@ final class SimklTrackingStore {
             lastSynced = Date(timeIntervalSince1970: ts)
         }
         syncedCount = UserDefaults.standard.integer(forKey: Self.syncedCountKey)
+        if account != nil,
+           let data = UserDefaults.standard.data(forKey: Self.recordsDefaultsKey),
+           let saved = try? JSONDecoder().decode([MDBListTrackingRecord].self, from: data) {
+            records = saved
+        } else {
+            records = []
+        }
     }
 
     /// Starts Simkl AUTH V2 Device Authorization (`POST /oauth2/device`).
@@ -231,8 +244,9 @@ final class SimklTrackingStore {
         }
     }
 
+    /// Pulls watched movies, shows, and anime from Simkl and notifies `MediaLibrary`.
     func syncNow() async {
-        guard let clientID = effectiveClientID else { return }
+        guard let clientID = effectiveClientID, isLinked else { return }
         guard !isSyncing else { return }
         isSyncing = true
         lastError = nil
@@ -244,8 +258,8 @@ final class SimklTrackingStore {
         }
 
         do {
-            var request = URLRequest(url: URL(string: "https://api.simkl.com/sync/all-items/")!)
-            request.timeoutInterval = 20
+            var request = URLRequest(url: URL(string: "https://api.simkl.com/sync/all-items/?extended=full")!)
+            request.timeoutInterval = 25
             request.setValue("application/json", forHTTPHeaderField: "Accept")
             request.setValue(Self.userAgent, forHTTPHeaderField: "User-Agent")
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
@@ -262,12 +276,14 @@ final class SimklTrackingStore {
                 lastError = "Simkl sync failed. Try again in a moment."
                 return
             }
+
             if let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-                let movies = (root["movies"] as? [Any])?.count ?? 0
-                let shows = (root["shows"] as? [Any])?.count ?? 0
-                let anime = (root["anime"] as? [Any])?.count ?? 0
-                syncedCount = movies + shows + anime
+                let parsed = Self.parseAllItems(root)
+                syncedCount = parsed.titleCount
+                records = parsed.records
                 UserDefaults.standard.set(syncedCount, forKey: Self.syncedCountKey)
+                persistRecords()
+                onRecordsUpdated?(records)
             }
             let now = Date()
             lastSynced = now
@@ -277,6 +293,96 @@ final class SimklTrackingStore {
         }
     }
 
+    /// Pushes a watched or unwatched event from Lineup to Simkl (`/sync/history` or `/sync/history/remove`).
+    func syncHistory(played: Bool, target: MDBListTrackingTarget, at date: Date = Date()) async {
+        guard isLinked, let clientID = effectiveClientID, target.valid else { return }
+        guard let token = await validAccessToken(clientID: clientID) else { return }
+
+        let endpoint = played
+            ? "https://api.simkl.com/sync/history"
+            : "https://api.simkl.com/sync/history/remove"
+        guard let url = URL(string: endpoint),
+              let body = try? JSONSerialization.data(withJSONObject: target.watchedBody(at: date)) else {
+            return
+        }
+
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 15
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue(Self.userAgent, forHTTPHeaderField: "User-Agent")
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.setValue(clientID, forHTTPHeaderField: "simkl-api-key")
+        request.httpBody = body
+
+        do {
+            var (_, response) = try await URLSession.shared.data(for: request)
+            if let http = response as? HTTPURLResponse, http.statusCode == 401,
+               let refreshed = await refreshAccessToken(clientID: clientID) {
+                request.setValue("Bearer \(refreshed)", forHTTPHeaderField: "Authorization")
+                (_, response) = try await URLSession.shared.data(for: request)
+            }
+            guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else { return }
+
+            // Optimistically update cached Simkl records so Library reflects it immediately.
+            records.removeAll { $0.target.key == target.key }
+            if played {
+                records.append(MDBListTrackingRecord(
+                    target: target,
+                    state: .watched,
+                    progress: 100,
+                    updatedAt: date
+                ))
+            }
+            persistRecords()
+            onRecordsUpdated?(records)
+        } catch {
+            // Non-fatal: local tracking still holds the authoritative state.
+        }
+    }
+
+    /// Sends real-time playback scrobble (`start`, `pause`, or `stop`) to Simkl.
+    func scrobble(action: String, target: MDBListTrackingTarget, progress: Double) async {
+        guard isLinked, let clientID = effectiveClientID, target.valid, target.kind != .show else { return }
+        guard let token = await validAccessToken(clientID: clientID) else { return }
+        guard let url = URL(string: "https://api.simkl.com/scrobble/\(action)") else { return }
+
+        var payload: [String: Any] = [
+            "progress": min(100, max(0, progress))
+        ]
+        if target.kind == .movie {
+            payload["movie"] = ["ids": target.wireIDs]
+        } else {
+            payload["show"] = ["ids": target.wireIDs]
+            payload["episode"] = [
+                "season": target.season ?? 0,
+                "number": target.episode ?? 0
+            ]
+        }
+        guard let body = try? JSONSerialization.data(withJSONObject: payload) else { return }
+
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 15
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue(Self.userAgent, forHTTPHeaderField: "User-Agent")
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.setValue(clientID, forHTTPHeaderField: "simkl-api-key")
+        request.httpBody = body
+
+        do {
+            var (_, response) = try await URLSession.shared.data(for: request)
+            if let http = response as? HTTPURLResponse, http.statusCode == 401,
+               let refreshed = await refreshAccessToken(clientID: clientID) {
+                request.setValue("Bearer \(refreshed)", forHTTPHeaderField: "Authorization")
+                (_, response) = try await URLSession.shared.data(for: request)
+            }
+            _ = response
+        } catch {}
+    }
+
     func unlink() {
         Self.deleteKeychain(account: Self.keychainAccessAccount)
         Self.deleteKeychain(account: Self.keychainRefreshAccount)
@@ -284,10 +390,19 @@ final class SimklTrackingStore {
         lastSynced = nil
         syncedCount = 0
         lastError = nil
+        records = []
         UserDefaults.standard.removeObject(forKey: Self.accountDefaultsKey)
         UserDefaults.standard.removeObject(forKey: Self.lastSyncedKey)
         UserDefaults.standard.removeObject(forKey: Self.syncedCountKey)
+        UserDefaults.standard.removeObject(forKey: Self.recordsDefaultsKey)
         UserDefaults.standard.removeObject(forKey: Self.tokenExpiresAtKey)
+        onRecordsUpdated?([])
+    }
+
+    private func persistRecords() {
+        if let data = try? JSONEncoder().encode(records) {
+            UserDefaults.standard.set(data, forKey: Self.recordsDefaultsKey)
+        }
     }
 
     private func validAccessToken(clientID: String) async -> String? {
@@ -373,6 +488,95 @@ final class SimklTrackingStore {
             id: decoded.account?.id ?? 0,
             username: decoded.user?.name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "Simkl"
         )
+    }
+
+    // MARK: - Simkl Response Parsing
+
+    private static func parseAllItems(_ root: [String: Any]) -> (titleCount: Int, records: [MDBListTrackingRecord]) {
+        let movies = root["movies"] as? [[String: Any]] ?? []
+        let shows = root["shows"] as? [[String: Any]] ?? []
+        let anime = root["anime"] as? [[String: Any]] ?? []
+        var parsed: [MDBListTrackingRecord] = []
+
+        for row in movies {
+            let status = (row["status"] as? String)?.lowercased() ?? ""
+            guard status == "completed" else { continue }
+            guard let movie = row["movie"] as? [String: Any] else { continue }
+            let ids = normalizedIDs(from: movie["ids"] as? [String: Any])
+            let target = MDBListTrackingTarget(kind: .movie, ids: ids)
+            guard target.valid else { continue }
+            let watchedAt = parseDate(row["last_watched_at"] as? String)
+                ?? parseDate(row["added_to_watchlist_at"] as? String)
+                ?? Date(timeIntervalSince1970: 1)
+            parsed.append(MDBListTrackingRecord(
+                target: target,
+                state: .watched,
+                progress: 100,
+                updatedAt: watchedAt
+            ))
+        }
+
+        for row in shows + anime {
+            guard let show = row["show"] as? [String: Any] else { continue }
+            let showIDs = normalizedIDs(from: show["ids"] as? [String: Any])
+            guard !showIDs.isEmpty else { continue }
+            let showDate = parseDate(row["last_watched_at"] as? String)
+                ?? Date(timeIntervalSince1970: 1)
+            let seasons = row["seasons"] as? [[String: Any]] ?? []
+            for season in seasons {
+                guard let seasonNumber = intValue(season["number"]) else { continue }
+                let episodes = season["episodes"] as? [[String: Any]] ?? []
+                for episode in episodes {
+                    guard let episodeNumber = intValue(episode["number"]), episodeNumber > 0 else { continue }
+                    let target = MDBListTrackingTarget(
+                        kind: .episode,
+                        ids: showIDs,
+                        season: seasonNumber,
+                        episode: episodeNumber
+                    )
+                    guard target.valid else { continue }
+                    let epDate = parseDate(episode["watched_at"] as? String) ?? showDate
+                    parsed.append(MDBListTrackingRecord(
+                        target: target,
+                        state: .watched,
+                        progress: 100,
+                        updatedAt: epDate
+                    ))
+                }
+            }
+        }
+
+        return (movies.count + shows.count + anime.count, parsed)
+    }
+
+    private static func normalizedIDs(from raw: [String: Any]?) -> [String: String] {
+        guard let raw else { return [:] }
+        var strings: [String: String] = [:]
+        for (key, value) in raw {
+            if let str = value as? String {
+                strings[key] = str
+            } else if let num = value as? NSNumber {
+                strings[key] = num.stringValue
+            }
+        }
+        return MDBListTrackingTarget.normalizedIDs(strings)
+    }
+
+    private static func intValue(_ value: Any?) -> Int? {
+        if let n = value as? Int { return n }
+        if let n = value as? NSNumber { return n.intValue }
+        if let s = value as? String { return Int(s) }
+        return nil
+    }
+
+    private static func parseDate(_ value: String?) -> Date? {
+        guard let value, !value.isEmpty else { return nil }
+        let withFrac = ISO8601DateFormatter()
+        withFrac.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let d = withFrac.date(from: value) { return d }
+        let plain = ISO8601DateFormatter()
+        plain.formatOptions = [.withInternetDateTime]
+        return plain.date(from: value)
     }
 
     private static func formEncoded(_ pairs: [(String, String)]) -> Data? {

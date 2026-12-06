@@ -347,6 +347,10 @@ final class MediaLibrary {
         didSet { playbackRowsRevision &+= 1 }
     }
     private var remoteMDBAccount: Int?
+    private var remoteSimklPlayback: [LocalMediaPlayback] = [] {
+        didSet { playbackRowsRevision &+= 1 }
+    }
+    @ObservationIgnored private var simklImportTask: Task<Void, Never>?
     private struct MDBPlaybackSession {
         let item: MediaItem
         var sample: LibraryPlaybackSample?
@@ -642,6 +646,13 @@ final class MediaLibrary {
         }
         mdbListTracking.onSnapshot = { [weak self] records in self?.importMDBTracking(records) }
         configureMDBTracking()
+        SimklTrackingStore.shared.onRecordsUpdated = { [weak self] records in self?.importSimklTracking(records) }
+        if SimklTrackingStore.shared.isLinked {
+            if !SimklTrackingStore.shared.records.isEmpty {
+                importSimklTracking(SimklTrackingStore.shared.records)
+            }
+            Task { await SimklTrackingStore.shared.syncNow() }
+        }
         if !localTrackingEnabled { restoreTrackingBackend() }
         lifecycleObservers.append(NotificationCenter.default.addObserver(
             forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
@@ -2645,7 +2656,10 @@ final class MediaLibrary {
     }
 
     func setLocallyPlayed(_ played: Bool, for item: MediaItem, reportMDBList: Bool = true) {
-        if reportMDBList { queueMDBMark(played, for: item) }
+        if reportMDBList {
+            queueMDBMark(played, for: item)
+            queueSimklMark(played, for: item)
+        }
         guard localTrackingEnabled || mdbListTrackingEnabled else { return }
         guard let profileID = serverID(of: item) else { return }
         let key = profileID.uuidString + "|" + item.id
@@ -2692,8 +2706,10 @@ final class MediaLibrary {
             !$0.closed && $0.item.serverID == profileID && Self.samePlaybackItem($0.item, item)
         }) == true
         if let sessionID { finishServerReport(sessionID, completed: true) }
-        guard acceptsLocal || acceptsMDB else { return }
+        let simklLinked = SimklTrackingStore.shared.isLinked
+        guard acceptsLocal || acceptsMDB || simklLinked else { return }
         if let sessionID { finishMDBPlayback(sessionID, completed: true) }
+        if simklLinked { queueSimklMark(true, for: item) }
         // A remote session may outlive the local completion threshold or a
         // cleared device history. Its final stop must not revive a retired
         // local session or overwrite an explicit watched/unwatched decision.
@@ -3328,7 +3344,8 @@ final class MediaLibrary {
         }
         var records = localPlayback.filter { connected.contains($0.profileID) }
         let mdb = usesMDB ? remoteMDBPlayback : []
-        let remoteRecords = mdb + nativeSiloRecords.values.flatMap({ $0 })
+        let simkl = SimklTrackingStore.shared.isLinked ? remoteSimklPlayback : []
+        let remoteRecords = mdb + simkl + nativeSiloRecords.values.flatMap({ $0 })
         var positions = Dictionary(records.enumerated().map { ($0.element.id, $0.offset) }, uniquingKeysWith: { first, _ in first })
         for remote in remoteRecords where connected.contains(remote.profileID) {
             if let position = positions[remote.id] {
@@ -6446,6 +6463,9 @@ extension MediaLibrary {
         }
     }
     func refreshTracking(force: Bool = false) {
+        if SimklTrackingStore.shared.isLinked {
+            Task { await SimklTrackingStore.shared.syncNow() }
+        }
         guard mdbListTrackingEnabled else { return }
         configureMDBTracking()
         if trackingAccountID == nil { loadMDBListIntegrationIfNeeded() }
@@ -6513,12 +6533,17 @@ extension MediaLibrary {
         if state.completed { return }
         state.closed = true; state.completed = completed
         mdbPlaybackSessions[id] = state
-        guard mdbListTrackingEnabled, completed || state.lastSent != nil else {
-            state.resolving?.cancel(); mdbPlaybackSessions[id] = nil; return
-        }
         let sample = state.sample
         let progress = completed ? 100 : (sample?.duration ?? 0) > 0
             ? 100 * (sample?.position ?? 0) / (sample?.duration ?? 1) : 0
+        if SimklTrackingStore.shared.isLinked, !completed, progress >= 80 {
+            queueSimklMark(true, for: state.item)
+        } else if SimklTrackingStore.shared.isLinked, !completed, progress >= 1 {
+            queueSimklScrobble(action: "stop", progress: progress, for: state.item)
+        }
+        guard mdbListTrackingEnabled, completed || state.lastSent != nil else {
+            state.resolving?.cancel(); mdbPlaybackSessions[id] = nil; return
+        }
         queueMDBPlayback(id, action: .stop, progress: progress)
     }
 
@@ -6758,6 +6783,152 @@ extension MediaLibrary {
                 self.localPlayback = Array(imported.values)
                 self.persistLocalPlayback()
             }
+        }
+    }
+
+    private func queueSimklMark(_ played: Bool, for item: MediaItem) {
+        guard SimklTrackingStore.shared.isLinked else { return }
+        let date = Date()
+        Task { [weak self] in
+            guard let self else { return }
+            guard let target = await self.mdbTrackingTarget(for: item) else { return }
+            await SimklTrackingStore.shared.syncHistory(played: played, target: target, at: date)
+        }
+    }
+
+    private func queueSimklScrobble(action: String, progress: Double, for item: MediaItem) {
+        guard SimklTrackingStore.shared.isLinked, progress.isFinite else { return }
+        Task { [weak self] in
+            guard let self else { return }
+            guard let target = await self.mdbTrackingTarget(for: item) else { return }
+            await SimklTrackingStore.shared.scrobble(action: action, target: target, progress: progress)
+        }
+    }
+
+    private func importSimklTracking(_ records: [MDBListTrackingRecord]) {
+        simklImportTask?.cancel()
+        guard SimklTrackingStore.shared.isLinked, !records.isEmpty else {
+            remoteSimklPlayback = []
+            return
+        }
+        simklImportTask = Task { [weak self] in
+            guard let self, !Task.isCancelled else { return }
+            let inventory: (items: [MediaItem], failure: Error?) = await self.combinedInventory()
+            guard inventory.failure == nil, !Task.isCancelled else { return }
+            let provider = self.providerVOD.ready?.catalog
+            let owners = self.recordSources
+            let worker = Task.detached(priority: .utility) {
+                Self.makeTrackingIndex(inventory: inventory.items, provider: provider, owners: owners, saved: nil)
+            }
+            let prepared = await withTaskCancellationHandler(operation: { await worker.value }, onCancel: { worker.cancel() })
+            guard let prepared, !Task.isCancelled else { return }
+
+            var episodeCache: [String: [MediaItem]] = [:]
+            var imported: [String: LocalMediaPlayback] = [:]
+            var latestSeriesWatched: [String: (series: MediaItem, episodes: [MediaItem], lastEpisode: MediaItem, updatedAt: Date)] = [:]
+
+            for record in records {
+                guard !Task.isCancelled else { return }
+                var matched: [String: MediaItem] = [:]
+                let kind = record.target.kind == .movie ? "Movie" : "Series"
+                for (provider, id) in record.target.ids {
+                    for item in prepared.byExternalID[kind + "|" + provider + ":" + id] ?? [] {
+                        matched[item.libraryKey] = item
+                    }
+                }
+                for item in matched.values {
+                    var target = item
+                    if record.target.kind == .episode {
+                        let episodes: [MediaItem]
+                        if let cached = episodeCache[item.libraryKey] {
+                            episodes = cached
+                        } else {
+                            do {
+                                if case .series(let id)? = ProviderItem(id: item.id),
+                                   let provider = self.providerVOD.profile(item.serverID),
+                                   let ready = self.providerVOD.ready(provider.id),
+                                   let show = ready.index.show(seriesID: id, in: ready.catalog) {
+                                    episodes = try await self.providerVOD.episodes(of: show, provider: provider.id)
+                                        .map { ProviderVOD.item(for: $0, of: show, provider: provider.id) }
+                                } else if let profile = self.profile(for: item) {
+                                    episodes = try await self.client(for: profile)
+                                        .episodes(userID: profile.userID, seriesID: item.id)
+                                        .map { $0.servedBy(profile.id) }
+                                } else {
+                                    continue
+                                }
+                            } catch {
+                                continue
+                            }
+                            episodeCache[item.libraryKey] = episodes
+                            self.learnEpisodeOrder(episodes)
+                        }
+                        guard let episode = episodes.first(where: {
+                            Self.matchesMDBEpisode($0, series: item, target: record.target, source: self.episodeDataSource)
+                        }) else { continue }
+                        target = episode
+
+                        if record.state == .watched {
+                            if let existing = latestSeriesWatched[item.libraryKey] {
+                                if record.updatedAt > existing.updatedAt {
+                                    latestSeriesWatched[item.libraryKey] = (item, episodes, episode, record.updatedAt)
+                                }
+                            } else {
+                                latestSeriesWatched[item.libraryKey] = (item, episodes, episode, record.updatedAt)
+                            }
+                        }
+                    }
+
+                    guard let profile = self.serverID(of: target) else { continue }
+                    let duration = max(1, target.runTimeTicks.map { Double($0) / 10_000_000 } ?? 1)
+                    let value = LocalMediaPlayback(
+                        profileID: profile,
+                        item: target,
+                        position: record.state == .watched ? duration : duration * record.progress / 100,
+                        duration: duration,
+                        updatedAt: record.updatedAt,
+                        completed: record.state == .watched,
+                        isUpNext: record.state == .upNext ? true : nil
+                    )
+                    if let previous = imported[value.id], previous.updatedAt > value.updatedAt { continue }
+                    imported[value.id] = value
+                }
+            }
+
+            // Emit Up Next for the next unwatched episode after each series' latest Simkl watched episode.
+            for (_, entry) in latestSeriesWatched {
+                let ordered = entry.episodes
+                    .filter { ($0.parentIndexNumber ?? 0) > 0 && ($0.indexNumber ?? 0) > 0 }
+                    .sorted {
+                        let s0 = $0.parentIndexNumber ?? 0, s1 = $1.parentIndexNumber ?? 0
+                        if s0 != s1 { return s0 < s1 }
+                        return ($0.indexNumber ?? 0) < ($1.indexNumber ?? 0)
+                    }
+                guard let lastIdx = ordered.firstIndex(where: { $0.id == entry.lastEpisode.id }) else { continue }
+                let nextCandidate = ordered[(lastIdx + 1)...].first { candidate in
+                    guard let profile = self.serverID(of: candidate) else { return false }
+                    let key = profile.uuidString + "|" + candidate.id
+                    return imported[key]?.completed != true
+                }
+                if let nextEp = nextCandidate, let profile = self.serverID(of: nextEp) {
+                    let duration = max(1, nextEp.runTimeTicks.map { Double($0) / 10_000_000 } ?? 1)
+                    let upNext = LocalMediaPlayback(
+                        profileID: profile,
+                        item: nextEp,
+                        position: 0,
+                        duration: duration,
+                        updatedAt: entry.updatedAt.addingTimeInterval(1),
+                        completed: false,
+                        isUpNext: true
+                    )
+                    if imported[upNext.id] == nil {
+                        imported[upNext.id] = upNext
+                    }
+                }
+            }
+
+            guard !Task.isCancelled, SimklTrackingStore.shared.isLinked else { return }
+            self.remoteSimklPlayback = Array(imported.values)
         }
     }
 
