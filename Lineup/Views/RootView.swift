@@ -507,6 +507,7 @@ struct MainView: View {
     }
 
     private var libraryUnderTabs: Bool { tabBar.libraryFullBleed && !tabBar.hidden }
+    private var guideUnderTabs: Bool { !tabBar.hidden }
 
     @ViewBuilder
     private func page(_ tag: Int) -> some View {
@@ -521,6 +522,8 @@ struct MainView: View {
                 .id(library.activeProfile?.id)
                 .environment(\.tvPlaybackPlace, .guide)
                 .lineupAccentScope(accent)
+                .padding(.top, guideUnderTabs ? -stripHeight : 0)
+                .environment(\.tvTabStripInset, guideUnderTabs ? stripHeight : 0)
         case 2:
             MediaServersView()
                 .environment(\.tvTabIsActive, selectedTab == 2)

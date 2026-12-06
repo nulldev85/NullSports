@@ -49,6 +49,7 @@ struct GuideView: View {
     @Environment(SportsLibrary.self) private var library
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.tvTabStripInset) private var tabStripInset
     var isActive = true
     @FocusState private var gridFocus: GuideGridFocus?
     @FocusState private var sidebarFocus: String?
@@ -242,7 +243,9 @@ struct GuideView: View {
             NavigationStack {
                 ZStack {
                 if browsing {
-                    categoryList.transition(.opacity)
+                    categoryList
+                        .padding(.top, tabStripInset)
+                        .transition(.opacity)
                 } else {
                 VStack(alignment: .leading, spacing: 18) {
                     GuideHeader(focus: focus, controls: controlBar, streams: filtered,
@@ -427,7 +430,7 @@ struct GuideView: View {
                     // drawing past it.
                     .clipShape(Rectangle())
                 }
-                .padding(.horizontal, GuideLayout.margin).padding(.top, 8)
+                .padding(.horizontal, GuideLayout.margin).padding(.top, tabStripInset + 8)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 // One place for Down from the tabs to go, whatever is in it.
                 // Searched for straight below the tab, an empty guide --
@@ -1641,6 +1644,7 @@ private struct GuidePreviewPanel: View {
     /// and the 216pt preview. The channel grid stays at the same height.
     static let height: CGFloat = 298
 
+    @Environment(\.tvTabStripInset) private var tabStripInset
     let controls: GuideControlBar
     let item: GuideFocusItem
     let nextProgram: CurrentProgram?
@@ -1684,7 +1688,7 @@ private struct GuidePreviewPanel: View {
                         image
                             .resizable()
                             .scaledToFit()
-                            .frame(maxWidth: 740, maxHeight: 330, alignment: .trailing)
+                            .frame(maxWidth: 740, maxHeight: 380, alignment: .trailing)
                             .opacity(0.88)
                             .mask {
                                 LinearGradient(
@@ -1701,7 +1705,7 @@ private struct GuidePreviewPanel: View {
                     }
                 }
                 .transaction { $0.animation = nil }
-                .offset(x: 40, y: -36)
+                .offset(x: 40, y: -(tabStripInset * 0.72 + 24))
             }
             .allowsHitTesting(false)
             .accessibilityHidden(true)
