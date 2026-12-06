@@ -94,6 +94,8 @@ struct MobileTrackingServicesView: View {
         .lineupPresentation()
         .navigationTitle("Tracking services")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(.hidden, for: .navigationBar)
+        .mobileHideScrollEdges()
         .onAppear {
             media.loadMDBListIntegrationIfNeeded()
             media.refreshTracking()
@@ -145,6 +147,8 @@ private struct MobileLocalTrackingDetailView: View {
         .lineupPresentation()
         .navigationTitle("Local Tracking")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(.hidden, for: .navigationBar)
+        .mobileHideScrollEdges()
     }
 }
 
@@ -236,6 +240,8 @@ private struct MobileMDBListTrackingDetailView: View {
         .lineupPresentation()
         .navigationTitle("MDBList")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(.hidden, for: .navigationBar)
+        .mobileHideScrollEdges()
         .lineupSheet(isPresented: $connecting) { MDBListIntegrationView().environment(media) }
     }
 }
@@ -351,6 +357,8 @@ struct MobileSimklDetailView: View {
         .lineupPresentation()
         .navigationTitle("Simkl")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(.hidden, for: .navigationBar)
+        .mobileHideScrollEdges()
         .confirmationDialog(
             "Unlink Simkl?",
             isPresented: $confirmingUnlink,
@@ -540,6 +548,8 @@ struct MobileSimklLinkView: View {
         .lineupPresentation()
         .navigationTitle("Link Simkl")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(.hidden, for: .navigationBar)
+        .mobileHideScrollEdges()
         .onAppear { startNewPIN() }
         .onDisappear { pollTask?.cancel(); pollTask = nil }
     }

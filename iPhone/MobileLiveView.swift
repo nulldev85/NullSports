@@ -441,6 +441,7 @@ struct MobileLiveView: View {
             .mobileHideScrollEdges()
             .background { MobileThemeBackdrop().ignoresSafeArea() }
             .toolbar(.hidden, for: .navigationBar)
+            .toolbarBackground(.hidden, for: .navigationBar)
             .toolbar(immersive || !usesNativeTabBarLayout ? .hidden : .visible, for: .tabBar)
             .statusBarHidden(immersive)
             .persistentSystemOverlays(immersive ? .hidden : .automatic)

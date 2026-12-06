@@ -130,6 +130,7 @@ struct MobileThemeSettingsView: View {
         .animation(.easeInOut(duration: 0.24), value: backgroundRaw)
         .navigationTitle("Theme")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(.hidden, for: .navigationBar)
         .onAppear {
             if let idx = presets.firstIndex(where: { $0.hex == activeAccent.hex }) {
                 selectedIndex = idx

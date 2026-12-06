@@ -160,6 +160,8 @@ struct MobileSportsSettingsPage: View {
         .lineupPresentation()
         .navigationTitle("Sports")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(.hidden, for: .navigationBar)
+        .mobileHideScrollEdges()
         .confirmationDialog(
             "Set up Sports again?",
             isPresented: $showingResetSetup,
@@ -527,6 +529,8 @@ struct MobileSportsCategoriesView: View {
         .lineupPresentation()
         .navigationTitle("Sports")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(.hidden, for: .navigationBar)
+        .mobileHideScrollEdges()
     }
 }
 
@@ -771,6 +775,8 @@ struct MobileSportsLeaguesView: View {
         .lineupPresentation()
         .navigationTitle("Leagues")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(.hidden, for: .navigationBar)
+        .mobileHideScrollEdges()
     }
 
     private func sportCard(_ section: SportSection) -> some View {
@@ -986,6 +992,8 @@ struct MobileNoSpoilersByTeamView: View {
         .lineupPresentation()
         .navigationTitle("No spoilers by team")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(.hidden, for: .navigationBar)
+        .mobileHideScrollEdges()
     }
 
     private func teamCard(title: String, teams: [FollowedTeam]) -> some View {

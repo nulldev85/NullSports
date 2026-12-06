@@ -25,6 +25,8 @@ struct MobilePlaybackHubPage: View {
         .lineupPresentation()
         .navigationTitle("Playback")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(.hidden, for: .navigationBar)
+        .mobileHideScrollEdges()
     }
 
     private var hubGroup: some View {
@@ -333,6 +335,8 @@ struct MobilePlayerEnginesSettingsView: View {
         .lineupPresentation()
         .navigationTitle("Player & engines")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(.hidden, for: .navigationBar)
+        .mobileHideScrollEdges()
         .alert("Custom User Agent", isPresented: $editingUserAgent) {
             TextField("Default", text: $draftUserAgent)
                 .textInputAutocapitalization(.never)
@@ -621,6 +625,8 @@ struct MobileSubtitlesAudioSettingsView: View {
         .lineupPresentation()
         .navigationTitle("Subtitles & audio")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(.hidden, for: .navigationBar)
+        .mobileHideScrollEdges()
     }
 }
 
@@ -668,6 +674,8 @@ private struct MobileOpenSubtitlesInfoView: View {
         .lineupPresentation()
         .navigationTitle("OpenSubtitles")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(.hidden, for: .navigationBar)
+        .mobileHideScrollEdges()
     }
 }
 
@@ -787,6 +795,8 @@ struct MobileWhileWatchingSettingsView: View {
         .lineupPresentation()
         .navigationTitle("While watching")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(.hidden, for: .navigationBar)
+        .mobileHideScrollEdges()
     }
 }
 
@@ -840,6 +850,8 @@ struct MobileMultipleVersionsSettingsView: View {
         .lineupPresentation()
         .navigationTitle("Multiple versions")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(.hidden, for: .navigationBar)
+        .mobileHideScrollEdges()
     }
 }
 

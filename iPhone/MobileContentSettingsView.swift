@@ -181,6 +181,8 @@ struct MobileContentSettingsView: View {
         .lineupPresentation()
         .navigationTitle("Content")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(.hidden, for: .navigationBar)
+        .mobileHideScrollEdges()
         .confirmationDialog(
             "Reset all watch progress?",
             isPresented: $confirmingResetProgress,
@@ -439,6 +441,8 @@ struct MobileContentManagementView: View {
         .lineupPresentation()
         .navigationTitle("Content management")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(.hidden, for: .navigationBar)
+        .mobileHideScrollEdges()
         .alert("Rename Category", isPresented: Binding(
             get: { renamingCategory != nil },
             set: { if !$0 { renamingCategory = nil } }
@@ -550,6 +554,8 @@ struct MobileSmartHideView: View {
         .lineupPresentation()
         .navigationTitle("Smart Hide")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(.hidden, for: .navigationBar)
+        .mobileHideScrollEdges()
     }
 }
 
@@ -670,6 +676,8 @@ struct MobileContentMetadataView: View {
         .lineupPresentation()
         .navigationTitle("Metadata")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(.hidden, for: .navigationBar)
+        .mobileHideScrollEdges()
     }
 }
 

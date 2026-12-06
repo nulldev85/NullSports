@@ -24,6 +24,17 @@ struct MainView: View {
 
     init(initialTab: MobileNavigationTab = .sports) {
         _tab = State(initialValue: initialTab.rawValue)
+        let navAppearance = UINavigationBarAppearance()
+        navAppearance.configureWithTransparentBackground()
+        navAppearance.backgroundColor = .clear
+        navAppearance.shadowColor = .clear
+        navAppearance.titleTextAttributes = [.foregroundColor: UIColor.white]
+        navAppearance.largeTitleTextAttributes = [.foregroundColor: UIColor.white]
+        let bar = UINavigationBar.appearance()
+        bar.standardAppearance = navAppearance
+        bar.scrollEdgeAppearance = navAppearance
+        bar.compactAppearance = navAppearance
+        bar.compactScrollEdgeAppearance = navAppearance
     }
 
     var body: some View {
@@ -449,6 +460,8 @@ private struct MobileSettingsListStyle: ViewModifier {
             .background {
                 if presentation { MobileSettingsBackdrop() } else { LineupPanelStyle.listGround }
             }
+            .toolbarBackground(.hidden, for: .navigationBar)
+            .mobileHideScrollEdges()
     }
 }
 
@@ -1405,6 +1418,8 @@ struct MobileAccountView: View {
         .lineupPresentation()
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(.hidden, for: .navigationBar)
+        .mobileHideScrollEdges()
     }
 
     // MARK: - Sections

@@ -87,17 +87,10 @@ struct AppSearchView: View {
             }
             .searchable(text: $query, prompt: "Movies, shows, channels, games")
             #else
-            .safeAreaInset(edge: .top, spacing: 0) { typeFilter }
+            .safeAreaInset(edge: .top, spacing: 0) { mobileSearchHeader }
             .navigationDestination(item: $personalCollectionID) { id in MobilePersonalCollectionView(id: id) }
-            .navigationTitle("Search")
-            .navigationBarTitleDisplayMode(.large)
-            .toolbar {
-                LineupToolbarItem(placement: .primaryAction) {
-                    MobileTVRemoteButton()
-                }
-            }
-            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always),
-                        prompt: "Movies, series, channels, programs")
+            .toolbar(.hidden, for: .navigationBar)
+            .toolbarBackground(.hidden, for: .navigationBar)
             #endif
         }
         #if !os(tvOS)
@@ -490,6 +483,51 @@ struct AppSearchView: View {
             }
         }
     }
+
+    #if os(iOS)
+    private var mobileSearchHeader: some View {
+        VStack(spacing: 10) {
+            HStack(alignment: .center) {
+                Text("Search")
+                    .font(.inter(26, .bold))
+                    .foregroundStyle(.white)
+                Spacer()
+                MobileTVRemoteButton()
+            }
+            .padding(.horizontal, Metrics.inset)
+            .padding(.top, 4)
+
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(Color.white.opacity(0.56))
+                TextField("Movies, series, channels, programs", text: $query)
+                    .font(.inter(15.5, .medium))
+                    .foregroundStyle(.white)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .submitLabel(.search)
+                if !query.isEmpty {
+                    Button {
+                        query = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 16))
+                            .foregroundStyle(Color.white.opacity(0.45))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .background(Color.white.opacity(0.11), in: Capsule())
+            .padding(.horizontal, Metrics.inset)
+
+            typeFilter
+        }
+        .background { LineupThemeBackdrop() }
+    }
+    #endif
 
     private var typeFilter: some View {
         let displayed = displayedResults
@@ -1102,6 +1140,7 @@ private struct AppSearchGenreBrowseView: View {
         #if !os(tvOS)
         .navigationTitle(genre.title)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(.hidden, for: .navigationBar)
         #endif
         .navigationDestination(item: $pushed) { item in MediaBrowseDestination(item: item) }
         .task(id: selectedKind) { await loadFirstPage() }
