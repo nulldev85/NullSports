@@ -1638,19 +1638,18 @@ struct MobileGuideView: View {
                 Button { selectChannel(stream) } label: {
                     ZStack(alignment: .leading) {
                         if program != nil, live {
-                            ZStack {
+                            let elapsed = max(0, now.timeIntervalSince(segment.start))
+                            let total = max(1, segment.end.timeIntervalSince(segment.start))
+                            let progress = min(1, elapsed / total)
+                            let progressWidth = MobileGuideLayoutMetrics.liveProgressWidth(cardWidth: width, progress: progress)
+                            ZStack(alignment: .leading) {
                                 MobileChannelLogoTint(url: logoURL, width: logoWidth, fallback: LineupStyle.raised)
-                                LinearGradient(
-                                    colors: [
-                                        Color.white.opacity(0.08),
-                                        Color.clear,
-                                        Color.black.opacity(0.32)
-                                    ],
-                                    startPoint: .leading,
-                                    endPoint: .trailing
-                                )
+                                    .opacity(0.55)
+                                MobileChannelLogoTint(url: logoURL, width: logoWidth, fallback: LineupStyle.raised)
+                                    .overlay(Color.white.opacity(MobileGuideLayoutMetrics.liveProgressOverlayOpacity * 0.45))
+                                    .frame(width: progressWidth, height: cardHeight)
                             }
-                            .frame(width: width, height: cardHeight)
+                            .frame(width: width, height: cardHeight, alignment: .leading)
                             .clipShape(cellShape)
                         } else if program != nil, !isPast {
                             ZStack {
