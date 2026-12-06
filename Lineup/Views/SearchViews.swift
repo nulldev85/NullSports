@@ -1106,22 +1106,41 @@ private struct AppSearchGenreCard: View {
                     .frame(width: proxy.size.width, height: proxy.size.height)
                     .clipped()
                 LinearGradient(stops: [
-                    .init(color: .clear, location: 0.18),
-                    .init(color: .black.opacity(0.25), location: 0.55),
-                    .init(color: .black.opacity(0.82), location: 1)
-                ], startPoint: .top, endPoint: .bottom)
+                    .init(color: .clear, location: 0.25),
+                    .init(color: .black.opacity(0.18), location: 0.62),
+                    .init(color: .black.opacity(0.68), location: 1)
+                ], startPoint: .topTrailing, endPoint: .bottomLeading)
                 Text(genre.title)
-                    .font(.inter(titleSize, .semibold))
+                    .font(.inter(titleSize, .bold))
                     .foregroundStyle(.white)
+                    .shadow(color: .black.opacity(0.48), radius: 6, y: 2)
                     .lineLimit(1).minimumScaleFactor(0.82)
                     .padding(.horizontal, inset).padding(.bottom, bottom)
             }
             .clipShape(shape)
             #if os(tvOS)
-            .overlay(shape.strokeBorder(.white.opacity(0.08), lineWidth: 1))
+            .overlay(
+                shape.strokeBorder(
+                    LinearGradient(
+                        colors: [.white.opacity(0.20), .white.opacity(0.07), .white.opacity(0.03)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    ),
+                    lineWidth: 1
+                )
+            )
             .lineupFocusLayer(focused, in: shape)
             #else
-            .overlay(shape.strokeBorder(.white.opacity(0.11), lineWidth: 1))
+            .overlay(
+                shape.strokeBorder(
+                    LinearGradient(
+                        colors: [.white.opacity(0.22), .white.opacity(0.08), .white.opacity(0.04)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    ),
+                    lineWidth: 1
+                )
+            )
             #endif
             .contentShape(shape)
         }
