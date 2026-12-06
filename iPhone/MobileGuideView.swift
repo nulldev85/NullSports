@@ -445,7 +445,7 @@ struct MobileGuideView: View {
                     }
                 }
         }
-            .background(Color.black)
+            .background { MobileGuideBackdrop().ignoresSafeArea() }
             .navigationTitle(game == nil ? "" : title).navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 if game != nil {
@@ -570,7 +570,7 @@ struct MobileGuideView: View {
         .padding(.top, verticalBars ? MobileSettingsClearHeader.sideTabsTopGap : 8)
         .padding(.bottom, 6)
         .frame(minHeight: 48)
-        .background(Color.black)
+        .background { MobileGuideBackdrop() }
     }
 
     /// Picking a channel for a game goes straight to the channels. The tab
@@ -1543,7 +1543,7 @@ struct MobileGuideView: View {
                 }
             }.frame(width: window.width, height: 38, alignment: .leading)
         }
-        .background(Color.black)
+        .background { MobileGuideBackdrop() }
     }
 
     /// Lineup's verified match, shown only while picking a channel for a game.
@@ -1555,31 +1555,31 @@ struct MobileGuideView: View {
         let logoURL = stream.streamIcon.flatMap(URL.init(string:))
         let isWatching = selectedStream?.id == stream.id
         let showFavoriteStar = library.isFavorite(stream) && !filter.isFavorites
+        let tileShape = RoundedRectangle(cornerRadius: 10, style: .continuous)
         return Group {
             ZStack(alignment: .center) {
-                Color.black
-                LineupArtView(url: logoURL, width: logoWidth) { loaded in
-                    if let image = loaded {
-                        image.resizable().scaledToFit()
-                            .frame(width: logoWidth - 18, height: min(50, cardHeight - 14), alignment: .center)
-                    } else {
-                        Text(stream.name).font(.inter(12, .bold)).lineLimit(3)
-                            .foregroundStyle(Color.white.opacity(0.92))
-                            .multilineTextAlignment(.center).padding(8)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                MobileGuideBackdrop()
+                ZStack(alignment: .center) {
+                    tileShape.fill(Color(white: 0.04))
+                    MobileChannelLogoTint(url: logoURL, width: logoWidth, fallback: LineupStyle.raised)
+                        .opacity(0.65)
+                        .clipShape(tileShape)
+                    LineupArtView(url: logoURL, width: logoWidth) { loaded in
+                        if let image = loaded {
+                            image.resizable().scaledToFit()
+                                .frame(width: logoWidth - 22, height: min(50, cardHeight - 14), alignment: .center)
+                        } else {
+                            Text(stream.name).font(.inter(12, .bold)).lineLimit(3)
+                                .foregroundStyle(Color.white.opacity(0.92))
+                                .multilineTextAlignment(.center).padding(8)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        }
                     }
                 }
+                .frame(width: logoWidth - 6, height: cardHeight, alignment: .center)
+                .clipShape(tileShape)
             }
             .frame(width: logoWidth, height: rowHeight, alignment: .center)
-            .overlay(alignment: .trailing) {
-                LinearGradient(
-                    colors: [Color.black.opacity(0), Color.black.opacity(0.55)],
-                    startPoint: .leading,
-                    endPoint: .trailing
-                )
-                .frame(width: 10)
-                .allowsHitTesting(false)
-            }
             .overlay(alignment: .bottom) {
                 if isRecommended(stream) {
                     Text("RECOMMENDED")
@@ -1631,10 +1631,10 @@ struct MobileGuideView: View {
             ForEach(segments) { segment in
                 let program = segment.programIndex.map { programs[$0] }
                 let cellX = window.x(segment.start)
-                let width = max(1, window.x(segment.end) - cellX - 3)
+                let width = max(1, window.x(segment.end) - cellX - 4)
                 let live = program.map { $0.start <= now && now < $0.end } ?? false
                 let isPast = program.map { $0.end <= now } ?? (segment.end <= now)
-                let cellShape = RoundedRectangle(cornerRadius: 7, style: .continuous)
+                let cellShape = RoundedRectangle(cornerRadius: 10, style: .continuous)
                 Button { selectChannel(stream) } label: {
                     ZStack(alignment: .leading) {
                         if program != nil, live {
@@ -1644,48 +1644,45 @@ struct MobileGuideView: View {
                             let progressWidth = MobileGuideLayoutMetrics.liveProgressWidth(cardWidth: width, progress: progress)
                             ZStack(alignment: .leading) {
                                 MobileChannelLogoTint(url: logoURL, width: logoWidth, fallback: LineupStyle.raised)
-                                    .opacity(0.55)
+                                    .opacity(0.52)
                                 MobileChannelLogoTint(url: logoURL, width: logoWidth, fallback: LineupStyle.raised)
-                                    .overlay(Color.white.opacity(MobileGuideLayoutMetrics.liveProgressOverlayOpacity * 0.45))
                                     .frame(width: progressWidth, height: cardHeight)
                             }
                             .frame(width: width, height: cardHeight, alignment: .leading)
                             .clipShape(cellShape)
                         } else if program != nil, !isPast {
-                            ZStack {
-                                cellShape.fill(Color(white: 0.08))
-                                MobileChannelLogoTint(url: logoURL, width: logoWidth, fallback: LineupStyle.raised)
-                                    .opacity(0.24)
-                            }
-                            .frame(width: width, height: cardHeight)
-                            .clipShape(cellShape)
-                        } else {
-                            cellShape
-                                .fill(Color.white.opacity(program == nil ? 0.025 : 0.045))
+                            MobileChannelLogoTint(url: logoURL, width: logoWidth, fallback: LineupStyle.raised)
+                                .opacity(0.52)
                                 .frame(width: width, height: cardHeight)
+                                .clipShape(cellShape)
+                        } else {
+                            MobileChannelLogoTint(url: logoURL, width: logoWidth, fallback: LineupStyle.raised)
+                                .opacity(program == nil ? 0.34 : 0.42)
+                                .frame(width: width, height: cardHeight)
+                                .clipShape(cellShape)
                         }
                         MobileGuideCellText(scroll: gridScroll, cellX: cellX, width: width,
                                             viewportWidth: viewportWidth) {
                             VStack(alignment: .leading, spacing: 3) {
                                 if let program {
                                     Text("\(channelLabel)  \(program.start.formatted(date: .omitted, time: .shortened)) - \(program.end.formatted(date: .omitted, time: .shortened))")
-                                        .font(.interDigits(11, .medium))
-                                        .foregroundStyle(isPast ? Color.white.opacity(0.30) : Color.white.opacity(live ? 0.62 : 0.44))
+                                        .font(.interDigits(12, .medium))
+                                        .foregroundStyle(isPast ? Color.white.opacity(0.36) : Color.white.opacity(0.64))
                                         .lineLimit(1)
                                     Text(program.title)
-                                        .font(.inter(14, .semibold))
-                                        .foregroundStyle(isPast ? Color.white.opacity(0.42) : Color.white.opacity(live ? 1.0 : 0.90))
+                                        .font(.inter(15.5, .semibold))
+                                        .foregroundStyle(isPast ? Color.white.opacity(0.50) : Color.white)
                                         .lineLimit(2)
                                         .multilineTextAlignment(.leading)
                                         .frame(maxWidth: .infinity, alignment: .leading)
                                 } else {
                                     Text(channelLabel)
-                                        .font(.inter(11, .medium))
-                                        .foregroundStyle(Color.white.opacity(0.32))
+                                        .font(.inter(12, .medium))
+                                        .foregroundStyle(Color.white.opacity(0.42))
                                         .lineLimit(1)
                                     Text("Program guide not available")
-                                        .font(.inter(13.5, .medium))
-                                        .foregroundStyle(Color.white.opacity(0.24))
+                                        .font(.inter(14, .medium))
+                                        .foregroundStyle(Color.white.opacity(0.32))
                                         .lineLimit(2)
                                         .frame(maxWidth: .infinity, alignment: .leading)
                                 }
@@ -1839,6 +1836,15 @@ final class MobileGuideCategoryMemo {
 /// sideways scrolling never re-evaluates `MobileGuideView.body`: shows a
 /// quiet live time pill at rest and turns into a tappable `NOW` jump button
 /// once scrolled into future hours.
+private struct MobileGuideBackdrop: View {
+    var body: some View {
+        ZStack {
+            Color(white: 0.035)
+            LineupStyle.highlight.opacity(0.14)
+        }
+    }
+}
+
 private struct MobileGuideRulerCorner: View {
     let scroll: MobileGuideGridScroll
     let window: MobileGuideWindow
@@ -1860,7 +1866,7 @@ private struct MobileGuideRulerCorner: View {
     var body: some View {
         let scrolledAway = scroll.x > 28
         ZStack(alignment: .leading) {
-            Color.black
+            MobileGuideBackdrop()
             Button(action: onReturnToNow) {
                 HStack(spacing: 5) {
                     Text(dayLabel)
