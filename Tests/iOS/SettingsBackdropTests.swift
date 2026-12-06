@@ -13,10 +13,14 @@ final class SettingsBackdropTests: XCTestCase {
         let previous = scene.windows.first { $0.isKeyWindow }
         let standard = UserDefaults.standard
         let savedAccent = standard.object(forKey: LineupAccent.storageKey)
+        let savedTheme = standard.object(forKey: LineupBackgroundTheme.storageKey)
         standard.set(LineupAccent.red.hex, forKey: LineupAccent.storageKey)
+        standard.set(LineupBackgroundTheme.tinted.rawValue, forKey: LineupBackgroundTheme.storageKey)
         defer {
             if let savedAccent { standard.set(savedAccent, forKey: LineupAccent.storageKey) }
             else { standard.removeObject(forKey: LineupAccent.storageKey) }
+            if let savedTheme { standard.set(savedTheme, forKey: LineupBackgroundTheme.storageKey) }
+            else { standard.removeObject(forKey: LineupBackgroundTheme.storageKey) }
         }
         let suite = "SettingsBackdropTests.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -58,11 +62,11 @@ final class SettingsBackdropTests: XCTestCase {
 
             let corner = try color(in: image, at: CGPoint(x: window.bounds.width * 0.1, y: 10))
             XCTAssertGreaterThan(corner.red - corner.green, 0.08,
-                                 "\(name): the accent's glow must reach the top left, with no bar over it")
-            // The margin beside the rows, low on the far side: only black.
+                                 "\(name): the theme backdrop must reach the top left, with no bar over it")
+            // The margin beside the rows, low on the far side: matching the active tinted theme.
             let side = try color(in: image, at: CGPoint(x: window.bounds.width - 4, y: window.bounds.height * 0.62))
-            XCTAssertLessThan(side.blue - side.red, 0.02, "\(name): the ground must be black, not blue")
-            XCTAssertLessThan(side.red, 0.06, "\(name): the ground must be black")
+            XCTAssertLessThan(side.blue - side.red, 0.02, "\(name): the ground must match the active red tint, not blue")
+            XCTAssertGreaterThan(side.red - side.green, 0.08, "\(name): the tinted theme ground must carry down the margin")
         }
     }
 
