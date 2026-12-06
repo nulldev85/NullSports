@@ -464,28 +464,10 @@ private struct MobileSettingsRowsStyle: ViewModifier {
 /// chosen accent in the top left. Flat black would leave the see-through rows
 /// nothing to show.
 struct MobileSettingsBackdrop: View {
-    @AppStorage(LineupAccent.storageKey) private var accentHex = LineupAccent.red.hex
-    @AppStorage(LineupBackgroundTheme.storageKey) private var backgroundRaw = LineupBackgroundTheme.dynamic.rawValue
-
     var body: some View {
-        let accent = LineupAccent.accent(forHex: accentHex)
-        let mode = LineupBackgroundTheme(rawValue: backgroundRaw) ?? .dynamic
-        ZStack {
-            switch mode {
-            case .black:
-                Color.black
-            case .tinted:
-                accent.tintedGround
-                RadialGradient(colors: [accent.color.opacity(0.22), .clear], center: UnitPoint(x: 0.1, y: 0.02),
-                               startRadius: 0, endRadius: 460)
-            case .dynamic:
-                LineupPresentationStyle.ground
-                RadialGradient(colors: [accent.color.opacity(0.26), .clear], center: UnitPoint(x: 0.1, y: 0.02),
-                               startRadius: 0, endRadius: 460)
-            }
-        }
-        .ignoresSafeArea()
-        .accessibilityHidden(true)
+        LineupThemeBackdrop()
+            .ignoresSafeArea()
+            .accessibilityHidden(true)
     }
 }
 

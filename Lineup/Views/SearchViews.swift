@@ -56,7 +56,11 @@ struct AppSearchView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.bottom, Metrics.bottomInset)
             }
-            .background(LineupStyle.background.ignoresSafeArea())
+            #if os(iOS)
+        .background { LineupThemeBackdrop().ignoresSafeArea() }
+        #else
+        .background(LineupStyle.background.ignoresSafeArea())
+        #endif
             .tvBackToTabs()
             .foregroundStyle(LineupStyle.text)
             // As the Library registers them, so a page opened from here can
@@ -504,7 +508,11 @@ struct AppSearchView: View {
             .padding(.horizontal, Metrics.inset)
             .padding(.vertical, 6)
         }
+        #if os(iOS)
+        .background { LineupThemeBackdrop() }
+        #else
         .background(LineupStyle.background)
+        #endif
     }
 
     private func mobileFilterChip(_ kind: AppSearchCategory?, title: String, symbol: String,
@@ -1085,7 +1093,11 @@ private struct AppSearchGenreBrowseView: View {
             .padding(.top, 12)
             .padding(.bottom, 32)
         }
+        #if os(iOS)
+        .background { LineupThemeBackdrop().ignoresSafeArea() }
+        #else
         .background(LineupStyle.background.ignoresSafeArea())
+        #endif
         .foregroundStyle(LineupStyle.text)
         #if !os(tvOS)
         .navigationTitle(genre.title)
