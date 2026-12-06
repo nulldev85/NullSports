@@ -77,14 +77,18 @@ enum LineupArt {
             guard let failure = failures[key] else { return false }
             return ProcessInfo.processInfo.systemUptime < failure.until
         }
-        /// Thirty seconds after the first failure, doubling to five minutes:
-        /// long enough that a broken picture is not asked for over and over,
-        /// short enough that one a server was only briefly failing comes back.
+        /// Six seconds after the first transient failure, doubling to two
+        /// minutes: short enough that a cold-launch blip recovers right away,
+        /// long enough that a genuinely failing host is not hammered.
         func failed(_ key: String) {
             lock.lock(); defer { lock.unlock() }
             let count = (failures[key]?.count ?? 0) + 1
-            let rest = min(300, 30 * pow(2, Double(min(count - 1, 6))))
+            let rest = min(120, 6 * pow(2, Double(min(count - 1, 5))))
             failures[key] = (count, ProcessInfo.processInfo.systemUptime + rest)
+        }
+        func clearFailure(_ key: String) {
+            lock.lock(); defer { lock.unlock() }
+            failures[key] = nil
         }
         func succeeded(_ key: String) {
             lock.lock(); defer { lock.unlock() }
@@ -216,10 +220,25 @@ enum LineupArt {
         Task(priority: .low) { _ = await load(url, pixels: pixels) }
     }
 
-    static func load(_ url: URL, pixels: Int) async -> UIImage? {
+    /// High-priority prefetch for top-of-screen shelves (Continue Watching &
+    /// Up Next) so their cards are already decoded in memory before the user
+    /// even opens Library.
+    static func prefetchPriority(_ url: URL?, pixels: Int) {
+        guard let url else { return }
+        let key = key(url, pixels)
+        guard cache.object(forKey: key) == nil, !missing.isHeldBack(key as String) else { return }
+        Task(priority: .userInitiated) { _ = await load(url, pixels: pixels) }
+    }
+
+    static func load(_ url: URL, pixels: Int, forceRetry: Bool = false) async -> UIImage? {
         let key = key(url, pixels) as String
         if let held = cache.object(forKey: key as NSString) { return held }
-        if missing.isHeldBack(key) { return nil }
+        if forceRetry {
+            guard !missing.contains(key) else { return nil }
+            missing.clearFailure(key)
+        } else if missing.isHeldBack(key) {
+            return nil
+        }
         return await running.task(key) {
             let image = await fetch(url, pixels: pixels, key: key)
             if image != nil { missing.succeeded(key) }
@@ -228,23 +247,21 @@ enum LineupArt {
         }.value
     }
 
-    /// One trip (with one automatic retry on transient failure) for one
-    /// picture: bytes, then pixels, then kept.
+    /// Up to three attempts on transient network or server hiccups; real
+    /// 404/410 answers are remembered immediately so dead URLs are not retried.
     private static func fetch(_ url: URL, pixels: Int, key: String) async -> UIImage? {
-        for attempt in 0..<2 {
+        let retryDelays: [Int] = [250, 800]
+        for attempt in 0..<3 {
             do {
                 // A file:// or data: URL reaches this too; URLSession handles both.
                 let (data, response) = try await session.countedData(from: url)
                 if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
-                    // Only an answer that will not change is worth remembering.
-                    // The server saying it has no such picture is one; the server
-                    // having a bad minute (429/5xx) is transient and retried once.
                     if http.statusCode == 404 || http.statusCode == 410 {
                         missing.insert(key)
                         return nil
                     }
-                    if attempt == 0 && (http.statusCode == 429 || (500..<600).contains(http.statusCode)) {
-                        try? await Task.sleep(for: .milliseconds(450))
+                    if attempt < retryDelays.count && (http.statusCode == 429 || (500..<600).contains(http.statusCode)) {
+                        try? await Task.sleep(for: .milliseconds(retryDelays[attempt]))
                         continue
                     }
                     return nil
@@ -254,24 +271,19 @@ enum LineupArt {
                     cache.setObject(image, forKey: key as NSString, cost: cost)
                     return image
                 }
-                // Only permanently mark missing when the server actually sent a
-                // non-empty image MIME payload that could not be decoded. An
-                // empty body or HTML error page from a proxy/CDN is transient.
                 let mime = (response as? HTTPURLResponse)?.mimeType?.lowercased() ?? response.mimeType?.lowercased() ?? ""
                 if !data.isEmpty && mime.hasPrefix("image/") {
                     missing.insert(key)
                     return nil
                 }
-                if attempt == 0 {
-                    try? await Task.sleep(for: .milliseconds(450))
+                if attempt < retryDelays.count {
+                    try? await Task.sleep(for: .milliseconds(retryDelays[attempt]))
                     continue
                 }
                 return nil
             } catch {
-                // Cancelled, timed out, or dropped connection: retry once on
-                // transient network error, and never remember it as missing.
-                if attempt == 0 && !Task.isCancelled {
-                    try? await Task.sleep(for: .milliseconds(450))
+                if attempt < retryDelays.count && !Task.isCancelled {
+                    try? await Task.sleep(for: .milliseconds(retryDelays[attempt]))
                     continue
                 }
                 return nil
@@ -471,7 +483,18 @@ struct LineupArtView<Content: View>: View {
         // point and no further: showing the last one under the new name is
         // worse than showing none.
         if loaded != nil { loaded = nil }
-        loaded = await LineupArt.load(url, pixels: pixels)
+        if let image = await LineupArt.load(url, pixels: pixels) {
+            loaded = image
+            return
+        }
+        // If a transient hiccup (e.g. cold launch or server wake) returned nil,
+        // wait briefly and retry once while the card is still on screen.
+        guard !Task.isCancelled, !LineupArt.isPermanentlyMissing(url, pixels: pixels) else { return }
+        try? await Task.sleep(for: .seconds(2.2))
+        guard !Task.isCancelled else { return }
+        if let retryImage = await LineupArt.load(url, pixels: pixels, forceRetry: true) {
+            loaded = retryImage
+        }
     }
 }
 

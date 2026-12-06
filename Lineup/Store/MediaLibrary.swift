@@ -271,7 +271,11 @@ final class MediaLibrary {
     private(set) var localPlayback: [LocalMediaPlayback] = [] {
         didSet { playbackRowsRevision &+= 1 }
     }
-    private var playbackRowsRevision = 0
+    private var playbackRowsRevision = 0 {
+        didSet {
+            Task { @MainActor [weak self] in self?.warmContinueWatchingArtwork() }
+        }
+    }
     private struct PlaybackRows {
         let revision: Int
         let connected: Set<UUID>
@@ -658,7 +662,14 @@ final class MediaLibrary {
             forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.refreshTracking() }
             })
+        if let data = defaults.data(forKey: Self.seriesLandscapesKey),
+           let saved = try? JSONDecoder().decode([String: Bool].self, from: data) {
+            seriesLandscapes = saved
+        }
         startRestoringCaches()
+        Task { @MainActor [weak self] in
+            self?.warmContinueWatchingArtwork()
+        }
     }
 
     var hasProfile: Bool { !profiles.isEmpty }
@@ -4186,8 +4197,57 @@ final class MediaLibrary {
     /// for an episode that didn't say -- an Up Next entry saved before Lineup
     /// read landscape art, which a resume list's fresh entry always says.
     /// Absent until known.
+    private static let seriesLandscapesKey = "Lineup.library.seriesLandscapes.v1"
     private(set) var seriesLandscapes: [String: Bool] = [:]
     @ObservationIgnored private var seriesLandscapeLookups: Set<String> = []
+    @ObservationIgnored private var warmedContinueWatchingKeys: [String] = []
+    @ObservationIgnored private var continueWatchingWarmTask: Task<Void, Never>?
+
+    private func persistSeriesLandscapes() {
+        let trimmed: [String: Bool] = seriesLandscapes.count > 400
+            ? Dictionary(uniqueKeysWithValues: Array(seriesLandscapes.prefix(400)))
+            : seriesLandscapes
+        if let data = try? JSONEncoder().encode(trimmed) {
+            defaults.set(data, forKey: Self.seriesLandscapesKey)
+        }
+    }
+
+    /// Pre-resolves landscape metadata and decodes Continue Watching & Up Next
+    /// artwork at high priority on both iOS and tvOS so cards appear instantly
+    /// on Frame 1 with zero pop-in.
+    func warmContinueWatchingArtwork(force: Bool = false) {
+        let items = Array(continueWatching.prefix(16).map(\.item))
+        let keys = items.map(\.libraryKey)
+        guard !items.isEmpty else { return }
+        if !force && keys == warmedContinueWatchingKeys { return }
+        warmedContinueWatchingKeys = keys
+
+        let cardWidth = ContinueWatchingCard.shelfWidth
+        let cardPixels = LineupArt.pixels(for: cardWidth)
+        let logoPixels = LineupArt.pixels(for: cardWidth * 0.56)
+
+        continueWatchingWarmTask?.cancel()
+        continueWatchingWarmTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            for item in items {
+                guard !Task.isCancelled else { return }
+                let shown = self.displayItem(item)
+                if !self.knowsLandscape(for: shown) {
+                    await self.resolveLandscape(for: shown)
+                }
+                let picture = ContinueWatchingCard.picture(for: item, width: cardWidth, in: self)
+                if let url = picture.url {
+                    LineupArt.prefetchPriority(url, pixels: cardPixels)
+                }
+                if !picture.landscape {
+                    let subject = shown.type == "Episode" ? (self.series(of: shown) ?? shown) : shown
+                    if let logo = self.logoURL(for: subject) {
+                        LineupArt.prefetchPriority(logo, pixels: logoPixels)
+                    }
+                }
+            }
+        }
+    }
 
     /// Nil while it isn't known yet whether the episode's show has landscape
     /// art, so a card can wait rather than show one picture and then another.
@@ -4207,6 +4267,7 @@ final class MediaLibrary {
               let series = series(of: episode) else { return }
         if series.imageTags?["Thumb"] != nil {
             seriesLandscapes[series.libraryKey] = true
+            persistSeriesLandscapes()
             return
         }
         let key = series.libraryKey
@@ -4214,12 +4275,16 @@ final class MediaLibrary {
         // Run detached from SwiftUI's view `.task` lifecycle so scrolling away
         // from a Continue Watching / Up Next card on tvOS never cancels the
         // lookup mid-flight and leaves the card blank.
-        Task { @MainActor [weak self] in
+        let task = Task { @MainActor [weak self] in
             guard let self else { return }
             defer { self.seriesLandscapeLookups.remove(key) }
-            let whole = try? await self.details(of: series)
-            self.seriesLandscapes[key] = whole?.imageTags?["Thumb"] != nil
+            // Only record a result when the server actually answers; never
+            // poison the cache with `false` on a transient network error.
+            guard let whole = try? await self.details(of: series) else { return }
+            self.seriesLandscapes[key] = whole.imageTags?["Thumb"] != nil
+            self.persistSeriesLandscapes()
         }
+        await task.value
     }
 
     func logoURL(for item: MediaItem, width: Int = 800) -> URL? {
