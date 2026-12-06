@@ -390,10 +390,14 @@ struct GuideView: View {
                         }
                         .overlay(alignment: .topLeading) {
                             if guideViewMode == .tvGuide {
-                                GuideEPGLeadingFade(
-                                    startX: GuideLayout.inset + layout.channelWidth,
-                                    width: 34
-                                )
+                                let anchor = guideTimelineAnchor(guideNow)
+                                let nowOffset = CGFloat(max(0, guideNow.timeIntervalSince(anchor))) * (layout.slotWidth / 1800)
+                                let totalGridWidth = layout.slotWidth * CGFloat(guideVisibleSlotCount)
+                                if nowOffset > 0 && nowOffset < totalGridWidth {
+                                    TVGuideNowPlayhead(
+                                        x: GuideLayout.inset + layout.channelWidth + nowOffset
+                                    )
+                                }
                             }
                         }
 
@@ -440,7 +444,10 @@ struct GuideView: View {
                 }
                 .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: browsing)
                 .ignoresSafeArea(.container, edges: .bottom)
-                .background(GuidePalette.background.ignoresSafeArea())
+                .background {
+                    TVGuideDynamicBackdrop(focus: focus, browsing: browsing, fallbackStream: filtered.first)
+                        .ignoresSafeArea()
+                }
                 .lineupFullScreenCover(item: $fullScreen) { item in
                     PlayerView(
                         urls: library.playbackURLs(for: item.stream),
@@ -1656,80 +1663,104 @@ private struct GuidePreviewPanel: View {
         return minutes >= 60 ? "\(minutes / 60) HR \(minutes % 60) MIN LEFT" : "\(minutes) MIN LEFT"
     }
 
-    var body: some View {
-        let frame = RoundedRectangle(cornerRadius: 22, style: .continuous)
-        HStack(alignment: .top, spacing: 20) {
-            // The channel's mark. Browsing never starts a stream: a picture
-            // for every channel the remote rested on was a connection opened
-            // and closed, and a video decoded, for each.
-            GuidePreviewArtwork(stream: item.stream)
-                .frame(width: Self.height * 16 / 9, height: Self.height)
-            .clipShape(frame)
+    /// Formatted duration like "2h", "1h 30m", or "30m".
+    private var durationLabel: String? {
+        let mins = Int((item.program.end.timeIntervalSince(item.program.start) / 60).rounded())
+        guard mins > 0 else { return nil }
+        let hrs = mins / 60
+        let rem = mins % 60
+        if hrs > 0 && rem > 0 { return "\(hrs)h \(rem)m" }
+        if hrs > 0 { return "\(hrs)h" }
+        return "\(rem)m"
+    }
 
-            VStack(alignment: .leading, spacing: 12) {
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            // Oversized top-right channel logo watermark bleeding behind the glass tab bar.
+            HStack {
+                Spacer(minLength: 0)
+                LineupArtView(url: LineupArt.resolvedURL(item.stream.streamIcon), width: 680) { loaded in
+                    if let image = loaded {
+                        image
+                            .resizable()
+                            .scaledToFit()
+                            .frame(maxWidth: 740, maxHeight: 330, alignment: .trailing)
+                            .opacity(0.88)
+                            .mask {
+                                LinearGradient(
+                                    stops: [
+                                        .init(color: .clear, location: 0.0),
+                                        .init(color: .white.opacity(0.65), location: 0.22),
+                                        .init(color: .white, location: 0.48),
+                                        .init(color: .white, location: 1.0)
+                                    ],
+                                    startPoint: .leading,
+                                    endPoint: .trailing
+                                )
+                            }
+                    }
+                }
+                .transaction { $0.animation = nil }
+                .offset(x: 40, y: -36)
+            }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+
+            VStack(alignment: .leading, spacing: 10) {
                 controls
                 programInfo
                 Spacer(minLength: 0)
-                playbackHints.frame(maxWidth: .infinity, alignment: .trailing)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .frame(maxWidth: 980, maxHeight: .infinity, alignment: .topLeading)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
     private var programInfo: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 12) {
-                if item.program.isLive { GuideLiveTag() }
-                Text(item.stream.name.uppercased())
-                    .font(.inter(14, .heavy)).tracking(0.6)
-                    .foregroundStyle(GuidePalette.text).lineLimit(1)
-                Text(categoryName.uppercased())
-                    .font(.inter(14, .heavy)).tracking(0.6)
-                    .foregroundStyle(GuidePalette.secondary).lineLimit(1)
+            Text(item.program.title.isEmpty ? item.stream.name : item.program.title)
+                .font(.inter(38, .bold))
+                .foregroundStyle(.white)
+                .lineLimit(2)
+                .minimumScaleFactor(0.82)
+                .shadow(color: Color.black.opacity(0.32), radius: 8, y: 2)
+
+            HStack(spacing: 10) {
+                Text(durationLabel.map { "\(item.stream.name) · \($0)" } ?? item.stream.name)
+                    .font(.inter(20, .semibold))
+                    .foregroundStyle(Color.white.opacity(0.88))
+                    .lineLimit(1)
                 if let verifiedQuality {
-                    ChannelQualityBadges(quality: verifiedQuality, limit: 3)
+                    ChannelQualityBadges(quality: verifiedQuality, limit: 2)
                 } else if let quality {
                     GuideTinyBadge(title: quality)
                 }
                 if item.program.isNew == true { GuideTinyBadge(title: "NEW") }
             }
-            Text(item.program.title.isEmpty ? "Untitled" : item.program.title)
-                .font(.inter(38, .bold))
-                .foregroundStyle(GuidePalette.text)
-                .lineLimit(1).minimumScaleFactor(0.8)
-            HStack(spacing: 16) {
-                Text(guideTimeRange(item.program))
-                    .font(.interDigits(18, .semibold))
-                    .foregroundStyle(GuidePalette.secondary)
+
+            HStack(spacing: 14) {
+                Text(item.program.start.formatted(date: .omitted, time: .shortened))
+                    .font(.interDigits(17, .semibold))
+                    .foregroundStyle(Color.white.opacity(0.84))
                 if item.program.isLive {
-                    GuideProgressBar(progress: progress).frame(width: 220)
-                    if let remaining {
-                        Text(remaining)
-                            .font(.inter(13, .heavy)).tracking(0.6)
-                            .foregroundStyle(GuidePalette.secondary)
-                    }
-                }
-            }
-            Text(item.program.detail.isEmpty ? "No description for this program." : item.program.detail)
-                .font(.inter(19))
-                .foregroundStyle(GuidePalette.secondary)
-                .lineLimit(nextProgram != nil ? 1 : 2)
-                .frame(maxWidth: 980, alignment: .leading)
-            if let nextProgram {
-                HStack(spacing: 10) {
-                    Text("UP NEXT")
-                        .font(.inter(12, .heavy)).tracking(0.9)
-                        .foregroundStyle(LineupStyle.highlight)
-                        .padding(.horizontal, 9).padding(.vertical, 3)
-                        .background(LineupStyle.highlight.opacity(0.16), in: Capsule())
-                    Text(nextProgram.start.formatted(date: .omitted, time: .shortened))
-                        .font(.interDigits(16, .semibold))
-                        .foregroundStyle(GuidePalette.secondary)
-                    Text(nextProgram.title.isEmpty ? "Untitled" : nextProgram.title)
+                    GuideProgressBar(progress: progress)
+                        .frame(width: 260)
+                } else {
+                    Text("–")
                         .font(.inter(17, .semibold))
-                        .foregroundStyle(Color.white.opacity(0.84))
-                        .lineLimit(1)
+                        .foregroundStyle(Color.white.opacity(0.60))
                 }
+                Text(item.program.end.formatted(date: .omitted, time: .shortened))
+                    .font(.interDigits(17, .semibold))
+                    .foregroundStyle(Color.white.opacity(0.84))
+            }
+
+            if !item.program.detail.isEmpty {
+                Text(item.program.detail)
+                    .font(.inter(18, .medium))
+                    .foregroundStyle(Color.white.opacity(0.76))
+                    .lineLimit(2)
+                    .frame(maxWidth: 900, alignment: .leading)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1952,35 +1983,28 @@ private struct GuideTimelineHeader: View {
 
     var body: some View {
         let anchor = guideTimelineAnchor(now)
+        let dayTitle = now.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())
         HStack(spacing: 0) {
-            // Now, at the head of the channel column, as the phone's Guide
-            // has it. There is no line down the grid for it: how far each
-            // programme on now has run is washed across its own cell.
-            VStack(spacing: 2) {
-                Text("NOW").font(.inter(13, .heavy)).tracking(0.6)
-                    .foregroundStyle(GuidePalette.secondary)
-                Text(now.formatted(date: .omitted, time: .shortened))
-                    .font(.interDigits(19, .semibold))
-                    .foregroundStyle(GuidePalette.text)
-            }
-            .lineLimit(1)
-            .frame(width: layout.channelWidth)
+            Text(dayTitle)
+                .font(.inter(23, .bold))
+                .foregroundStyle(.white)
+                .lineLimit(1)
+                .frame(width: layout.channelWidth, alignment: .leading)
+                .padding(.leading, 8)
             ForEach(0..<guideVisibleSlotCount, id: \.self) { step in
-                HStack(spacing: 10) {
-                    Rectangle().fill(GuidePalette.secondary.opacity(0.5)).frame(width: 1, height: 14)
-                    Text(anchor.addingTimeInterval(Double(step) * 1800)
-                        .formatted(date: .omitted, time: .shortened))
-                        .font(.interDigits(18, .semibold))
-                        .foregroundStyle(GuidePalette.secondary)
-                        .lineLimit(1)
-                }
-                .frame(width: layout.slotWidth, alignment: .leading)
+                Text(anchor.addingTimeInterval(Double(step) * 1800)
+                    .formatted(date: .omitted, time: .shortened))
+                    .font(.interDigits(18, .semibold))
+                    .foregroundStyle(Color.white.opacity(0.80))
+                    .lineLimit(1)
+                    .frame(width: layout.slotWidth, alignment: .leading)
             }
         }
         .padding(.horizontal, GuideLayout.inset)
         .frame(height: guideHeaderHeight)
+        .background(Color.white.opacity(0.06))
         .overlay(alignment: .bottom) {
-            Rectangle().fill(GuidePalette.line).frame(height: 1)
+            Rectangle().fill(Color.white.opacity(0.12)).frame(height: 1)
         }
     }
 }
@@ -2245,25 +2269,28 @@ private struct GuideChannelRow: View, Equatable {
         // Worked out once for the row rather than for each of its cells.
         let anchor = guideTimelineAnchor(now)
         let quality = guideQuality(stream)
+        let logoURL = LineupArt.resolvedURL(stream.streamIcon)
         HStack(spacing: 0) {
-            // On the guide's own ground, as on the phone: no plate behind it.
             GuideChannelArtwork(stream: stream, isFavorite: !favoritesMode && library.isFavorite(stream))
-            .frame(width: layout.channelWidth - 8, height: layout.rowHeight - 8)
-            .padding(.vertical, 4)
-            .padding(.trailing, 8)
-            .clipped()
+                .frame(width: layout.channelWidth - 10, height: layout.rowHeight - 8)
+                .background {
+                    LineupChannelArtworkTint(url: logoURL, width: 150, fallback: GuidePalette.rail)
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .padding(.vertical, 4)
+                .padding(.trailing, 10)
 
             ZStack(alignment: .leading) {
                 if visiblePrograms.isEmpty {
                     let focusID = GuideGridFocus(streamID: stream.id, programStart: nil)
-                    GuideProgramCell(program: nil, empty: "No guide information", quality: quality, now: now, anchor: anchor, showsTime: true, onPlay: onPlay, onFocus: {}, gridFocus: gridFocus, focus: focus, focusID: focusID, onMove: { onMoveFocus($0, focusID) })
+                    GuideProgramCell(program: nil, empty: stream.name, subtitle: "Program guide not available", logoURL: logoURL, quality: quality, now: now, anchor: anchor, showsTime: true, onPlay: onPlay, onFocus: {}, gridFocus: gridFocus, focus: focus, focusID: focusID, onMove: { onMoveFocus($0, focusID) })
                         .frame(width: layout.slotWidth - 6, alignment: .leading)
                 } else {
                     ForEach(visiblePrograms.indices, id: \.self) { index in
                         let program = visiblePrograms[index]
                         let width = guideProgramWidth(program, anchor: anchor, layout: layout)
                         let focusID = GuideGridFocus(streamID: stream.id, programStart: program.start)
-                        GuideProgramCell(program: program, empty: "", quality: quality, now: now, anchor: anchor, showsTime: width >= 110, onPlay: onPlay, onFocus: { onFocusProgram(program) }, gridFocus: gridFocus, focus: focus, focusID: focusID, onMove: { onMoveFocus($0, focusID) })
+                        GuideProgramCell(program: program, empty: "", subtitle: "", logoURL: logoURL, quality: quality, now: now, anchor: anchor, showsTime: width >= 110, onPlay: onPlay, onFocus: { onFocusProgram(program) }, gridFocus: gridFocus, focus: focus, focusID: focusID, onMove: { onMoveFocus($0, focusID) })
                             .frame(width: width, alignment: .leading)
                             .clipped()
                             .offset(x: guideProgramX(program, anchor: anchor, layout: layout))
@@ -2275,12 +2302,6 @@ private struct GuideChannelRow: View, Equatable {
         }
         .padding(.horizontal, GuideLayout.inset)
         .frame(width: layout.width, height: layout.rowHeight, alignment: .leading)
-        .background {
-            LineupChannelArtworkTint(url: LineupArt.resolvedURL(stream.streamIcon),
-                                     width: 150, fallback: GuidePalette.rail)
-                .frame(width: layout.width, height: layout.rowHeight)
-                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-        }
         // Multiview's first channel keeps a white frame while the second is
         // chosen, so it is never mistaken for where the remote is.
         .overlay {
@@ -2739,6 +2760,8 @@ private func guideProgramWidth(_ program: CurrentProgram, anchor: Date, layout: 
 private struct GuideProgramCell: View {
     let program: CurrentProgram?
     let empty: String
+    var subtitle: String = ""
+    let logoURL: URL?
     let quality: String?
     let now: Date
     /// Where the grid's first column starts.
@@ -2759,44 +2782,12 @@ private struct GuideProgramCell: View {
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
-        GuideProgramFace(program: program, empty: empty, quality: quality, now: now, anchor: anchor,
+        GuideProgramFace(program: program, empty: empty, subtitle: subtitle, logoURL: logoURL, quality: quality, now: now, anchor: anchor,
                          showsTime: showsTime)
             .equatable()
-        // Keep the focused block strictly in its own slot bounds (no scale bounce)
-        // so all four rounded borders stay completely unclipped and never jank back
-        // into the channel rail when selected or unfocused.
-        .background {
-            if isFocused {
-                ZStack {
-                    shape.fill(GuidePalette.raised)
-                    shape.fill(
-                        LinearGradient(
-                            stops: [
-                                .init(color: Color.white.opacity(0.14), location: 0),
-                                .init(color: Color.white.opacity(0.04), location: 0.45),
-                                .init(color: .clear, location: 1)
-                            ],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                    )
-                }
-            }
-        }
         .overlay {
             if isFocused {
-                shape.strokeBorder(
-                    LinearGradient(
-                        colors: [
-                            Color.white.opacity(0.95),
-                            Color.white.opacity(0.72),
-                            Color.white.opacity(0.46)
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    ),
-                    lineWidth: 2.5
-                )
+                shape.strokeBorder(Color.white, lineWidth: 3)
             }
         }
         .zIndex(isFocused ? 2 : 0)
@@ -2816,13 +2807,16 @@ private struct GuideProgramFace: View, Equatable {
     @Environment(\.guideLayout) private var layout
     let program: CurrentProgram?
     let empty: String
+    let subtitle: String
+    let logoURL: URL?
     let quality: String?
     let now: Date
     let anchor: Date
     let showsTime: Bool
 
     nonisolated static func == (lhs: GuideProgramFace, rhs: GuideProgramFace) -> Bool {
-        lhs.program == rhs.program && lhs.empty == rhs.empty && lhs.quality == rhs.quality
+        lhs.program == rhs.program && lhs.empty == rhs.empty && lhs.subtitle == rhs.subtitle
+            && lhs.logoURL == rhs.logoURL && lhs.quality == rhs.quality
             && lhs.now == rhs.now && lhs.anchor == rhs.anchor && lhs.showsTime == rhs.showsTime
     }
 
@@ -2836,29 +2830,41 @@ private struct GuideProgramFace: View, Equatable {
         VStack(alignment: .leading, spacing: 6) {
             if let program {
                 HStack(spacing: 8) {
+                    if isOnNow {
+                        Text("NOW")
+                            .font(.inter(13, .heavy)).tracking(0.5)
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(Color(red: 0.90, green: 0.14, blue: 0.18), in: Capsule())
+                    }
                     Text(program.title.isEmpty ? "Untitled" : program.title)
-                        .font(.inter(23, .semibold))
-                        .foregroundStyle(GuidePalette.rowText)
+                        .font(.inter(22, .semibold))
+                        .foregroundStyle(isOnNow ? .white : Color.white.opacity(0.90))
                         .lineLimit(1)
-                    if showsTime && program.isNew == true { GuideTinyBadge(title: "NEW") }
-                }
-                if showsTime {
-                    HStack(spacing: 8) {
-                        if isOnNow {
-                            GuideLiveDot(size: 8)
-                            Text("LIVE")
-                                .font(.inter(16, .semibold)).tracking(1.2)
-                                .foregroundStyle(LineupStyle.liveStatus)
-                        }
-                        Text(guideTimeRange(program))
-                            .font(.interDigits(17, .medium))
-                            .foregroundStyle(GuidePalette.secondary)
-                            .lineLimit(1)
-                        if let quality { GuideTinyBadge(title: quality) }
+                    if showsTime && program.isNew == true {
+                        Text("New")
+                            .font(.inter(14, .semibold))
+                            .foregroundStyle(Color.white.opacity(0.76))
                     }
                 }
+                if showsTime {
+                    Text(guideTimeRange(program))
+                        .font(.interDigits(17, .medium))
+                        .foregroundStyle(Color.white.opacity(isOnNow ? 0.82 : 0.62))
+                        .lineLimit(1)
+                }
             } else {
-                Text(empty).font(.inter(20)).foregroundStyle(GuidePalette.channelText)
+                Text(empty)
+                    .font(.inter(21, .semibold))
+                    .foregroundStyle(Color.white.opacity(0.88))
+                    .lineLimit(1)
+                if !subtitle.isEmpty {
+                    Text(subtitle)
+                        .font(.inter(16, .medium))
+                        .foregroundStyle(Color.white.opacity(0.54))
+                        .lineLimit(1)
+                }
             }
         }
         .padding(.horizontal, showsTime ? 14 : 6).padding(.top, 12).padding(.bottom, 10)
@@ -2866,25 +2872,77 @@ private struct GuideProgramFace: View, Equatable {
         .frame(height: layout.rowHeight - 8, alignment: .topLeading)
         .background {
             ZStack(alignment: .leading) {
-                shape.fill(Color.white.opacity(program == nil ? 0.04 : 0.085))
                 if let program, isOnNow {
-                    GeometryReader { geometry in
-                        let played = GuideProgress.playedWidth(
-                            start: program.start, end: program.end, now: now,
-                            visibleStart: anchor,
-                            pointsPerSecond: Double(layout.slotWidth) / 1800,
-                            cellWidth: Double(geometry.size.width))
-                        // A subtle elapsed-time wash aligned with the live playhead.
-                        Rectangle()
-                            .fill(GuidePalette.rowText.opacity(0.07))
-                            .frame(width: CGFloat(played), height: geometry.size.height)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                    // Channel-brand tinted live cell with bright elapsed fill left of the NOW line.
+                    ZStack(alignment: .leading) {
+                        LineupChannelArtworkTint(url: logoURL, width: 150, fallback: GuidePalette.surface)
+                            .overlay(Color.black.opacity(0.42))
+                        GeometryReader { geometry in
+                            let played = GuideProgress.playedWidth(
+                                start: program.start, end: program.end, now: now,
+                                visibleStart: anchor,
+                                pointsPerSecond: Double(layout.slotWidth) / 1800,
+                                cellWidth: Double(geometry.size.width))
+                            LineupChannelArtworkTint(url: logoURL, width: 150, fallback: GuidePalette.surface)
+                                .overlay(Color.white.opacity(0.16))
+                                .frame(width: CGFloat(played), height: geometry.size.height)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                        }
                     }
+                } else {
+                    shape.fill(Color.black.opacity(program == nil ? 0.36 : 0.24))
+                        .overlay(shape.fill(Color.white.opacity(0.06)))
                 }
             }
             .clipShape(shape)
         }
         .clipShape(shape)
+    }
+}
+
+/// Full-screen dynamic ambient wash driven by the focused channel's logo color.
+private struct TVGuideDynamicBackdrop: View {
+    let focus: GuideFocusModel
+    let browsing: Bool
+    let fallbackStream: XtreamStream?
+
+    var body: some View {
+        if browsing {
+            GuidePalette.background
+        } else {
+            let stream = focus.preview?.stream ?? fallbackStream
+            let logoURL = LineupArt.resolvedURL(stream?.streamIcon)
+            ZStack {
+                LineupChannelArtworkTint(url: logoURL, width: 150, fallback: GuidePalette.background)
+                LinearGradient(
+                    stops: [
+                        .init(color: Color.white.opacity(0.08), location: 0.0),
+                        .init(color: Color.clear, location: 0.34),
+                        .init(color: Color.black.opacity(0.32), location: 1.0)
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            }
+            .animation(.easeInOut(duration: 0.42), value: stream?.id)
+        }
+    }
+}
+
+/// Continuous red vertical playhead running straight down through the TV Guide grid.
+private struct TVGuideNowPlayhead: View {
+    let x: CGFloat
+
+    var body: some View {
+        GeometryReader { bounds in
+            Rectangle()
+                .fill(Color(red: 0.94, green: 0.18, blue: 0.20))
+                .frame(width: 3, height: bounds.size.height)
+                .shadow(color: Color(red: 0.94, green: 0.18, blue: 0.20).opacity(0.55), radius: 5)
+                .position(x: x, y: bounds.size.height / 2)
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 

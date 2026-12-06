@@ -195,12 +195,12 @@ private enum LineupChannelTintSampler {
         }
 
         guard let dominant = weights.indices.max(by: { weights[$0] < weights[$1] }),
-              weights[dominant] > 0 else { return 0x242425 }
+              weights[dominant] > 0 else { return 0x3E4046 }
         var hue = atan2(hueSin[dominant], hueCos[dominant]) / (2 * .pi)
         if hue < 0 { hue += 1 }
         let sourceSaturation = saturations[dominant] / weights[dominant]
-        let saturation = min(0.46, max(0.28, sourceSaturation * 0.52))
-        return rgb(hue: hue, saturation: saturation, brightness: 0.14)
+        let saturation = min(0.64, max(0.42, sourceSaturation * 0.72))
+        return rgb(hue: hue, saturation: saturation, brightness: 0.38)
     }
 
     private static func rgb(hue: Double, saturation: Double, brightness: Double) -> UInt32 {
