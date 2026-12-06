@@ -51,16 +51,27 @@ struct AppSearchView: View {
 
     var body: some View {
         NavigationStack {
+            #if os(iOS)
+            VStack(spacing: 0) {
+                mobileSearchHeader
+                ScrollView {
+                    content
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.bottom, Metrics.bottomInset)
+                }
+                .scrollDismissesKeyboard(.interactively)
+                .mobileHideScrollEdges()
+                .clipped()
+            }
+            .background { LineupThemeBackdrop().ignoresSafeArea() }
+            #else
             ScrollView {
                 content
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.bottom, Metrics.bottomInset)
             }
-            #if os(iOS)
-        .background { LineupThemeBackdrop().ignoresSafeArea() }
-        #else
-        .background(LineupStyle.background.ignoresSafeArea())
-        #endif
+            .background(LineupStyle.background.ignoresSafeArea())
+            #endif
             .tvBackToTabs()
             .foregroundStyle(LineupStyle.text)
             // As the Library registers them, so a page opened from here can
@@ -87,7 +98,6 @@ struct AppSearchView: View {
             }
             .searchable(text: $query, prompt: "Movies, shows, channels, games")
             #else
-            .safeAreaInset(edge: .top, spacing: 0) { mobileSearchHeader }
             .navigationDestination(item: $personalCollectionID) { id in MobilePersonalCollectionView(id: id) }
             .toolbar(.hidden, for: .navigationBar)
             .toolbarBackground(.hidden, for: .navigationBar)
@@ -376,7 +386,7 @@ struct AppSearchView: View {
                         recentSearchesStrip
                     }
                     if showsGenreCategories && showsUnfilteredContent {
-                        AppSearchGenreGrid { genre in selectedGenre = genre }
+                        AppSearchGenreGrid(showsHeader: false) { genre in selectedGenre = genre }
                     } else if let category {
                         ContentUnavailableView("Search " + category.title, systemImage: category.symbol,
                                                description: Text("Enter a name in the search field."))
@@ -524,8 +534,25 @@ struct AppSearchView: View {
             .padding(.horizontal, Metrics.inset)
 
             typeFilter
+
+            if searchedTerm.isEmpty && showsGenreCategories && showsUnfilteredContent {
+                HStack(spacing: 8) {
+                    Image(systemName: "sparkles.rectangle.stack")
+                        .font(.system(size: 11, weight: .bold, design: .rounded))
+                        .foregroundStyle(LineupStyle.highlight)
+                        .frame(width: 22, height: 22)
+                        .background(LineupStyle.highlight.opacity(0.16),
+                                    in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    Text("BROWSE BY GENRE")
+                        .font(.inter(12, .heavy)).tracking(0.7)
+                        .foregroundStyle(Color.white.opacity(0.76))
+                    Spacer()
+                }
+                .padding(.horizontal, Metrics.inset)
+                .padding(.top, 2)
+                .padding(.bottom, 8)
+            }
         }
-        .background { LineupThemeBackdrop() }
     }
     #endif
 
@@ -984,6 +1011,7 @@ struct AppSearchGenre: Identifiable, Hashable {
 }
 
 private struct AppSearchGenreGrid: View {
+    var showsHeader: Bool = true
     let select: (AppSearchGenre) -> Void
     #if os(tvOS)
     private let columns = Array(repeating: GridItem(.flexible(), spacing: 24), count: 4)
@@ -1012,19 +1040,21 @@ private struct AppSearchGenreGrid: View {
             }
             .padding(.horizontal, AppSearchMetrics.inset)
             #else
-            HStack(spacing: 8) {
-                Image(systemName: "sparkles.rectangle.stack")
-                    .font(.system(size: 11, weight: .bold, design: .rounded))
-                    .foregroundStyle(LineupStyle.highlight)
-                    .frame(width: 22, height: 22)
-                    .background(LineupStyle.highlight.opacity(0.16),
-                                in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                Text("BROWSE BY GENRE")
-                    .font(.inter(12, .heavy)).tracking(0.7)
-                    .foregroundStyle(Color.white.opacity(0.76))
-                Spacer()
+            if showsHeader {
+                HStack(spacing: 8) {
+                    Image(systemName: "sparkles.rectangle.stack")
+                        .font(.system(size: 11, weight: .bold, design: .rounded))
+                        .foregroundStyle(LineupStyle.highlight)
+                        .frame(width: 22, height: 22)
+                        .background(LineupStyle.highlight.opacity(0.16),
+                                    in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    Text("BROWSE BY GENRE")
+                        .font(.inter(12, .heavy)).tracking(0.7)
+                        .foregroundStyle(Color.white.opacity(0.76))
+                    Spacer()
+                }
+                .padding(.horizontal, AppSearchMetrics.inset)
             }
-            .padding(.horizontal, AppSearchMetrics.inset)
             #endif
             LazyVGrid(columns: columns, alignment: .center, spacing: spacing) {
                 ForEach(genres) { genre in
