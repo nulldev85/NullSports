@@ -336,6 +336,7 @@ final class MobilePlaybackController: ObservableObject {
     private var currentURL: URL?
     var remoteHandoffTitle: String?
     var remoteHandoffSubtitle: String?
+    var remoteHandoffMedia: TVRemoteHandoffMedia?
     private let remoteSessionID = UUID()
     @Published private(set) var pausedByUser = false
     /// Immediate Play/Pause control state reflecting the viewer's toggle on the
@@ -965,6 +966,7 @@ final class MobilePlaybackController: ObservableObject {
             subtitle: remoteHandoffSubtitle,
             url: first,
             isLive: isLive && !recording,
+            media: remoteHandoffMedia,
             position: { [weak self] in self?.progress?.position ?? 0 },
             pause: { [weak self] in
                 // Stop (not just pause) so the iPhone immediately closes its

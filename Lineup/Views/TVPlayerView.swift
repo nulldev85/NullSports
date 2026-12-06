@@ -399,6 +399,7 @@ struct PlayerView: View {
     var initialPosition: TimeInterval? = nil
     var expectedDuration: TimeInterval? = nil
     var nativeSiloPlayback: SiloPlaybackSession? = nil
+    var preserveURLOrder: Bool = false
     var onProgress: ((TimeInterval, TimeInterval) -> Void)? = nil
     var onTrackingSample: ((LibraryPlaybackSample) -> Void)? = nil
     var game: SportsGame? = nil
@@ -605,6 +606,7 @@ struct PlayerView: View {
     init(urls: [URL], title: String = "Live TV", program: CurrentProgram? = nil, isLive: Bool = true,
          initialPosition: TimeInterval? = nil, expectedDuration: TimeInterval? = nil,
          nativeSiloPlayback: SiloPlaybackSession? = nil,
+         preserveURLOrder: Bool = false,
          onProgress: ((TimeInterval, TimeInterval) -> Void)? = nil,
          onTrackingSample: ((LibraryPlaybackSample) -> Void)? = nil,
          game: SportsGame? = nil, channelID: Int? = nil, synopsis: TVPlayerSynopsis? = nil,
@@ -626,6 +628,7 @@ struct PlayerView: View {
         self.initialPosition = initialPosition
         self.expectedDuration = expectedDuration
         self.nativeSiloPlayback = nativeSiloPlayback
+        self.preserveURLOrder = preserveURLOrder
         self.onProgress = onProgress
         self.onTrackingSample = onTrackingSample
         self.game = game
@@ -892,7 +895,8 @@ struct PlayerView: View {
                 PlaybackJournal.shared.note(openingNote)
                 controller.remembersTracks(forShow: isLive ? nil : trackMemoryShow)
                 controller.start(urls: urls, initialPosition: isLive ? nil : initialPosition,
-                                 channelID: channelID, isLive: isLive, expectedDuration: expectedDuration)
+                                 channelID: channelID, isLive: isLive, expectedDuration: expectedDuration,
+                                 preserveURLOrder: preserveURLOrder)
             }
             if isLive, let currentChannel { library.recordRecentChannel(currentChannel) }
             if continuesPreview { controller.lentToFullScreen = true }

@@ -2910,7 +2910,7 @@ private struct TVGuideDynamicBackdrop: View {
         if browsing {
             GuidePalette.background
         } else {
-            let stream = focus.preview?.stream ?? fallbackStream
+            let stream = focus.item?.stream ?? fallbackStream
             let logoURL = LineupArt.resolvedURL(stream?.streamIcon)
             ZStack {
                 LineupChannelArtworkTint(url: logoURL, width: 150, fallback: GuidePalette.background)

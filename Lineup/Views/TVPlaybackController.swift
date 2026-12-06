@@ -369,7 +369,7 @@ struct PlaybackClockReader<Content: View>: View {
         if isLive && !recording {
             self.urls = preserveURLOrder ? urls : TVLiveTransportPreference.ordered(urls, defaults: defaults)
         } else {
-            self.urls = Array(urls.reversed())
+            self.urls = preserveURLOrder ? urls : Array(urls.reversed())
         }
         // A picture turned down to nothing stays muted whatever it is
         // reopened with: a retry or a change of channel passes on the mute

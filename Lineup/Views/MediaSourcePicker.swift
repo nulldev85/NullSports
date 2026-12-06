@@ -603,7 +603,9 @@ struct MediaSourcePicker: View {
             // After the player's own last report, which it makes as it goes.
             .onDisappear { DispatchQueue.main.async { media.endPlaybackSession(sessionID) } }
             #else
+            let handoffMedia = media.handoffMedia(for: item, source: source, nativeSilo: nativeSilo)
             MobilePlayerView(name: item.name, urls: [url], isLive: false, nativeSiloPlayback: nativeSilo,
+                             handoffMedia: handoffMedia,
                              sourceBitrate: source.formattedBitrate,
                              sourceQuality: source.quality,
                              sourceChapters: source.chapters,

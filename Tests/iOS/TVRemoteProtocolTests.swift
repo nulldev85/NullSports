@@ -61,6 +61,21 @@ final class TVRemoteProtocolTests: XCTestCase {
                 isLive: true,
                 position: 0
             ),
+            .handoff(
+                title: "Dune: Part Two",
+                subtitle: "2024",
+                url: "https://jellyfin.example.com/videos/abc123/stream?static=true&MediaSourceId=src1&PlaySessionId=ps1&api_key=tok",
+                isLive: false,
+                position: 1420.5,
+                media: TVRemoteHandoffMedia(
+                    serverURL: "https://jellyfin.example.com",
+                    serverBrand: "jellyfin",
+                    itemID: "abc123",
+                    mediaSourceID: "src1",
+                    siloFileID: nil,
+                    expectedDuration: 9960
+                )
+            ),
             .navigate(.up),
             .navigate(.down),
             .navigate(.left),

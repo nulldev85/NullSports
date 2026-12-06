@@ -4437,6 +4437,156 @@ final class MediaLibrary {
             mediaSourceID: source.selectionID, playSessionID: source.playSessionID)
     }
 
+    func handoffMedia(for item: MediaItem, source: MediaPlaybackSource,
+                      nativeSilo: SiloPlaybackSession? = nil) -> TVRemoteHandoffMedia {
+        let offering = source.serverID.flatMap { id in profiles.first { $0.id == id } }
+        let matchedProfile = offering ?? profile(for: item)
+        return TVRemoteHandoffMedia(
+            serverURL: matchedProfile?.serverURL,
+            serverBrand: matchedProfile?.brand.rawValue,
+            itemID: item.isProviderTitle ? nil : (source.itemID ?? item.id),
+            mediaSourceID: source.selectionID,
+            siloFileID: source.siloFileID,
+            expectedDuration: nativeSilo?.asset?.duration ?? item.runTimeTicks.map { Double($0) / 10_000_000 }
+        )
+    }
+
+    #if os(tvOS)
+    struct ResolvedTVHandoff {
+        let urls: [URL]
+        let expectedDuration: TimeInterval?
+        let nativeSilo: SiloPlaybackSession?
+        let note: String
+    }
+
+    /// Resolves a handed-off non-live stream on Apple TV using Apple TV's own
+    /// media server credentials and a fresh playback session so expired iPhone
+    /// AIOStreams/Jellyfin `PlaySessionId`s and revoked Silo leases never fail.
+    func resolveHandoffPlayback(url: URL, media: TVRemoteHandoffMedia?,
+                                position: TimeInterval?) async -> ResolvedTVHandoff {
+        // 1. Silo: iPhone revokes its own playback lease on dismiss, so Apple TV
+        // must open a fresh lease for the same file ID.
+        if let fileID = media?.siloFileID, !fileID.isEmpty,
+           let profile = matchingHandoffProfile(serverURL: media?.serverURL, fallbackURL: url, brands: [.silo]),
+           let siloClient = try? client(for: profile) as? SiloClient {
+            let session = SiloPlaybackSession()
+            session.sourceProfileID = profile.id
+            do {
+                _ = try await session.open(client: siloClient, fileID: fileID, position: max(0, position ?? 0))
+                if contains(profile), !Task.isCancelled, let asset = session.asset {
+                    return ResolvedTVHandoff(
+                        urls: [asset.url],
+                        expectedDuration: asset.duration ?? media?.expectedDuration,
+                        nativeSilo: session,
+                        note: "Handoff from iPhone: opened fresh Silo session on \(profile.name)"
+                    )
+                }
+                await session.stop()
+            } catch {
+                await session.stop()
+            }
+        }
+
+        // 2. Jellyfin / Emby / AIOStreams: resolve a fresh PlaySessionId on Apple TV
+        // (AIOStreams drops sessions after ~3 minutes and iPhone may have closed its slot).
+        let parsed = Self.parseJellyfinStreamURL(url)
+        let resolvedItemID = (media?.itemID?.isEmpty == false ? media?.itemID : nil) ?? parsed?.itemID
+        let resolvedSourceID = (media?.mediaSourceID?.isEmpty == false ? media?.mediaSourceID : nil) ?? parsed?.mediaSourceID
+        if let itemID = resolvedItemID,
+           let profile = matchingHandoffProfile(serverURL: media?.serverURL, fallbackURL: url, brands: [.jellyfin, .emby]),
+           let serverClient = try? client(for: profile) {
+            var candidates: [URL] = []
+            var note = "Handoff from iPhone: refreshed stream on \(profile.name)"
+            _ = await serverKind(of: profile)
+            let features = serverExtensions[profile.id]
+            let options = MediaPlaybackRequest(
+                fresh: features?.supports("versions") == true,
+                refresh: false
+            )
+            if let info = try? await serverClient.playbackInfo(itemID: itemID, options: options) {
+                let playable = info.mediaSources.filter {
+                    !$0.isPlaceholder && $0.path != "/videos/no-streams" && $0.name != "No streams found"
+                }
+                let chosen = resolvedSourceID.flatMap { wanted in
+                    playable.first { $0.selectionID == wanted || $0.sourceID == wanted }
+                } ?? playable.first
+                if let chosen {
+                    var freshURL: URL?
+                    if let direct = chosen.directURL {
+                        freshURL = direct
+                    } else if chosen.aiostreams?.id == nil, let own = Self.ownAddress(of: chosen) {
+                        freshURL = own
+                    } else {
+                        freshURL = serverClient.playbackURL(
+                            itemID: itemID,
+                            mediaSourceID: chosen.selectionID,
+                            playSessionID: info.playSessionID
+                        )
+                    }
+                    if let freshURL {
+                        candidates.append(freshURL)
+                        note = "Handoff from iPhone: resolved fresh session on \(profile.name)"
+                    }
+                }
+            }
+            // Session-free Apple TV authenticated fallback (drops iPhone's stale PlaySessionId).
+            if let sessionless = serverClient.playbackURL(
+                itemID: itemID,
+                mediaSourceID: resolvedSourceID,
+                playSessionID: nil
+            ), !candidates.contains(sessionless) {
+                candidates.append(sessionless)
+            }
+            if !candidates.contains(url) {
+                candidates.append(url)
+            }
+            if !candidates.isEmpty {
+                return ResolvedTVHandoff(
+                    urls: candidates,
+                    expectedDuration: media?.expectedDuration,
+                    nativeSilo: nil,
+                    note: note
+                )
+            }
+        }
+
+        return ResolvedTVHandoff(
+            urls: [url],
+            expectedDuration: media?.expectedDuration,
+            nativeSilo: nil,
+            note: "Handoff from iPhone: opening direct stream"
+        )
+    }
+
+    private func matchingHandoffProfile(serverURL: String?, fallbackURL: URL,
+                                        brands: Set<MediaServerBrand>) -> MediaServerProfile? {
+        let eligible = profiles.filter { brands.contains($0.brand) }
+        guard !eligible.isEmpty else { return nil }
+        let wantedHosts = [serverURL.flatMap(URL.init(string:))?.host?.lowercased(),
+                           fallbackURL.host?.lowercased()].compactMap { $0 }
+        for host in wantedHosts {
+            if let exact = eligible.first(where: { URL(string: $0.serverURL)?.host?.lowercased() == host }) {
+                return exact
+            }
+        }
+        return eligible.count == 1 ? eligible.first : nil
+    }
+
+    private static func parseJellyfinStreamURL(_ url: URL) -> (itemID: String, mediaSourceID: String?)? {
+        let parts = url.pathComponents
+        guard let videosIndex = parts.firstIndex(where: { $0.caseInsensitiveCompare("videos") == .orderedSame }),
+              parts.indices.contains(videosIndex + 2),
+              parts[videosIndex + 2].caseInsensitiveCompare("stream") == .orderedSame else {
+            return nil
+        }
+        let itemID = parts[videosIndex + 1]
+        guard !itemID.isEmpty else { return nil }
+        let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        let sourceID = items.first { $0.name.caseInsensitiveCompare("MediaSourceId") == .orderedSame }?.value
+        return (itemID, sourceID)
+    }
+    #endif
+
     /// Optional server images for exactly the copy selected in the stream list.
     /// No addon resolution, video inspection, or change to playback startup.
     func seekPreview(for item: MediaItem, source: MediaPlaybackSource) async -> MobileSeekPreviewSource? {

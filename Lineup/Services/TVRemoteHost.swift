@@ -15,6 +15,7 @@ struct TVRemoteHandoffRequest: Identifiable, Equatable {
     let initialPosition: TimeInterval?
     let channelID: Int?
     let channel: XtreamStream?
+    var media: TVRemoteHandoffMedia? = nil
 }
 
 /// Snapshot of the currently open tvOS player reported to connected iPhone remotes.
@@ -345,7 +346,7 @@ final class TVRemoteHost {
             scheduleLaunch { [weak self] in
                 self?.onTuneFavorite?(streamID, name, url)
             }
-        case .handoff(let title, let subtitle, let rawURL, let isLive, let position):
+        case .handoff(let title, let subtitle, let rawURL, let isLive, let position, let media):
             guard let url = TVRemoteProtocol.allowedStreamURL(from: rawURL) else { return }
             let request = TVRemoteHandoffRequest(
                 title: title.isEmpty ? "Live TV" : title,
@@ -354,7 +355,8 @@ final class TVRemoteHost {
                 isLive: isLive,
                 initialPosition: !isLive && position > 1 ? position : nil,
                 channelID: nil,
-                channel: nil
+                channel: nil,
+                media: media
             )
             scheduleLaunch { [weak self] in
                 self?.onHandoff?(request)

@@ -203,6 +203,18 @@ struct TVRemoteState: Codable, Equatable, Sendable {
     }
 }
 
+/// Optional server/item context carried with a playback handoff so Apple TV
+/// can resolve its own fresh playback session (e.g. a new AIOStreams/Jellyfin
+/// PlaySessionId or a fresh Silo lease) instead of reusing iPhone's expired URL.
+struct TVRemoteHandoffMedia: Codable, Equatable, Sendable {
+    var serverURL: String?
+    var serverBrand: String?
+    var itemID: String?
+    var mediaSourceID: String?
+    var siloFileID: String?
+    var expectedDuration: Double?
+}
+
 /// Commands sent from iPhone Remote sheet to Apple TV.
 enum TVRemoteCommand: Codable, Equatable, Sendable {
     case playPause
@@ -216,7 +228,7 @@ enum TVRemoteCommand: Codable, Equatable, Sendable {
     case selectTab(Int)
     case setSearchQuery(String)
     case tuneFavorite(streamID: Int, name: String, url: String)
-    case handoff(title: String, subtitle: String?, url: String, isLive: Bool, position: Double)
+    case handoff(title: String, subtitle: String?, url: String, isLive: Bool, position: Double, media: TVRemoteHandoffMedia? = nil)
     case navigate(TVRemoteNavAction)
 }
 

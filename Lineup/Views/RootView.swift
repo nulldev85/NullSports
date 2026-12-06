@@ -417,19 +417,20 @@ struct MainView: View {
                 if request.isLive, let handedURL = request.urls.first,
                    let matched = Self.matchHandoffStream(url: handedURL, title: request.title, in: library) {
                     let tvURLs = library.playbackURLs(for: matched)
-                    var combined: [URL] = [handedURL]
-                    for candidate in tvURLs where !combined.contains(candidate) {
-                        combined.append(candidate)
+                    var combined: [URL] = tvURLs
+                    if !combined.contains(handedURL) {
+                        combined.append(handedURL)
                     }
                     let liveProgram = library.guidePrograms(for: matched).normalizedEPG().first { $0.isLive }?.title
                     remoteHandoff = TVRemoteHandoffRequest(
                         title: matched.name,
                         subtitle: request.subtitle ?? liveProgram,
-                        urls: combined,
+                        urls: combined.isEmpty ? [handedURL] : combined,
                         isLive: true,
                         initialPosition: nil,
                         channelID: matched.id,
-                        channel: matched
+                        channel: matched,
+                        media: request.media
                     )
                 } else {
                     remoteHandoff = request
@@ -466,18 +467,25 @@ struct MainView: View {
             else { TVRemoteHost.shared.stop() }
         }
         .lineupFullScreenCover(item: $remoteHandoff) { item in
-            let program = item.channel.flatMap { library.guidePrograms(for: $0).normalizedEPG().first { $0.isLive } }
-            PlayerView(
-                urls: item.urls,
-                title: item.title,
-                program: program,
-                isLive: item.isLive,
-                initialPosition: item.initialPosition,
-                channelID: item.channelID,
-                synopsis: item.isLive ? nil : TVPlayerSynopsis(title: item.title, subtitle: item.subtitle, detail: nil),
-                channel: item.channel
-            )
-            .environment(\.tvPlaybackPlace, item.isLive ? .guide : .library)
+            if item.isLive {
+                let program = item.channel.flatMap { library.guidePrograms(for: $0).normalizedEPG().first { $0.isLive } }
+                PlayerView(
+                    urls: item.urls,
+                    title: item.title,
+                    program: program,
+                    isLive: true,
+                    initialPosition: nil,
+                    preserveURLOrder: true,
+                    channelID: item.channelID,
+                    synopsis: nil,
+                    channel: item.channel
+                )
+                .environment(\.tvPlaybackPlace, .guide)
+            } else {
+                TVRemoteHandoffPlayerView(request: item)
+                    .environment(\.tvPlaybackPlace, .library)
+                    .environment(media)
+            }
         }
         .ignoresSafeArea(.container, edges: .bottom)
         .tint(.white)
@@ -548,6 +556,71 @@ struct MainView: View {
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
         return library.streams.first { $0.name.caseInsensitiveCompare(trimmed) == .orderedSame }
+    }
+}
+
+/// Resolves a handed-off movie or episode on Apple TV before starting playback
+/// so AIOStreams/Jellyfin get a fresh Apple TV `PlaySessionId` and Silo gets a
+/// fresh Apple TV lease instead of iPhone's expired or revoked URL.
+private struct TVRemoteHandoffPlayerView: View {
+    @Environment(MediaLibrary.self) private var media
+    @Environment(\.dismiss) private var dismiss
+    let request: TVRemoteHandoffRequest
+    @State private var resolved: MediaLibrary.ResolvedTVHandoff?
+
+    var body: some View {
+        Group {
+            if let resolved {
+                PlayerView(
+                    urls: resolved.urls,
+                    title: request.title,
+                    program: nil,
+                    isLive: false,
+                    initialPosition: resolved.nativeSilo?.asset?.lease.playerStart ?? request.initialPosition,
+                    expectedDuration: resolved.expectedDuration,
+                    nativeSiloPlayback: resolved.nativeSilo,
+                    preserveURLOrder: true,
+                    channelID: nil,
+                    synopsis: TVPlayerSynopsis(title: request.title, subtitle: request.subtitle, detail: nil),
+                    channel: nil
+                )
+                .environment(\.tvPlaybackPlace, .library)
+                .environment(media)
+            } else {
+                ZStack {
+                    Color.black.ignoresSafeArea()
+                    VStack(spacing: 22) {
+                        LineupBarsLoader(size: 44)
+                        Text("Opening \(request.title)…")
+                            .font(.inter(24, .semibold))
+                            .foregroundStyle(.white.opacity(0.85))
+                            .lineLimit(2)
+                            .multilineTextAlignment(.center)
+                    }
+                    .padding(48)
+                }
+                .onExitCommand { dismiss() }
+            }
+        }
+        .task(id: request.id) {
+            guard resolved == nil, let handedURL = request.urls.first else { return }
+            let result = await media.resolveHandoffPlayback(
+                url: handedURL,
+                media: request.media,
+                position: request.initialPosition
+            )
+            guard !Task.isCancelled else {
+                if let silo = result.nativeSilo { await silo.stop() }
+                return
+            }
+            PlaybackJournal.shared.note(result.note)
+            resolved = result
+        }
+        .onDisappear {
+            if let silo = resolved?.nativeSilo {
+                Task { await silo.stop() }
+            }
+        }
     }
 }
 #endif

@@ -11,6 +11,7 @@ struct MobileActivePlaybackSession {
     let subtitle: String?
     let url: URL
     let isLive: Bool
+    var media: TVRemoteHandoffMedia? = nil
     let position: @MainActor () -> Double
     let pause: @MainActor () -> Void
 }
@@ -53,6 +54,7 @@ final class MobileActivePlayback {
                 subtitle: existing.subtitle,
                 url: url,
                 isLive: existing.isLive,
+                media: existing.media,
                 position: existing.position,
                 pause: existing.pause
             )
@@ -71,6 +73,7 @@ final class MobileActivePlayback {
                 subtitle: existing.subtitle,
                 url: existing.url,
                 isLive: existing.isLive,
+                media: existing.media,
                 position: { capturedPos },
                 pause: {}
             )
@@ -232,15 +235,16 @@ final class MobileTVRemoteClient {
             subtitle: session.subtitle,
             url: session.url,
             isLive: session.isLive,
+            media: session.media,
             position: { pos },
             pause: {}
         )
         // Tear down iPhone's active stream socket immediately and wait briefly
         // so single-connection IPTV / media servers release the slot before
-        // Apple TV opens the handed-off URL.
+        // Apple TV opens the handed-off stream.
         session.pause()
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-        let readyAt = Date().addingTimeInterval(0.60)
+        let readyAt = Date().addingTimeInterval(1.00)
         handoffReleaseReadyAt = readyAt
         guard isConnected else {
             pendingHandoff = frozen
@@ -275,7 +279,8 @@ final class MobileTVRemoteClient {
             subtitle: frozen.subtitle,
             url: frozen.url.absoluteString,
             isLive: frozen.isLive,
-            position: frozen.position()
+            position: frozen.position(),
+            media: frozen.media
         ), haptic: nil)
     }
 

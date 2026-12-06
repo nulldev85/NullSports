@@ -19,6 +19,7 @@ struct MobilePlayerView: View {
     /// want different chrome, and showing a LIVE dot over a film was the tell.
     var isLive: Bool = true
     var nativeSiloPlayback: SiloPlaybackSession? = nil
+    var handoffMedia: TVRemoteHandoffMedia? = nil
     var providerName: String? = nil
     var onPlaybackStarted: (() -> Void)? = nil
     /// The bitrate the server reported for this source. The server holds the
@@ -435,6 +436,7 @@ struct MobilePlayerView: View {
         controller.isLive = isLive
         controller.remoteHandoffTitle = name
         controller.remoteHandoffSubtitle = synopsis?.heading ?? synopsis?.detail
+        controller.remoteHandoffMedia = handoffMedia
         controller.configureSiloPlayback(nativeSiloPlayback)
         controller.configureOfflineSubtitles(offlineSubtitles)
         controller.remembersTracks(forShow: isLive ? nil : trackMemoryShow)
@@ -931,20 +933,26 @@ struct MobilePlayerView: View {
     }
 
     private func sendToAppleTV(url: URL) {
+        // Capture resume position and metadata BEFORE stopping the player,
+        // because controller.stop() clears controller.progress back to nil.
+        let active = MobileActivePlayback.shared.current
         let currentPos = isLive ? 0 : max(0, controller.progress?.position ?? lastReportedPosition)
-        let session = MobileActivePlayback.shared.current ?? MobileActivePlaybackSession(
-            id: UUID(),
-            title: synopsis?.heading.flatMap { $0.isEmpty ? nil : $0 } ?? name,
-            subtitle: synopsis?.detail,
-            url: url,
+        let resolvedURL = active?.url ?? url
+        let resolvedTitle = active?.title ?? synopsis?.heading.flatMap { $0.isEmpty ? nil : $0 } ?? name
+        let resolvedSubtitle = active?.subtitle ?? synopsis?.detail
+        let resolvedMedia = handoffMedia ?? active?.media
+        let session = MobileActivePlaybackSession(
+            id: active?.id ?? UUID(),
+            title: resolvedTitle,
+            subtitle: resolvedSubtitle,
+            url: resolvedURL,
             isLive: isLive,
+            media: resolvedMedia,
             position: { currentPos },
-            pause: {
-                controller.stop()
-            }
+            pause: {}
         )
         // Close the iPhone stream immediately before handing off so single-slot
-        // IPTV providers release the connection before Apple TV connects.
+        // IPTV / media providers release the connection before Apple TV connects.
         controller.stop()
         MobileTVRemoteClient.shared.handoffFromPlayer(session, presentAfterDismiss: true)
         exit()
