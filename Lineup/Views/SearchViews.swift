@@ -51,27 +51,29 @@ struct AppSearchView: View {
 
     var body: some View {
         NavigationStack {
-            #if os(iOS)
-            VStack(spacing: 0) {
-                mobileSearchHeader
+            Group {
+                #if os(iOS)
+                VStack(spacing: 0) {
+                    mobileSearchHeader
+                    ScrollView {
+                        content
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.bottom, Metrics.bottomInset)
+                    }
+                    .scrollDismissesKeyboard(.interactively)
+                    .mobileHideScrollEdges()
+                    .clipped()
+                }
+                .background { LineupThemeBackdrop().ignoresSafeArea() }
+                #else
                 ScrollView {
                     content
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.bottom, Metrics.bottomInset)
                 }
-                .scrollDismissesKeyboard(.interactively)
-                .mobileHideScrollEdges()
-                .clipped()
+                .background(LineupStyle.background.ignoresSafeArea())
+                #endif
             }
-            .background { LineupThemeBackdrop().ignoresSafeArea() }
-            #else
-            ScrollView {
-                content
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.bottom, Metrics.bottomInset)
-            }
-            .background(LineupStyle.background.ignoresSafeArea())
-            #endif
             .tvBackToTabs()
             .foregroundStyle(LineupStyle.text)
             // As the Library registers them, so a page opened from here can

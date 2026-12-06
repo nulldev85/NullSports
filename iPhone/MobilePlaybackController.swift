@@ -967,8 +967,10 @@ final class MobilePlaybackController: ObservableObject {
             isLive: isLive && !recording,
             position: { [weak self] in self?.progress?.position ?? 0 },
             pause: { [weak self] in
-                guard let self, self.isPlaying else { return }
-                self.toggle()
+                // Stop (not just pause) so the iPhone immediately closes its
+                // HTTP/TCP stream socket and frees single-slot IPTV / media
+                // server connections before Apple TV opens the same stream.
+                self?.stop()
             }
         ))
         // Selection remains synchronous for labels/settings. Decoder startup
@@ -1079,6 +1081,7 @@ final class MobilePlaybackController: ObservableObject {
         }
         let url = candidates.removeFirst()
         currentURL = url
+        MobileActivePlayback.shared.updateURL(url, for: remoteSessionID)
         guard let selected = MobileEngineSelection.engine(for: url, preference: preference,
                                                           failed: failedEngines[url] ?? []) else {
             openNext()

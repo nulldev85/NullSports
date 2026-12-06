@@ -940,9 +940,12 @@ struct MobilePlayerView: View {
             isLive: isLive,
             position: { currentPos },
             pause: {
-                if controller.isPlaying { controller.toggle() }
+                controller.stop()
             }
         )
+        // Close the iPhone stream immediately before handing off so single-slot
+        // IPTV providers release the connection before Apple TV connects.
+        controller.stop()
         MobileTVRemoteClient.shared.handoffFromPlayer(session, presentAfterDismiss: true)
         exit()
     }

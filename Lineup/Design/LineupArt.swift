@@ -230,7 +230,15 @@ enum LineupArt {
         Task(priority: .userInitiated) { _ = await load(url, pixels: pixels) }
     }
 
-    static func load(_ url: URL, pixels: Int, forceRetry: Bool = false) async -> UIImage? {
+    static func load(_ url: URL, pixels: Int) async -> UIImage? {
+        await performLoad(url, pixels: pixels, forceRetry: false)
+    }
+
+    static func loadRetrying(_ url: URL, pixels: Int) async -> UIImage? {
+        await performLoad(url, pixels: pixels, forceRetry: true)
+    }
+
+    private static func performLoad(_ url: URL, pixels: Int, forceRetry: Bool) async -> UIImage? {
         let key = key(url, pixels) as String
         if let held = cache.object(forKey: key as NSString) { return held }
         if forceRetry {
@@ -492,7 +500,7 @@ struct LineupArtView<Content: View>: View {
         guard !Task.isCancelled, !LineupArt.isPermanentlyMissing(url, pixels: pixels) else { return }
         try? await Task.sleep(for: .seconds(2.2))
         guard !Task.isCancelled else { return }
-        if let retryImage = await LineupArt.load(url, pixels: pixels, forceRetry: true) {
+        if let retryImage = await LineupArt.loadRetrying(url, pixels: pixels) {
             loaded = retryImage
         }
     }

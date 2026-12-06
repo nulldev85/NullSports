@@ -414,7 +414,26 @@ struct MainView: View {
                 tabFocus = selectedTab
             }
             host.onHandoff = { request in
-                remoteHandoff = request
+                if request.isLive, let handedURL = request.urls.first,
+                   let matched = Self.matchHandoffStream(url: handedURL, title: request.title, in: library) {
+                    let tvURLs = library.playbackURLs(for: matched)
+                    var combined: [URL] = [handedURL]
+                    for candidate in tvURLs where !combined.contains(candidate) {
+                        combined.append(candidate)
+                    }
+                    let liveProgram = library.guidePrograms(for: matched).normalizedEPG().first { $0.isLive }?.title
+                    remoteHandoff = TVRemoteHandoffRequest(
+                        title: matched.name,
+                        subtitle: request.subtitle ?? liveProgram,
+                        urls: combined,
+                        isLive: true,
+                        initialPosition: nil,
+                        channelID: matched.id,
+                        channel: matched
+                    )
+                } else {
+                    remoteHandoff = request
+                }
             }
             host.onTuneFavorite = { streamID, name, fallbackURL in
                 if let stream = library.stream(withID: streamID) {
@@ -516,6 +535,19 @@ struct MainView: View {
                 .environment(\.tvTabIsActive, selectedTab == 3)
                 .environment(\.tvPlaybackPlace, .library)
         }
+    }
+
+    /// Matches a handed-off live stream URL or channel name against Apple TV's
+    /// local IPTV library so PlayerView gets all fallback URLs, EPG, and channel info.
+    @MainActor
+    private static func matchHandoffStream(url: URL, title: String, in library: SportsLibrary) -> XtreamStream? {
+        let stem = url.deletingPathExtension().lastPathComponent
+        if let streamID = Int(stem), let exact = library.stream(withID: streamID) {
+            return exact
+        }
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        return library.streams.first { $0.name.caseInsensitiveCompare(trimmed) == .orderedSame }
     }
 }
 #endif

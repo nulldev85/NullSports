@@ -45,6 +45,23 @@ final class MobileActivePlayback {
         recentAt = Date()
     }
 
+    func updateURL(_ url: URL, for id: UUID) {
+        if let existing = current, existing.id == id, existing.url != url {
+            let updated = MobileActivePlaybackSession(
+                id: existing.id,
+                title: existing.title,
+                subtitle: existing.subtitle,
+                url: url,
+                isLive: existing.isLive,
+                position: existing.position,
+                pause: existing.pause
+            )
+            current = updated
+            recent = updated
+            recentAt = Date()
+        }
+    }
+
     func clear(id: UUID) {
         if let existing = current, existing.id == id {
             let capturedPos = existing.isLive ? 0 : max(0, existing.position())
@@ -204,6 +221,9 @@ final class MobileTVRemoteClient {
         }
     }
 
+    private var handoffDispatchTask: Task<Void, Never>?
+    private var handoffReleaseReadyAt: Date?
+
     func sendHandoff(_ session: MobileActivePlaybackSession) {
         let pos = session.isLive ? 0 : max(0, session.position())
         let frozen = MobileActivePlaybackSession(
@@ -215,8 +235,36 @@ final class MobileTVRemoteClient {
             position: { pos },
             pause: {}
         )
+        // Tear down iPhone's active stream socket immediately and wait briefly
+        // so single-connection IPTV / media servers release the slot before
+        // Apple TV opens the handed-off URL.
         session.pause()
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        let readyAt = Date().addingTimeInterval(0.60)
+        handoffReleaseReadyAt = readyAt
+        guard isConnected else {
+            pendingHandoff = frozen
+            connectIfNeeded()
+            return
+        }
+        dispatchHandoffWhenReleased(frozen, readyAt: readyAt)
+    }
+
+    private func dispatchHandoffWhenReleased(_ frozen: MobileActivePlaybackSession, readyAt: Date) {
+        handoffDispatchTask?.cancel()
+        let remaining = readyAt.timeIntervalSinceNow
+        if remaining <= 0.02 {
+            transmitHandoff(frozen)
+            return
+        }
+        handoffDispatchTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(Int((remaining * 1000).rounded())))
+            guard let self, !Task.isCancelled else { return }
+            self.transmitHandoff(frozen)
+        }
+    }
+
+    private func transmitHandoff(_ frozen: MobileActivePlaybackSession) {
         guard isConnected else {
             pendingHandoff = frozen
             connectIfNeeded()
@@ -227,7 +275,7 @@ final class MobileTVRemoteClient {
             subtitle: frozen.subtitle,
             url: frozen.url.absoluteString,
             isLive: frozen.isLive,
-            position: pos
+            position: frozen.position()
         ), haptic: nil)
     }
 
@@ -321,7 +369,8 @@ final class MobileTVRemoteClient {
                     self.statusNote = nil
                     if let pending = self.pendingHandoff {
                         self.pendingHandoff = nil
-                        self.sendHandoff(pending)
+                        let readyAt = self.handoffReleaseReadyAt ?? Date()
+                        self.dispatchHandoffWhenReleased(pending, readyAt: readyAt)
                     }
                     self.receiveLoop(id: id, connection: conn)
                 case .failed:
