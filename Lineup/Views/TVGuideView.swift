@@ -1688,7 +1688,7 @@ private struct GuidePreviewPanel: View {
                         image
                             .resizable()
                             .scaledToFit()
-                            .frame(maxWidth: 740, maxHeight: 380, alignment: .trailing)
+                            .frame(maxWidth: 640, maxHeight: 300, alignment: .topTrailing)
                             .opacity(0.88)
                             .mask {
                                 LinearGradient(
@@ -1705,7 +1705,7 @@ private struct GuidePreviewPanel: View {
                     }
                 }
                 .transaction { $0.animation = nil }
-                .offset(x: 40, y: -(tabStripInset * 0.72 + 24))
+                .offset(x: 0, y: -(tabStripInset * 0.45))
             }
             .allowsHitTesting(false)
             .accessibilityHidden(true)
