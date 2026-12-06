@@ -438,7 +438,8 @@ struct MobileLiveView: View {
             // above the header. The full-screen player takes the whole
             // screen whichever way.
             .ignoresSafeArea(.container, edges: topBand && !fillsScreen ? .top : [])
-            .background(Color.black)
+            .mobileHideScrollEdges()
+            .background { MobileThemeBackdrop().ignoresSafeArea() }
             .toolbar(.hidden, for: .navigationBar)
             .toolbar(immersive || !usesNativeTabBarLayout ? .hidden : .visible, for: .tabBar)
             .statusBarHidden(immersive)

@@ -1513,6 +1513,7 @@ struct MobileGuideView: View {
                     gridScroll.x = newX
                 }
             }
+            .mobileHideScrollEdges()
             .contentMargins(.top, 0, for: .scrollContent)
             // Held clear of the sides rather than allowed to run under them.
             // In landscape the Dynamic Island eats into one edge, and the
@@ -1837,20 +1838,8 @@ final class MobileGuideCategoryMemo {
 /// quiet live time pill at rest and turns into a tappable `NOW` jump button
 /// once scrolled into future hours.
 private struct MobileGuideBackdrop: View {
-    @AppStorage(LineupBackgroundTheme.storageKey) private var backgroundRaw = LineupBackgroundTheme.dynamic.rawValue
-    @AppStorage(LineupAccent.storageKey) private var accentHex = LineupAccent.red.hex
-
     var body: some View {
-        let mode = LineupBackgroundTheme(rawValue: backgroundRaw) ?? .dynamic
-        let accent = LineupAccent.accent(forHex: accentHex)
-        switch mode {
-        case .black:
-            Color.black
-        case .tinted:
-            accent.tintedGround
-        case .dynamic:
-            accent.dynamicGuideGround
-        }
+        MobileThemeBackdrop()
     }
 }
 
@@ -2025,10 +2014,11 @@ struct MobileGuideViewport<Content: View>: View {
 
     var body: some View {
         GeometryReader { viewport in
-            let listHeight = max(0, viewport.size.height - 40)
+            let listHeight = max(0, viewport.size.height - 38)
             content(viewport, listHeight)
                 .frame(width: viewport.size.width, height: viewport.size.height, alignment: .topLeading)
         }
+        .ignoresSafeArea(.container, edges: .bottom)
     }
 }
 
@@ -2064,6 +2054,7 @@ struct MobileGuideChannelScroll<Content: View>: View {
         // setting UIKit's offset alone can lose a race with SwiftUI restoring
         // the prior position during the same update.
         .id(resetToken)
+        .mobileHideScrollEdges()
         .contentMargins(.top, protectsTop ? topClearance : 0, for: .scrollContent)
         .contentMargins(.bottom, bottomClearance, for: .scrollContent)
         .contentMargins(.bottom, bottomClearance, for: .scrollIndicators)

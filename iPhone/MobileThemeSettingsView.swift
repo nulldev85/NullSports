@@ -266,3 +266,36 @@ private struct ThemeIconShowcase: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
+
+/// Shared background canvas for Sports and TV Guide that honors the active
+/// Black, <Accent>, or Dynamic theme mode.
+struct MobileThemeBackdrop: View {
+    @AppStorage(LineupBackgroundTheme.storageKey) private var backgroundRaw = LineupBackgroundTheme.dynamic.rawValue
+    @AppStorage(LineupAccent.storageKey) private var accentHex = LineupAccent.red.hex
+
+    var body: some View {
+        let mode = LineupBackgroundTheme(rawValue: backgroundRaw) ?? .dynamic
+        let accent = LineupAccent.accent(forHex: accentHex)
+        switch mode {
+        case .black:
+            Color.black
+        case .tinted:
+            accent.tintedGround
+        case .dynamic:
+            accent.dynamicGuideGround
+        }
+    }
+}
+
+extension View {
+    /// Hides the iOS 26+ system scroll-edge pockets at the top and bottom so
+    /// content flows cleanly behind floating Liquid Glass bars.
+    @ViewBuilder
+    func mobileHideScrollEdges() -> some View {
+        if #available(iOS 26.0, *) {
+            self.scrollEdgeEffectHidden(true, for: .all)
+        } else {
+            self
+        }
+    }
+}
