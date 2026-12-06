@@ -13,7 +13,7 @@ struct MobileGuideWindow {
     let anchor: Date
     let start: Date
     let end: Date
-    static let pointsPerSecond = 96.0 / 1800.0
+    static let pointsPerSecond = 124.0 / 1800.0
     static let lookback: TimeInterval = 3600
     static let span: TimeInterval = lookback + 8 * 3600
 

@@ -119,13 +119,13 @@ struct MobileGuideView: View {
     /// picker appears: `verifiedStream` revalidates against the guide, which is
     /// far too costly to run per row on every redraw.
     @State private var recommendedStreamID: Int?
-    @ScaledMetric(relativeTo: .caption) private var rowHeight = 82.0
+    @ScaledMetric(relativeTo: .caption) private var rowHeight = 72.0
     @ScaledMetric(relativeTo: .caption2) private var providerInfoHeight = MobilePlayerLayout.inlineProviderHeight
     var game: SportsGame? = nil
     var isActive = true
     var onFullscreenChange: (Bool) -> Void = { _ in }
     let onPlay: (XtreamStream) -> Void
-    private var cardHeight: CGFloat { rowHeight - 6 }
+    private var cardHeight: CGFloat { rowHeight - 4 }
 
     /// The phone is on its side. Every iPhone has a compact height there and
     /// only there.
@@ -1505,11 +1505,12 @@ struct MobileGuideView: View {
                     resetToken: resetPosition,
                     initialOffsetX: 0
                 ))
-                .background {
-                    GeometryReader { position in
-                        Color.clear.preference(key: GuideHorizontalPosition.self,
-                            value: position.frame(in: .named("guideHorizontal")).minX)
-                    }
+            }
+            .onScrollGeometryChange(for: CGFloat.self) { geometry in
+                max(0, geometry.contentOffset.x + geometry.contentInsets.leading)
+            } action: { _, newX in
+                if abs(gridScroll.x - newX) > 0.25 {
+                    gridScroll.x = newX
                 }
             }
             .contentMargins(.top, 0, for: .scrollContent)
@@ -1519,11 +1520,6 @@ struct MobileGuideView: View {
             // logos were disappearing behind it.
             .safeAreaPadding(.horizontal)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .coordinateSpace(name: "guideHorizontal")
-            .onPreferenceChange(GuideHorizontalPosition.self) { value in
-                let x = max(0, -value)
-                if gridScroll.x != x { gridScroll.x = x }
-            }
             .id(resetPosition)
         }
     }
@@ -1638,46 +1634,59 @@ struct MobileGuideView: View {
                 let width = max(1, window.x(segment.end) - cellX - 3)
                 let live = program.map { $0.start <= now && now < $0.end } ?? false
                 let isPast = program.map { $0.end <= now } ?? (segment.end <= now)
-                let cellShape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+                let cellShape = RoundedRectangle(cornerRadius: 7, style: .continuous)
                 Button { selectChannel(stream) } label: {
                     ZStack(alignment: .leading) {
                         if program != nil, live {
-                            MobileChannelLogoTint(url: logoURL, width: logoWidth, fallback: LineupStyle.raised)
-                                .frame(width: width, height: cardHeight)
-                                .clipShape(cellShape)
+                            ZStack {
+                                MobileChannelLogoTint(url: logoURL, width: logoWidth, fallback: LineupStyle.raised)
+                                LinearGradient(
+                                    colors: [
+                                        Color.white.opacity(0.08),
+                                        Color.clear,
+                                        Color.black.opacity(0.32)
+                                    ],
+                                    startPoint: .leading,
+                                    endPoint: .trailing
+                                )
+                            }
+                            .frame(width: width, height: cardHeight)
+                            .clipShape(cellShape)
                         } else if program != nil, !isPast {
                             ZStack {
-                                cellShape.fill(Color(white: 0.09))
+                                cellShape.fill(Color(white: 0.08))
                                 MobileChannelLogoTint(url: logoURL, width: logoWidth, fallback: LineupStyle.raised)
-                                    .opacity(0.18)
+                                    .opacity(0.24)
                             }
                             .frame(width: width, height: cardHeight)
                             .clipShape(cellShape)
                         } else {
                             cellShape
-                                .fill(Color.white.opacity(program == nil ? 0.028 : 0.04))
+                                .fill(Color.white.opacity(program == nil ? 0.025 : 0.045))
                                 .frame(width: width, height: cardHeight)
                         }
                         MobileGuideCellText(scroll: gridScroll, cellX: cellX, width: width,
                                             viewportWidth: viewportWidth) {
-                            VStack(alignment: .leading, spacing: 4) {
+                            VStack(alignment: .leading, spacing: 3) {
                                 if let program {
                                     Text("\(channelLabel)  \(program.start.formatted(date: .omitted, time: .shortened)) - \(program.end.formatted(date: .omitted, time: .shortened))")
                                         .font(.interDigits(11, .medium))
-                                        .foregroundStyle(isPast ? Color.white.opacity(0.32) : Color.white.opacity(0.56))
+                                        .foregroundStyle(isPast ? Color.white.opacity(0.30) : Color.white.opacity(live ? 0.62 : 0.44))
                                         .lineLimit(1)
-                                    Self.programTitleText(program, live: live, isPast: isPast)
+                                    Text(program.title)
+                                        .font(.inter(14, .semibold))
+                                        .foregroundStyle(isPast ? Color.white.opacity(0.42) : Color.white.opacity(live ? 1.0 : 0.90))
                                         .lineLimit(2)
                                         .multilineTextAlignment(.leading)
                                         .frame(maxWidth: .infinity, alignment: .leading)
                                 } else {
                                     Text(channelLabel)
                                         .font(.inter(11, .medium))
-                                        .foregroundStyle(Color.white.opacity(0.36))
+                                        .foregroundStyle(Color.white.opacity(0.32))
                                         .lineLimit(1)
                                     Text("Program guide not available")
-                                        .font(.inter(14, .medium))
-                                        .foregroundStyle(Color.white.opacity(0.26))
+                                        .font(.inter(13.5, .medium))
+                                        .foregroundStyle(Color.white.opacity(0.24))
                                         .lineLimit(2)
                                         .frame(maxWidth: .infinity, alignment: .leading)
                                 }
@@ -1686,7 +1695,6 @@ struct MobileGuideView: View {
                         }
                     }
                     .frame(width: width, height: cardHeight)
-                    .opacity(isPast && !live ? 0.55 : 1)
                     .clipShape(cellShape)
                     .overlay {
                         if live && isPlayingChannel {
@@ -1704,6 +1712,14 @@ struct MobileGuideView: View {
 
     private static func cleanEPGChannelLabel(_ name: String) -> String {
         var cleaned = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if cleaned.contains("|") {
+            let parts = cleaned.split(separator: "|")
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+            if let last = parts.last, !last.isEmpty {
+                cleaned = last
+            }
+        }
         for prefix in ["US: ", "UK: ", "CA: ", "AU: ", "DE: ", "FR: ", "ES: ", "IT: ", "4K: ", "FHD: ", "HD: "] {
             if cleaned.uppercased().hasPrefix(prefix) {
                 cleaned = String(cleaned.dropFirst(prefix.count))
@@ -1785,12 +1801,13 @@ private struct MobileGuideCellText<Content: View>: View {
     @ViewBuilder var content: Content
 
     var body: some View {
-        let textInset = min(max(0, scroll.x - cellX), max(0, width - 64))
+        let minReadable = min(width, 160)
+        let maxInset = max(0, width - minReadable)
+        let textInset = min(max(0, scroll.x - cellX), maxInset)
         content
             .padding(.horizontal, 10)
             .frame(width: max(1, min(width - textInset, viewportWidth)), alignment: .leading)
             .offset(x: textInset)
-            .clipped()
     }
 }
 

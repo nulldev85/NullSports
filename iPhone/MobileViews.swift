@@ -1290,6 +1290,19 @@ struct MobileAccountView: View {
             .buttonStyle(.plain)
 
             cardDivider
+            NavigationLink(value: SettingsPage.tracking) {
+                let base = media.trackingSummary
+                let trackingValue: String = {
+                    guard SimklTrackingStore.shared.isLinked else { return base }
+                    return base == "Off" ? "Simkl" : "\(base) · Simkl"
+                }()
+                cardRow("Tracking services", symbol: "checkmark.circle.fill",
+                        tint: Color(red: 0.20, green: 0.80, blue: 0.48),
+                        value: trackingValue)
+            }
+            .buttonStyle(.plain)
+
+            cardDivider
             NavigationLink(value: SettingsPage.playback) {
                 cardRow(title: "Playback", symbol: "play.rectangle.fill",
                         tint: LineupStyle.highlight, showsChevron: true) {
@@ -1332,12 +1345,13 @@ struct MobileAccountView: View {
     /// one value too large for the main thread's stack, and Settings -- and
     /// with it the app, at launch -- crashed on iOS 27.3.
     private enum SettingsPage: Hashable {
-        case library, playback, sports, appearance, system
+        case library, tracking, playback, sports, appearance, system
     }
 
     private func settingsDestination(_ page: SettingsPage) -> AnyView {
         switch page {
         case .library: libraryPage()
+        case .tracking: trackingPage()
         case .playback: playbackPage()
         case .sports: sportsPage()
         case .appearance: appearancePage()
@@ -1350,6 +1364,10 @@ struct MobileAccountView: View {
             librarySection
             shelvesSection
         })
+    }
+
+    @inline(never) private func trackingPage() -> AnyView {
+        AnyView(MobileTrackingServicesView().environment(media))
     }
 
     @inline(never) private func playbackPage() -> AnyView {
