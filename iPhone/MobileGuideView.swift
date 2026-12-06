@@ -1638,28 +1638,25 @@ struct MobileGuideView: View {
                 let width = max(1, window.x(segment.end) - cellX - 3)
                 let live = program.map { $0.start <= now && now < $0.end } ?? false
                 let isPast = program.map { $0.end <= now } ?? (segment.end <= now)
-                let progress = program.map {
-                    now.timeIntervalSince($0.start) / $0.end.timeIntervalSince($0.start)
-                } ?? 0
-                let progressWidth = MobileGuideLayoutMetrics.liveProgressWidth(cardWidth: width, progress: progress)
                 let cellShape = RoundedRectangle(cornerRadius: 8, style: .continuous)
                 Button { selectChannel(stream) } label: {
                     ZStack(alignment: .leading) {
-                        if program != nil {
+                        if program != nil, live {
                             MobileChannelLogoTint(url: logoURL, width: logoWidth, fallback: LineupStyle.raised)
                                 .frame(width: width, height: cardHeight)
                                 .clipShape(cellShape)
+                        } else if program != nil, !isPast {
+                            ZStack {
+                                cellShape.fill(Color(white: 0.09))
+                                MobileChannelLogoTint(url: logoURL, width: logoWidth, fallback: LineupStyle.raised)
+                                    .opacity(0.18)
+                            }
+                            .frame(width: width, height: cardHeight)
+                            .clipShape(cellShape)
                         } else {
                             cellShape
-                                .fill(Color.white.opacity(0.035))
+                                .fill(Color.white.opacity(program == nil ? 0.028 : 0.04))
                                 .frame(width: width, height: cardHeight)
-                        }
-                        if program != nil, live {
-                            Rectangle()
-                                .fill(Color.black.opacity(MobileGuideLayoutMetrics.liveProgressOverlayOpacity))
-                                .frame(width: progressWidth, height: cardHeight)
-                                .allowsHitTesting(false)
-                                .accessibilityHidden(true)
                         }
                         MobileGuideCellText(scroll: gridScroll, cellX: cellX, width: width,
                                             viewportWidth: viewportWidth) {
@@ -1788,7 +1785,7 @@ private struct MobileGuideCellText<Content: View>: View {
     @ViewBuilder var content: Content
 
     var body: some View {
-        let textInset = min(max(0, scroll.x - cellX), max(0, width - 28))
+        let textInset = min(max(0, scroll.x - cellX), max(0, width - 64))
         content
             .padding(.horizontal, 10)
             .frame(width: max(1, min(width - textInset, viewportWidth)), alignment: .leading)
