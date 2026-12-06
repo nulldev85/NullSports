@@ -19,7 +19,11 @@ final class ProviderVOD {
         var showCategories: [XtreamCategory] = []
         let fetchedAt: Date
 
-        var isStale: Bool { Date().timeIntervalSince(fetchedAt) > ProviderVOD.lifetime }
+        var isStale: Bool {
+            let interval = ContentPreferences.contentRefreshInterval
+            if interval <= 0 { return true }
+            return Date().timeIntervalSince(fetchedAt) > interval
+        }
     }
 
     /// Where a title is in the catalog: by TMDB id and by name.

@@ -163,7 +163,7 @@ actor LibraryMetadataResolver {
         let data = try await tmdbCatalogData("discover/\(kind.rawValue)", query: [
             "with_genres": String(genreID),
             "sort_by": "popularity.desc",
-            "include_adult": "false",
+            "include_adult": ContentPreferences.includeAdultContent ? "true" : "false",
             "page": String(page)
         ], lifetime: 900)
         return try JSONDecoder().decode(TMDBCatalogPage.self, from: data)
@@ -289,7 +289,9 @@ actor LibraryMetadataResolver {
 
     private func tmdbCatalogData(_ path: String, query: [String: String], lifetime: TimeInterval) async throws -> Data {
         guard credentials.contains(.tmdb) else { throw Failure.unavailable }
-        let cacheKey = ([path] + query.keys.sorted().map { "\($0)=\(query[$0] ?? "")" }).joined(separator: "?")
+        let lang = ContentPreferences.resolvedTMDBLanguage
+        let adult = ContentPreferences.includeAdultContent ? "1" : "0"
+        let cacheKey = ([path, "lang=\(lang)", "adult=\(adult)"] + query.keys.sorted().map { "\($0)=\(query[$0] ?? "")" }).joined(separator: "?")
         if let entry = catalogCache[cacheKey], entry.expires > Date() { return entry.data }
         if let task = catalogInFlight[cacheKey] { return try await task.value }
         let task = Task<Data, Error> { try await self.tmdbData(path, query: query) }
@@ -311,7 +313,7 @@ actor LibraryMetadataResolver {
 
     private func tmdbData(_ path: String, query: [String: String]) async throws -> Data {
         var query = query
-        query["language"] = "en-US"
+        query["language"] = ContentPreferences.resolvedTMDBLanguage
         let credential = credentials.tmdb.trimmingCharacters(in: .whitespacesAndNewlines)
         let apiKey = credential.range(of: "^[a-fA-F0-9]{32}$", options: .regularExpression) != nil
         if apiKey { query["api_key"] = credential }
@@ -379,7 +381,7 @@ actor LibraryMetadataResolver {
             return nil
         }
         guard let title = LibraryMetadataIdentity.searchableTitle(item) else { return nil }
-        var query = ["query": title, "include_adult": "false"]
+        var query = ["query": title, "include_adult": ContentPreferences.includeAdultContent ? "true" : "false"]
         if let year = item.productionYear { query[item.isSeries ? "first_air_date_year" : "year"] = String(year) }
         let response: TMDBSearch = try await tmdb("search/" + (item.isSeries ? "tv" : "movie"), query: query)
         let match = LibraryMetadataIdentity.uniqueMatch(response.results, item: item,
@@ -421,7 +423,7 @@ actor LibraryMetadataResolver {
     private func tmdb<T: Decodable>(_ path: String, query: [String: String] = [:]) async throws -> T {
         guard credentials.contains(.tmdb) else { throw Failure.unavailable }
         var query = query
-        query["language"] = "en-US"
+        query["language"] = ContentPreferences.resolvedTMDBLanguage
         let credential = credentials.tmdb.trimmingCharacters(in: .whitespacesAndNewlines)
         let apiKey = credential.range(of: "^[a-fA-F0-9]{32}$", options: .regularExpression) != nil
         if apiKey { query["api_key"] = credential }

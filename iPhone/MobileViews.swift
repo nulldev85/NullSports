@@ -1302,6 +1302,14 @@ struct MobileAccountView: View {
             .buttonStyle(.plain)
 
             cardDivider
+            NavigationLink(value: SettingsPage.content) {
+                cardRow("Content", symbol: "square.stack.3d.up.fill",
+                        tint: Color(red: 0.96, green: 0.44, blue: 0.28),
+                        value: media.metadataSource.title)
+            }
+            .buttonStyle(.plain)
+
+            cardDivider
             NavigationLink(value: SettingsPage.tracking) {
                 let base = media.trackingSummary
                 let trackingValue: String = {
@@ -1357,12 +1365,13 @@ struct MobileAccountView: View {
     /// one value too large for the main thread's stack, and Settings -- and
     /// with it the app, at launch -- crashed on iOS 27.3.
     private enum SettingsPage: Hashable {
-        case library, tracking, playback, sports, appearance, system
+        case library, content, tracking, playback, sports, appearance, system
     }
 
     private func settingsDestination(_ page: SettingsPage) -> AnyView {
         switch page {
         case .library: libraryPage()
+        case .content: contentPage()
         case .tracking: trackingPage()
         case .playback: playbackPage()
         case .sports: sportsPage()
@@ -1376,6 +1385,10 @@ struct MobileAccountView: View {
             librarySection
             shelvesSection
         })
+    }
+
+    @inline(never) private func contentPage() -> AnyView {
+        AnyView(MobileContentSettingsView().environment(library).environment(media))
     }
 
     @inline(never) private func trackingPage() -> AnyView {
@@ -1487,16 +1500,6 @@ struct MobileAccountView: View {
                     cardRow(jellyfin.count == 1 ? "Switch Profile" : "Switch Profile · " + source.name,
                             symbol: "person.2.fill",
                             tint: Color(red: 0.67, green: 0.36, blue: 0.76))
-                }
-                .buttonStyle(.plain)
-            }
-
-            if !media.continueWatching.isEmpty || !media.watchHistory.isEmpty {
-                cardDivider
-                Button(role: .destructive) { clearingHistory = true } label: {
-                    cardRow(title: "Clear Local Tracking", symbol: "trash.fill",
-                            tint: LineupStyle.live, titleColor: LineupStyle.live,
-                            showsChevron: false) { EmptyView() }
                 }
                 .buttonStyle(.plain)
             }

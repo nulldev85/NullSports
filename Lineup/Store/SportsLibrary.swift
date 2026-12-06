@@ -320,7 +320,18 @@ final class SportsLibrary {
     /// A provider's guide covers days ahead and is often over 100 MB. Twelve
     /// hours, and a new one each day, keeps it current without fetching it
     /// eight times a day for someone who opens the app all day.
-    private let guideLifetime: TimeInterval = 12 * 60 * 60
+    private var guideLifetime: TimeInterval { ContentPreferences.epgRefreshInterval }
+
+    /// Total number of EPG programs currently loaded across all channels.
+    var epgProgramCount: Int {
+        programsByChannel.values.reduce(0) { $0 + $1.count }
+    }
+
+    /// Hostname of the active IPTV provider for status displays.
+    var activeServerHost: String? {
+        guard let raw = activeProfile?.serverURL else { return nil }
+        return URL(string: raw)?.host ?? raw
+    }
     /// The same as the guide's: the two are fetched together, so a channel
     /// list never outlives the guide it was read against, or the reverse.
     private let libraryLifetime: TimeInterval = 12 * 60 * 60

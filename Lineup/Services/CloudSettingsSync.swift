@@ -26,7 +26,8 @@ final class CloudSettingsSync: ObservableObject {
     /// Keys kept one per provider: its favorites, teams and channel choices.
     nonisolated static let syncedPrefixes = [
         "NullSports.favoriteStreams.", "NullSports.followedTeams.",
-        "NullSports.teamChannelPreferences.", "NullSports.gameChannelSelections."
+        "NullSports.teamChannelPreferences.", "NullSports.gameChannelSelections.",
+        "lineup.content."
     ]
     private var isApplying = false
     private var syncInFlight = false

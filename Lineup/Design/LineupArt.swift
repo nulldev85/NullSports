@@ -90,6 +90,19 @@ enum LineupArt {
             lock.lock(); defer { lock.unlock() }
             failures[key] = nil
         }
+        func clearAll() {
+            lock.lock(); defer { lock.unlock() }
+            keys.removeAll()
+            failures.removeAll()
+        }
+    }
+
+    /// Clears all in-memory decoded artwork, 404/backoff memory, and URLCache
+    /// so posters and logos are freshly re-fetched from the network.
+    static func clearCache() {
+        cache.removeAllObjects()
+        missing.clearAll()
+        URLCache.shared.removeAllCachedResponses()
     }
 
     /// Loads already running, by key.

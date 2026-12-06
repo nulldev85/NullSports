@@ -164,13 +164,19 @@ struct MobileGuideView: View {
     /// every pass, which is what keeps this screen following it.
     private var categoryVisibility: MobileGuideCategoryMemo.Value {
         let categories = library.categories
+        let store = ContentPreferencesStore.shared
         let key = MobileGuideCategoryMemo.Key(raw: hiddenCategories, library: ObjectIdentifier(library),
-                                              profile: library.activeProfile?.id, categories: categories)
+                                              profile: library.activeProfile?.id, categories: categories,
+                                              contentRevision: store.revision)
         if let kept = categoryMemo.value(for: key) { return kept }
-        let hidden = MobileGuideCategoryVisibility(hiddenCategories)
+        var hidden = MobileGuideCategoryVisibility(hiddenCategories)
             .hiddenDisplayIDs(in: categories, source: { library.categorySource(for: $0) })
-        let value = MobileGuideCategoryMemo.Value(hidden: hidden,
-                                                  visible: categories.filter { !hidden.contains($0.id) })
+        for category in categories where store.matchesSmartHide(category.categoryName, for: .live) {
+            hidden.insert(category.id)
+        }
+        let visible = store.arranged(categories.filter { !hidden.contains($0.id) }, kind: .live)
+            .map { XtreamCategory(categoryID: $0.categoryID, categoryName: store.displayName(for: $0, kind: .live), sourceCategoryName: $0.sourceCategoryName) }
+        let value = MobileGuideCategoryMemo.Value(hidden: hidden, visible: visible)
         categoryMemo.keep(value, for: key)
         return value
     }
@@ -1818,6 +1824,7 @@ final class MobileGuideCategoryMemo {
         let library: ObjectIdentifier
         let profile: UUID?
         let categories: [XtreamCategory]
+        let contentRevision: Int
     }
     struct Value {
         let hidden: Set<String>
