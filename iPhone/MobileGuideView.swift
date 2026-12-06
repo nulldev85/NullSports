@@ -1801,12 +1801,13 @@ private struct MobileGuideCellText<Content: View>: View {
     @ViewBuilder var content: Content
 
     var body: some View {
-        let minReadable = min(width, 160)
-        let maxInset = max(0, width - minReadable)
+        let releaseMargin = min(width, 48)
+        let maxInset = max(0, width - releaseMargin)
         let textInset = min(max(0, scroll.x - cellX), maxInset)
+        let textWidth = max(1, min(width, viewportWidth))
         content
             .padding(.horizontal, 10)
-            .frame(width: max(1, min(width - textInset, viewportWidth)), alignment: .leading)
+            .frame(width: textWidth, alignment: .leading)
             .offset(x: textInset)
     }
 }
