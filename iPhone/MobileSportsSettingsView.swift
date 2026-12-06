@@ -6,7 +6,7 @@ import SwiftUI
 /// the disclosure chevron on "Your teams" and "No spoilers by team".
 struct MobileFollowedTeamLogoCluster: View {
     let teams: [FollowedTeam]
-    var maxVisible: Int = 5
+    var maxVisible: Int = 8
     var badgeSize: CGFloat = 24
 
     var body: some View {
