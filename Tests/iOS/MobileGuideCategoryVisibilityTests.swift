@@ -73,9 +73,9 @@ final class MobileGuideCategoryVisibilityTests: XCTestCase {
         let news = XtreamCategory(categoryID: "8", categoryName: "News")
         let memo = MobileGuideCategoryMemo()
         func key(raw: String = "{}", library: AnyObject? = nil, profile: UUID? = nil,
-                 categories: [XtreamCategory]? = nil) -> MobileGuideCategoryMemo.Key {
+                 categories: [XtreamCategory]? = nil, contentRevision: Int = 0) -> MobileGuideCategoryMemo.Key {
             .init(raw: raw, library: ObjectIdentifier(library ?? owner), profile: profile ?? provider,
-                  categories: categories ?? [sports, news])
+                  categories: categories ?? [sports, news], contentRevision: contentRevision)
         }
         XCTAssertNil(memo.value(for: key()))
         memo.keep(.init(hidden: ["7"], visible: [news]), for: key())
@@ -87,5 +87,6 @@ final class MobileGuideCategoryVisibilityTests: XCTestCase {
         XCTAssertNil(memo.value(for: key(library: other)))
         XCTAssertNil(memo.value(for: key(profile: UUID())))
         XCTAssertNil(memo.value(for: key(categories: [sports])))
+        XCTAssertNil(memo.value(for: key(contentRevision: 1)))
     }
 }
