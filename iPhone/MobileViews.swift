@@ -1418,11 +1418,16 @@ struct MobileAccountView: View {
 
             cardDivider
             NavigationLink {
-                LibraryTrackingSettingsView().environment(media)
+                MobileTrackingServicesView().environment(media)
             } label: {
-                cardRow("Watch Tracking", symbol: "checkmark.circle.fill",
+                let base = media.trackingSummary
+                let trackingValue: String = {
+                    guard SimklTrackingStore.shared.isLinked else { return base }
+                    return base == "Off" ? "Simkl" : "\(base) · Simkl"
+                }()
+                cardRow("Tracking services", symbol: "checkmark.circle.fill",
                         tint: Color(red: 0.20, green: 0.80, blue: 0.48),
-                        value: media.trackingSummary)
+                        value: trackingValue)
             }
             .buttonStyle(.plain)
 

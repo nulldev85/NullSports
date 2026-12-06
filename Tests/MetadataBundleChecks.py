@@ -57,7 +57,7 @@ class MetadataBundleChecks(unittest.TestCase):
             result = subprocess.run([sys.executable, "-B", str(script)], env=env, capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
             values = json.loads((path / "Lineup/Resources/LineupMetadata.json").read_text(encoding="utf-8"))
-            self.assertEqual(set(values), {"tmdb", "tvdb", "opensubtitles", "fanart"})
+            self.assertEqual(set(values), {"tmdb", "tvdb", "opensubtitles", "fanart", "simkl"})
             self.assertEqual(values["fanart"], "fixture-project-key")
             self.assertNotIn("fixture-project-key", result.stdout + result.stderr)
 

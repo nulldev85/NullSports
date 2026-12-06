@@ -38,6 +38,7 @@ jobs:
           LINEUP_TVDB_API_KEY: ${{ secrets.LINEUP_TVDB_API_KEY }}
           LINEUP_OPENSUBTITLES_API_KEY: ${{ secrets.LINEUP_OPENSUBTITLES_API_KEY }}
           LINEUP_FANART_API_KEY: ${{ secrets.LINEUP_FANART_API_KEY }}
+          LINEUP_SIMKL_CLIENT_ID: ${{ secrets.LINEUP_SIMKL_CLIENT_ID }}
         run: python3 -B Tools/configure-metadata.py
       - name: Select Xcode
         uses: maxim-lobanov/setup-xcode@v1
@@ -90,6 +91,7 @@ jobs:
           LINEUP_TVDB_API_KEY: ${{ secrets.LINEUP_TVDB_API_KEY }}
           LINEUP_OPENSUBTITLES_API_KEY: ${{ secrets.LINEUP_OPENSUBTITLES_API_KEY }}
           LINEUP_FANART_API_KEY: ${{ secrets.LINEUP_FANART_API_KEY }}
+          LINEUP_SIMKL_CLIENT_ID: ${{ secrets.LINEUP_SIMKL_CLIENT_ID }}
         run: |
           python3 -B Tools/configure-metadata.py
           python3 -B Tools/check-metadata-bundle.py Lineup/Resources --require-online-subtitles --require-fanart --require-tmdb
@@ -234,6 +236,7 @@ jobs:
           LINEUP_TVDB_API_KEY: ${{ secrets.LINEUP_TVDB_API_KEY }}
           LINEUP_OPENSUBTITLES_API_KEY: ${{ secrets.LINEUP_OPENSUBTITLES_API_KEY }}
           LINEUP_FANART_API_KEY: ${{ secrets.LINEUP_FANART_API_KEY }}
+          LINEUP_SIMKL_CLIENT_ID: ${{ secrets.LINEUP_SIMKL_CLIENT_ID }}
         run: |
           python3 -B Tools/configure-metadata.py
           python3 -B Tools/check-metadata-bundle.py Lineup/Resources --require-online-subtitles --require-fanart --require-tmdb

@@ -11,7 +11,9 @@ parser.add_argument("--require-tmdb", action="store_true")
 args = parser.parse_args()
 app = args.app
 data = json.loads((app / "LineupMetadata.json").read_text(encoding="utf-8"))
-assert set(data) == {"tmdb", "tvdb", "opensubtitles", "fanart"}, "Missing Library service configuration"
+required = {"tmdb", "tvdb", "opensubtitles", "fanart"}
+allowed = required | {"simkl"}
+assert required <= set(data) <= allowed, "Missing Library service configuration"
 assert all(isinstance(value, str) for value in data.values()), "Invalid Library metadata configuration"
 if args.require_online_subtitles:
     assert data["opensubtitles"].strip(), "Missing built-in OpenSubtitles configuration"

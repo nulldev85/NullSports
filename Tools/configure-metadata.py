@@ -15,6 +15,7 @@ values = {
     "tvdb": os.environ.get("LINEUP_TVDB_API_KEY", "").strip(),
     "opensubtitles": os.environ.get("LINEUP_OPENSUBTITLES_API_KEY", "").strip(),
     "fanart": os.environ.get("LINEUP_FANART_API_KEY", "").strip(),
+    "simkl": os.environ.get("LINEUP_SIMKL_CLIENT_ID", "").strip(),
 }
 destination.parent.mkdir(parents=True, exist_ok=True)
 destination.write_text(json.dumps(values), encoding="utf-8")
