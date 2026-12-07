@@ -225,7 +225,17 @@ struct MobileLiveView: View {
                     safeAreaBottom: viewport.safeAreaInsets.bottom)
                 // The upper half of the unfolded Duo, down to the fold.
                 let splitHeight = (fullHeight / 2).rounded()
-                let playerHeight = fillsScreen ? fullHeight : splitsScreen ? splitHeight
+                // In portrait fullscreen with Game Center expanded, dock the
+                // 16:9 picture cleanly below the status bar so stats never
+                // cover a single pixel of the game.
+                let dockedVideoHeight = (viewport.size.width * 9 / 16).rounded()
+                let dockedTopInset = max(viewport.safeAreaInsets.top, 0)
+                let dockedPlayerHeight = dockedTopInset + dockedVideoHeight
+                let statsCollapsedTab = !statsOpen && fillsScreen && !sideways
+                    && statsGame != nil && previewStream != nil && !pickingMultiviewSecond
+                let playerHeight = statsBelow ? dockedPlayerHeight
+                    : fillsScreen ? fullHeight
+                    : splitsScreen ? splitHeight
                     : videoHeight + providerHeight + metadataHeight + timelineHeight
                 ZStack(alignment: .top) {
                     VStack(spacing: 0) {
@@ -298,10 +308,13 @@ struct MobileLiveView: View {
                                 },
                                 expanded: immersive,
                                 showsMetadata: watching == nil,
-                                videoHeight: fillsScreen ? fullHeight : splitsScreen ? splitHeight : videoHeight,
-                                // In the top half, the controls stop at the
-                                // fold rather than at the foot of the screen.
-                                screenInsets: splitsScreen
+                                videoHeight: statsBelow ? dockedVideoHeight : (fillsScreen ? fullHeight : splitsScreen ? splitHeight : videoHeight),
+                                // In the top half or docked above Game Center,
+                                // controls stay neatly inside the 16:9 frame.
+                                screenInsets: statsBelow
+                                    ? EdgeInsets(top: 6, leading: viewport.safeAreaInsets.leading, bottom: 6,
+                                                 trailing: viewport.safeAreaInsets.trailing)
+                                    : splitsScreen
                                     ? EdgeInsets(top: max(viewport.safeAreaInsets.top, 16),
                                                  leading: viewport.safeAreaInsets.leading, bottom: 0,
                                                  trailing: viewport.safeAreaInsets.trailing)
@@ -334,11 +347,12 @@ struct MobileLiveView: View {
                                 statsShown: statsOpen
                             )
                             .environment(library)
+                            .padding(.top, statsBelow ? dockedTopInset : 0)
                             .frame(height: playerHeight, alignment: .top)
                             // On its side, the picture makes room for the
                             // stats beside it rather than going under them.
                             .padding(.trailing, statsBeside ? Self.statsWidth(viewport) + viewport.safeAreaInsets.trailing : 0)
-                            .background(LineupStyle.background)
+                            .background(statsBelow ? Color.black : LineupStyle.background)
                             // Squared off like the Guide's own cells until it
                             // fills the screen.
                             .clipShape(RoundedRectangle(cornerRadius: immersive ? 0 : LineupStyle.compactRadius,
@@ -378,7 +392,7 @@ struct MobileLiveView: View {
                     }
 
                     if statsBelow, let statsGame {
-                        let shape = UnevenRoundedRectangle(topLeadingRadius: 24, topTrailingRadius: 24, style: .continuous)
+                        let panelHeight = max(240, fullHeight - dockedPlayerHeight)
                         VStack(spacing: 0) {
                             Spacer(minLength: 0)
                             MobileGameStatsPanel(stats: gameStats, game: statsGame, sideways: false, autoSync: autoSync.status,
@@ -386,13 +400,31 @@ struct MobileLiveView: View {
                                                  onClose: { toggleStats() })
                                 .padding(.bottom, viewport.safeAreaInsets.bottom)
                                 .frame(maxWidth: .infinity)
-                                .frame(height: min(fullHeight * 0.56, 500), alignment: .top)
-                                .background(LineupPanelStyle.fill, in: shape)
-                                .clipShape(shape)
+                                .frame(height: panelHeight, alignment: .top)
+                                .background(LineupStyle.background)
+                                .overlay(alignment: .top) {
+                                    Rectangle()
+                                        .fill(Color.white.opacity(0.08))
+                                        .frame(height: 0.5)
+                                }
                         }
                         .frame(height: fullHeight, alignment: .bottom)
                         .ignoresSafeArea()
-                        .transition(.move(edge: .bottom))
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
+
+                    if statsCollapsedTab, let statsGame {
+                        VStack(spacing: 0) {
+                            Spacer(minLength: 0)
+                            MobileCompactStatsTab(stats: gameStats, game: statsGame) {
+                                toggleStats()
+                            }
+                            .padding(.horizontal, 16)
+                            .padding(.bottom, max(viewport.safeAreaInsets.bottom, 10) + 8)
+                        }
+                        .frame(height: fullHeight, alignment: .bottom)
+                        .ignoresSafeArea()
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
                     }
 
                     if leagueMenuOpen && !immersive {

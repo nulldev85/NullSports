@@ -1,5 +1,138 @@
 import SwiftUI
 
+/// Slim collapsible live-score pill anchored at the bottom of portrait
+/// full-screen playback. Tapping or swiping up docks the 16:9 video cleanly
+/// to the top and expands the full Game Center underneath.
+struct MobileCompactStatsTab: View {
+    @ObservedObject var stats: MobileGameStats
+    let game: SportsGame
+    let onExpand: () -> Void
+
+    private var isLive: Bool {
+        if let reveal = stats.reveal { return reveal.state == "in" }
+        return game.isLive
+    }
+
+    private var statusText: String {
+        if let reveal = stats.reveal, !reveal.status.isEmpty {
+            return reveal.status
+        }
+        let detail = game.status.trimmingCharacters(in: .whitespacesAndNewlines)
+        return detail.isEmpty ? "LIVE" : detail
+    }
+
+    private var awayLabel: String {
+        if let reveal = stats.reveal, !reveal.away.abbreviation.isEmpty { return reveal.away.abbreviation }
+        return game.awayAbbreviation.isEmpty ? game.awayTeam : game.awayAbbreviation
+    }
+
+    private var homeLabel: String {
+        if let reveal = stats.reveal, !reveal.home.abbreviation.isEmpty { return reveal.home.abbreviation }
+        return game.homeAbbreviation.isEmpty ? game.homeTeam : game.homeAbbreviation
+    }
+
+    private var awayScoreText: String {
+        if let reveal = stats.reveal { return "\(reveal.awayScore)" }
+        return game.awayScore.isEmpty ? "–" : game.awayScore
+    }
+
+    private var homeScoreText: String {
+        if let reveal = stats.reveal { return "\(reveal.homeScore)" }
+        return game.homeScore.isEmpty ? "–" : game.homeScore
+    }
+
+    private var awayLogoURL: String? { stats.reveal?.away.logo ?? (game.awayLogo.isEmpty ? nil : game.awayLogo) }
+    private var homeLogoURL: String? { stats.reveal?.home.logo ?? (game.homeLogo.isEmpty ? nil : game.homeLogo) }
+
+    var body: some View {
+        Button(action: onExpand) {
+            HStack(spacing: 10) {
+                Circle()
+                    .fill(isLive ? LineupStyle.liveStatus : LineupStyle.highlight)
+                    .frame(width: 6, height: 6)
+
+                if game.statsSource?.isBoard == true {
+                    Text(game.eventName ?? game.awayTeam)
+                        .font(.inter(13, .bold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                    Spacer(minLength: 6)
+                    Text("Game Center")
+                        .font(.inter(11.5, .semibold))
+                        .foregroundStyle(Color.white.opacity(0.68))
+                } else {
+                    HStack(spacing: 6) {
+                        teamLogo(awayLogoURL)
+                        Text(awayLabel)
+                            .font(.inter(12.5, .bold))
+                            .foregroundStyle(Color.white.opacity(0.86))
+                            .lineLimit(1)
+                        Text(awayScoreText)
+                            .font(.interDigits(15, .heavy))
+                            .foregroundStyle(.white)
+                    }
+
+                    Text(statusText)
+                        .font(.inter(11, .semibold))
+                        .foregroundStyle(Color.white.opacity(0.70))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Color.white.opacity(0.08), in: Capsule())
+
+                    HStack(spacing: 6) {
+                        Text(homeScoreText)
+                            .font(.interDigits(15, .heavy))
+                            .foregroundStyle(.white)
+                        Text(homeLabel)
+                            .font(.inter(12.5, .bold))
+                            .foregroundStyle(Color.white.opacity(0.86))
+                            .lineLimit(1)
+                        teamLogo(homeLogoURL)
+                    }
+                }
+
+                Image(systemName: "chevron.up")
+                    .font(.system(size: 11, weight: .bold, design: .rounded))
+                    .foregroundStyle(Color.white.opacity(0.85))
+                    .frame(width: 24, height: 24)
+                    .background(Color.white.opacity(0.10), in: Circle())
+            }
+            .padding(.horizontal, 14)
+            .frame(height: 44)
+            .background(.ultraThinMaterial, in: Capsule())
+            .background(Color.black.opacity(0.52), in: Capsule())
+            .overlay(Capsule().strokeBorder(Color.white.opacity(0.16), lineWidth: 0.8))
+            .shadow(color: Color.black.opacity(0.45), radius: 14, y: 6)
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 12)
+                .onEnded { value in
+                    if value.translation.height < -24,
+                       abs(value.translation.height) > abs(value.translation.width) {
+                        onExpand()
+                    }
+                }
+        )
+        .accessibilityLabel("Expand Game Center stats")
+    }
+
+    @ViewBuilder
+    private func teamLogo(_ raw: String?) -> some View {
+        if let url = LineupArt.resolvedURL(raw) {
+            LineupArtView(url: url, width: 36) { image in
+                if let image {
+                    image.resizable().scaledToFit()
+                }
+            }
+            .frame(width: 18, height: 18)
+        }
+    }
+}
+
 /// Live stats for the game being watched, beside or under the picture: the
 /// score as far as the picture has got, its chances, and its plays, box
 /// score and leaders, every one of them held until the picture shows it.
@@ -50,18 +183,30 @@ struct MobileGameStatsPanel: View {
                     summary(scrolls: true)
                 }
             } else {
-                // Under an upright picture, the panel is one page: the score,
-                // its chances and the plays scroll together, rather than
-                // leaving a strip at the bottom to scroll in.
-                ScrollView {
-                    VStack(spacing: 0) {
-                        header
-                        summary(scrolls: false)
+                // Under an upright top-docked picture, keep the drag-to-collapse
+                // header pinned at the top while the score, win probability, and
+                // plays scroll smoothly underneath.
+                VStack(spacing: 0) {
+                    header
+                        .contentShape(Rectangle())
+                        .gesture(
+                            DragGesture(minimumDistance: 14)
+                                .onEnded { value in
+                                    if value.translation.height > 36,
+                                       abs(value.translation.height) > abs(value.translation.width) {
+                                        onClose?()
+                                    }
+                                }
+                        )
+                    ScrollView {
+                        VStack(spacing: 0) {
+                            summary(scrolls: false)
+                        }
+                        // Clear of the home indicator / tab bar so the last row reads cleanly.
+                        .padding(.bottom, 100)
                     }
-                    // Clear of the tab bar, so the last row can be read.
-                    .padding(.bottom, 100)
+                    .scrollIndicators(.hidden)
                 }
-                .scrollIndicators(.hidden)
             }
         }
         .foregroundStyle(LineupStyle.text)
@@ -69,33 +214,41 @@ struct MobileGameStatsPanel: View {
     }
 
     private var header: some View {
-        HStack(spacing: 10) {
-            HStack(spacing: 7) {
-                Circle()
-                    .fill(stats.reveal?.state == "in" ? LineupStyle.liveStatus : LineupStyle.highlight)
-                    .frame(width: 7, height: 7)
-                Text("GAME CENTER")
-                    .font(.inter(12, .black))
-                    .tracking(1.1)
-                    .foregroundStyle(Color.white.opacity(0.76))
+        VStack(spacing: 6) {
+            if !sideways, onClose != nil {
+                Capsule()
+                    .fill(Color.white.opacity(0.24))
+                    .frame(width: 36, height: 4)
+                    .padding(.top, 8)
             }
-            Spacer(minLength: 8)
-            if let onClose {
-                Button(action: onClose) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 12.5, weight: .bold, design: .rounded))
-                        .foregroundStyle(Color.white.opacity(0.86))
-                        .frame(width: 30, height: 30)
-                        .background(Color.white.opacity(0.09), in: Circle())
-                        .overlay(Circle().strokeBorder(Color.white.opacity(0.12), lineWidth: 0.75))
+            HStack(spacing: 10) {
+                HStack(spacing: 7) {
+                    Circle()
+                        .fill(stats.reveal?.state == "in" ? LineupStyle.liveStatus : LineupStyle.highlight)
+                        .frame(width: 7, height: 7)
+                    Text("GAME CENTER")
+                        .font(.inter(12, .black))
+                        .tracking(1.1)
+                        .foregroundStyle(Color.white.opacity(0.76))
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Close stats")
+                Spacer(minLength: 8)
+                if let onClose {
+                    Button(action: onClose) {
+                        Image(systemName: sideways ? "xmark" : "chevron.down")
+                            .font(.system(size: 12.5, weight: .bold, design: .rounded))
+                            .foregroundStyle(Color.white.opacity(0.86))
+                            .frame(width: 30, height: 30)
+                            .background(Color.white.opacity(0.09), in: Circle())
+                            .overlay(Circle().strokeBorder(Color.white.opacity(0.12), lineWidth: 0.75))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(sideways ? "Close stats" : "Collapse stats")
+                }
             }
+            .padding(.horizontal, 16)
+            .padding(.top, (!sideways && onClose != nil) ? 2 : 14)
+            .padding(.bottom, 10)
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 14)
-        .padding(.bottom, 10)
     }
 
     /// The score, its chances and the chosen section. `scrolls`: the section
