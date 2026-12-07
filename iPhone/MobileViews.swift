@@ -22,8 +22,7 @@ struct MainView: View {
     @AppStorage(MobileNavigationStyle.glassKey) private var navigationGlass = false
     @AppStorage(MobileNavigationOrder.storageKey) private var savedTabOrder = MobileNavigationOrder.defaultValue
 
-    init(initialTab: MobileNavigationTab = .sports) {
-        _tab = State(initialValue: initialTab.rawValue)
+    private static let configureNavigationBarOnce: Void = {
         let navAppearance = UINavigationBarAppearance()
         navAppearance.configureWithTransparentBackground()
         navAppearance.backgroundColor = .clear
@@ -35,6 +34,11 @@ struct MainView: View {
         bar.scrollEdgeAppearance = navAppearance
         bar.compactAppearance = navAppearance
         bar.compactScrollEdgeAppearance = navAppearance
+    }()
+
+    init(initialTab: MobileNavigationTab = .sports) {
+        _tab = State(initialValue: initialTab.rawValue)
+        _ = Self.configureNavigationBarOnce
     }
 
     var body: some View {

@@ -448,7 +448,7 @@ struct GuideView: View {
                 .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: browsing)
                 .ignoresSafeArea(.container, edges: .bottom)
                 .background {
-                    TVGuideDynamicBackdrop(focus: focus, browsing: browsing, fallbackStream: filtered.first)
+                    TVGuideDynamicBackdrop(focus: focus, browsing: browsing || !isActive, fallbackStream: filtered.first)
                         .ignoresSafeArea()
                 }
                 .lineupFullScreenCover(item: $fullScreen) { item in

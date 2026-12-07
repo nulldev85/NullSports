@@ -329,8 +329,8 @@ struct MobileGuideView: View {
                     } else if channels.isEmpty {
                         LineupUnavailableView("No channels", systemImage: "tv",
                             description: Text("Try another category or search, or refresh your guide."))
-                    } else if isActive {
-                        TimelineView(.periodic(from: .now, by: 5)) { clock in
+                    } else if isActive && !fillsScreen {
+                        TimelineView(.periodic(from: .now, by: 30)) { clock in
                             guide(now: clock.date)
                                 .onChange(of: clock.date) { _, now in
                                     // Keep live in view while preserving deliberate future browsing.
@@ -340,10 +340,9 @@ struct MobileGuideView: View {
                                 }
                         }
                     } else {
-                        // TabView keeps the Guide mounted while another tab
-                        // is visible. Preserve its rows and scroll state,
-                        // but do not wake and rebuild the hidden grid every
-                        // five seconds.
+                        // TabView keeps the Guide mounted while another tab or
+                        // full-screen player covers it. Preserve its rows and
+                        // scroll state without waking and rebuilding the hidden grid.
                         guide(now: window.anchor)
                     }
                 }
@@ -381,7 +380,7 @@ struct MobileGuideView: View {
                         }
                         .id(ObjectIdentifier(playback))
                     } else {
-                    TimelineView(.periodic(from: .now, by: 5)) { clock in
+                    TimelineView(.periodic(from: .now, by: 30)) { clock in
                         let programs = library.guidePrograms(for: stream)
                         let currentProgram = programs.first { $0.start <= clock.date && clock.date < $0.end }
                         let upcomingProgram = programs.filter { $0.start >= clock.date }.min { $0.start < $1.start }

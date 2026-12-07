@@ -244,12 +244,12 @@ private struct TVTabStrip: View {
                     .focusEffectDisabled()
                     .tvSelectAction { choose(tab.tag) }
                     .tvRemoteTrackFocus(focused, select: { choose(tab.tag) })
-                    .scaleEffect(focused ? 1.10 : 1)
-                    .offset(y: focused ? -5 : 0)
+                    .scaleEffect(focused ? 1.08 : 1)
+                    .offset(y: focused ? -4 : 0)
                     .lineupShadow(.lifted, on: focused)
                     .zIndex(focused ? 1 : 0)
-                    .animation(.spring(response: 0.3, dampingFraction: 0.78), value: focused)
-                    .animation(.spring(response: 0.38, dampingFraction: 0.86), value: chosen)
+                    .animation(.spring(response: 0.16, dampingFraction: 0.84), value: focused)
+                    .animation(.spring(response: 0.20, dampingFraction: 0.86), value: chosen)
                     .accessibilityLabel(tab.title)
                     .accessibilityAddTraits(chosen ? [.isSelected, .isButton] : .isButton)
                 }
@@ -308,6 +308,10 @@ struct MainView: View {
     /// from it.
     @State private var tabsLeft = TVTabsLeft()
     @State private var settingsEntryTask: Task<Void, Never>?
+    /// Short settle delay while gliding across top tabs so passing over
+    /// TV Guide or Library never mounts/renders intermediate tabs on the
+    /// main thread before the remote lands on its destination.
+    @State private var tabSwitchTask: Task<Void, Never>?
     /// The accent chosen on the phone, which iCloud brings here: the tabs
     /// are drawn again in it when it changes, as the phone's are.
     @AppStorage(LineupAccent.storageKey) private var accent = LineupAccent.red.hex
@@ -336,26 +340,30 @@ struct MainView: View {
         // title's page takes them away (`TVTabBarState`).
         VStack(spacing: 0) {
             if !tabBar.hidden {
-                TVTabStrip(tabs: Self.tabs, selection: selectedTab, focus: $tabFocus) { selectedTab = $0 }
-                    .transition(.move(edge: .top).combined(with: .opacity))
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { stripHeight = $0 }
-                    // Over the tab screens: the Library's runs up behind the
-                    // tabs, and must not be drawn over them.
-                    .zIndex(1)
-            }
-            ZStack {
-                ForEach(Self.tabs) { tab in
-                    if opened.contains(tab.tag) {
-                        let shown = selectedTab == tab.tag
-                        page(tab.tag)
-                            .opacity(shown ? 1 : 0)
-                            // A tab out of sight takes no focus and no taps.
-                            .disabled(!shown)
-                            .accessibilityHidden(!shown)
-                            .zIndex(shown ? 1 : 0)
-                    }
+                TVTabStrip(tabs: Self.tabs, selection: selectedTab, focus: $tabFocus) { tag in
+                    tabSwitchTask?.cancel()
+                    tabSwitchTask = nil
+                    selectedTab = tag
                 }
+                .transition(.move(edge: .top).combined(with: .opacity))
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                    if abs(stripHeight - height) > 0.5 { stripHeight = height }
+                }
+                // Over the tab screens: the Library's runs up behind the
+                // tabs, and must not be drawn over them.
+                .zIndex(1)
             }
+            TVTabPagesHost(
+                tabs: Self.tabs,
+                selectedTab: selectedTab,
+                opened: opened,
+                stripHeight: stripHeight,
+                libraryUnderTabs: libraryUnderTabs,
+                guideUnderTabs: guideUnderTabs,
+                accent: accent,
+                activeProfileID: library.activeProfile?.id,
+                selectedTabBinding: $selectedTab
+            )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .animation(.easeInOut(duration: 0.25), value: tabBar.hidden)
@@ -368,9 +376,17 @@ struct MainView: View {
             let now = ProcessInfo.processInfo.systemUptime
             settingsEntryTask?.cancel()
             settingsEntryTask = nil
+            tabSwitchTask?.cancel()
+            tabSwitchTask = nil
             guard let tab else {
                 tabsLeft.at = now
                 tabsLeft.from = from
+                // If the user swiped onto a tab and immediately pressed Down
+                // before the 110ms settle delay fired, commit that tab now so
+                // focus enters the screen they aimed for.
+                if let from, from != selectedTab {
+                    selectedTab = from
+                }
                 if from == 3, selectedTab == 3, !tabBar.hidden,
                    media.errorMessage == nil, library.errorMessage == nil {
                     settingsEntryTask = Task { @MainActor in
@@ -394,12 +410,18 @@ struct MainView: View {
             // and Settings sent the remote to Sports that way.
             let passingAlong = now - tabsLeft.at < 0.2 && tabsLeft.from.map { Self.areNeighbours($0, tab) } == true
             guard from != nil || passingAlong else { tabFocus = selectedTab; return }
-            selectedTab = tab
+            // Debounce tab activation while gliding across the bar so passing
+            // over heavy tabs (TV Guide / Library) stays locked at 60fps.
+            tabSwitchTask = Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(110))
+                guard !Task.isCancelled, tabFocus == tab else { return }
+                selectedTab = tab
+            }
         }
         // A tab changed is a tab's own screen showing.
         .onChange(of: selectedTab, initial: true) { _, tab in
             opened.insert(tab)
-            tabBar.reset()
+            if tabBar.hidden { tabBar.reset() }
             TVRemoteHost.shared.activeTab = tab
             FrameStallMonitor.shared.tab = [0: "Sports", 1: "TV Guide", 2: "Library", 3: "Settings", 4: "Search"][tab] ?? "Tab \(tab)"
         }
@@ -509,6 +531,50 @@ struct MainView: View {
     private var libraryUnderTabs: Bool { tabBar.libraryFullBleed && !tabBar.hidden }
     private var guideUnderTabs: Bool { !tabBar.hidden }
 
+    /// Matches a handed-off live stream URL or channel name against Apple TV's
+    /// local IPTV library so PlayerView gets all fallback URLs, EPG, and channel info.
+    @MainActor
+    private static func matchHandoffStream(url: URL, title: String, in library: SportsLibrary) -> XtreamStream? {
+        let stem = url.deletingPathExtension().lastPathComponent
+        if let streamID = Int(stem), let exact = library.stream(withID: streamID) {
+            return exact
+        }
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        return library.streams.first { $0.name.caseInsensitiveCompare(trimmed) == .orderedSame }
+    }
+}
+
+/// Isolated container for kept-alive tvOS tab pages so focusing/gliding across
+/// `TVTabStrip` never re-evaluates any tab's view hierarchy until `selectedTab`
+/// actually changes.
+private struct TVTabPagesHost: View {
+    let tabs: [TVTabItem]
+    let selectedTab: Int
+    let opened: Set<Int>
+    let stripHeight: CGFloat
+    let libraryUnderTabs: Bool
+    let guideUnderTabs: Bool
+    let accent: String
+    let activeProfileID: UUID?
+    @Binding var selectedTabBinding: Int
+
+    var body: some View {
+        ZStack {
+            ForEach(tabs) { tab in
+                if opened.contains(tab.tag) {
+                    let shown = selectedTab == tab.tag
+                    page(tab.tag)
+                        .opacity(shown ? 1 : 0)
+                        // A tab out of sight takes no focus and no taps.
+                        .disabled(!shown)
+                        .accessibilityHidden(!shown)
+                        .zIndex(shown ? 1 : 0)
+                }
+            }
+        }
+    }
+
     @ViewBuilder
     private func page(_ tag: Int) -> some View {
         switch tag {
@@ -519,7 +585,7 @@ struct MainView: View {
                 .tvBackToTabs()
         case 1:
             GuideView(isActive: selectedTab == 1)
-                .id(library.activeProfile?.id)
+                .id(activeProfileID)
                 .environment(\.tvPlaybackPlace, .guide)
                 .lineupAccentScope(accent)
                 .padding(.top, guideUnderTabs ? -stripHeight : 0)
@@ -542,23 +608,10 @@ struct MainView: View {
         default:
             // Not rebuilt for a new accent: the accent is chosen here, and
             // rebuilding would throw the remote off the swatch it is on.
-            AccountView(selectedTab: $selectedTab)
+            AccountView(selectedTab: $selectedTabBinding)
                 .environment(\.tvTabIsActive, selectedTab == 3)
                 .environment(\.tvPlaybackPlace, .library)
         }
-    }
-
-    /// Matches a handed-off live stream URL or channel name against Apple TV's
-    /// local IPTV library so PlayerView gets all fallback URLs, EPG, and channel info.
-    @MainActor
-    private static func matchHandoffStream(url: URL, title: String, in library: SportsLibrary) -> XtreamStream? {
-        let stem = url.deletingPathExtension().lastPathComponent
-        if let streamID = Int(stem), let exact = library.stream(withID: streamID) {
-            return exact
-        }
-        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
-        return library.streams.first { $0.name.caseInsensitiveCompare(trimmed) == .orderedSame }
     }
 }
 

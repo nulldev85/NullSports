@@ -194,12 +194,13 @@ struct MobileLiveView: View {
     private static let inset: CGFloat = LineupPanelStyle.margin
 
     var body: some View {
-        // Once, at the top, and passed down. Everything below reads from it.
-        let slate = slate()
+        // Avoid rebuilding and sorting the full multi-league slate on every
+        // player control or stats update while a fullscreen game covers it.
+        let slate = fillsScreen ? nil : slate()
         // The game in the preview, as the schedule has it now, so its score
         // keeps up while it plays.
         let watching = previewGame.map { game in
-            slate.all.first { $0.id == game.id }
+            slate?.all.first { $0.id == game.id }
                 // Narrowed to a league or to followed teams, the list may not
                 // hold the game being watched; the schedule still does.
                 ?? library.gamesByLeague[game.league]?.first { $0.id == game.id }.map(gameStats.shield)
@@ -239,34 +240,36 @@ struct MobileLiveView: View {
                     : splitsScreen ? splitHeight
                     : videoHeight + providerHeight + metadataHeight + timelineHeight
                 ZStack(alignment: .top) {
-                    VStack(spacing: 0) {
-                        if !splitsScreen {
-                            masthead(slate)
-                                .padding(.trailing, topBand ? MobileTopBand.clockCorner(screenWidth) : 0)
-                            leagueBar
-                        }
-                        if previewStream != nil && !pickingMultiviewSecond {
-                            Color.clear.frame(height: splitsScreen ? splitHeight
-                                              : 4 + videoHeight + providerHeight + metadataHeight + timelineHeight)
-                            if statsOpen, let statsGame {
-                                // Upright, the stats take the room under the
-                                // picture that the games had.
-                                MobileGameStatsPanel(stats: gameStats, game: statsGame, autoSync: autoSync.status,
-                                                     onSync: { syncingStats = true },
-                                                     onClose: { toggleStats() })
-                                    .clipShape(RoundedRectangle(cornerRadius: LineupStyle.compactRadius, style: .continuous))
-                                    .padding(.horizontal, Self.inset).padding(.top, 10).padding(.bottom, 8)
-                                    .transition(.opacity)
-                            } else if let watching {
-                                MobileLiveScoreboard(watching: watching, live: liveEverywhere()) { open($0) }
-                                    .padding(.horizontal, Self.inset).padding(.top, 10)
-                                    .padding(.bottom, 4)
+                    if let slate {
+                        VStack(spacing: 0) {
+                            if !splitsScreen {
+                                masthead(slate)
+                                    .padding(.trailing, topBand ? MobileTopBand.clockCorner(screenWidth) : 0)
+                                leagueBar
                             }
+                            if previewStream != nil && !pickingMultiviewSecond {
+                                Color.clear.frame(height: splitsScreen ? splitHeight
+                                                  : 4 + videoHeight + providerHeight + metadataHeight + timelineHeight)
+                                if statsOpen, let statsGame {
+                                    // Upright, the stats take the room under the
+                                    // picture that the games had.
+                                    MobileGameStatsPanel(stats: gameStats, game: statsGame, autoSync: autoSync.status,
+                                                         onSync: { syncingStats = true },
+                                                         onClose: { toggleStats() })
+                                        .clipShape(RoundedRectangle(cornerRadius: LineupStyle.compactRadius, style: .continuous))
+                                        .padding(.horizontal, Self.inset).padding(.top, 10).padding(.bottom, 8)
+                                        .transition(.opacity)
+                                } else if let watching {
+                                    MobileLiveScoreboard(watching: watching, live: liveEverywhere()) { open($0) }
+                                        .padding(.horizontal, Self.inset).padding(.top, 10)
+                                        .padding(.bottom, 4)
+                                }
+                            }
+                            if !statsOpen { slateList(slate) }
                         }
-                        if !statsOpen { slateList(slate) }
+                        .allowsHitTesting(!fillsScreen)
+                        .accessibilityHidden(fillsScreen)
                     }
-                    .allowsHitTesting(!fillsScreen)
-                    .accessibilityHidden(fillsScreen)
 
                     if let stream = previewStream {
                         if pickingMultiviewSecond && !fillsScreen {
