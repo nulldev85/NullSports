@@ -62,6 +62,10 @@ struct MobileGuidePlayer: View {
     /// bar. Nil where there are none to show.
     var onToggleStats: (() -> Void)? = nil
     var statsShown = false
+    /// Reports when the full-screen playback controls show or hide so overlays
+    /// outside the player (like the compact portrait live-score bar) never
+    /// collide with the bottom drawer pills.
+    var onControlsVisibilityChange: ((Bool) -> Void)? = nil
     /// The next scheduled program on this channel, when available from EPG.
     var nextProgram: CurrentProgram? = nil
     /// When true and metadata is shown inline, folds the provider badge inside
@@ -256,6 +260,15 @@ struct MobileGuidePlayer: View {
                 .filter { !$0.isCurrent && !autoSwitchedStreamIDs.contains($0.stream.id) }
             if let next = alternates.first {
                 onSelectChannel(next.stream)
+            }
+        }
+        .onChange(of: controlsVisible, initial: true) { _, visible in
+            onControlsVisibilityChange?(visible)
+        }
+        .onChange(of: statsShown) { _, shown in
+            if shown && expanded && verticalSizeClass != .compact {
+                hideControlsTask?.cancel()
+                controlsVisible = false
             }
         }
         .onChange(of: controller.isPlaying) { _, playing in

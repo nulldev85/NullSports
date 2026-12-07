@@ -56,6 +56,7 @@ struct MobileLiveView: View {
     /// The stats are open: under the picture upright, beside it on its side.
     @State private var showsStats = false
     @State private var syncingStats = false
+    @State private var playerControlsVisible = true
     /// Two games at once, full screen.
     @State private var multiview: MobileMultiviewSession?
     @State private var pickingMultiviewSecond = false
@@ -231,7 +232,7 @@ struct MobileLiveView: View {
                 let dockedVideoHeight = (viewport.size.width * 9 / 16).rounded()
                 let dockedTopInset = max(viewport.safeAreaInsets.top, 0)
                 let dockedPlayerHeight = dockedTopInset + dockedVideoHeight
-                let statsCollapsedTab = !statsOpen && fillsScreen && !sideways
+                let statsCollapsedTab = !statsOpen && !playerControlsVisible && fillsScreen && !sideways
                     && statsGame != nil && previewStream != nil && !pickingMultiviewSecond
                 let playerHeight = statsBelow ? dockedPlayerHeight
                     : fillsScreen ? fullHeight
@@ -344,7 +345,12 @@ struct MobileLiveView: View {
                                     }
                                 },
                                 onToggleStats: statsGame == nil ? nil : { toggleStats() },
-                                statsShown: statsOpen
+                                statsShown: statsOpen,
+                                onControlsVisibilityChange: { visible in
+                                    withAnimation(.easeOut(duration: 0.18)) {
+                                        playerControlsVisible = visible
+                                    }
+                                }
                             )
                             .environment(library)
                             .padding(.top, statsBelow ? dockedTopInset : 0)
