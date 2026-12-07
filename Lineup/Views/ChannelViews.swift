@@ -66,6 +66,7 @@ struct LiveView: View {
             selectedLeague: $selectedLeague,
             soccerCompetition: $soccerCompetition,
             onlyFollowed: $onlyFollowed,
+            isActive: isActive,
             multiviewPrimaryID: multiviewPrimary?.id,
             multiviewTitle: multiviewPrimary?.name,
             isScheduleLoading: library.isLoading || library.isScheduleLoading,
@@ -83,7 +84,6 @@ struct LiveView: View {
         // Hold Select on any game for its channel, wherever the game's card is.
         .environment(\.liveChooseChannel, { chooseChannel(for: $0) })
         .environment(\.liveGameActions, gameActions)
-        .background(LineupStyle.background.ignoresSafeArea())
             .lineupFullScreenCover(item: $fullScreen) { item in
                 let source = item.providerLibrary ?? library
                 PlayerView(

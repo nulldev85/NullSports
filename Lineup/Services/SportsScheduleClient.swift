@@ -56,6 +56,27 @@ struct SportsScheduleClient: Sendable {
         ))), with: await basketballPoll)
     }
 
+    /// Fetches the full multi-league slate for a single calendar day on demand.
+    /// Reuses `ESPNScoreboardCache.shared` so repeat visits to any past or future
+    /// day return instantaneously without extra network traffic.
+    func games(forDay date: Date) async -> Snapshot {
+        let calendar = Calendar.current
+        let start = calendar.startOfDay(for: date)
+        let end = calendar.date(byAdding: .day, value: 1, to: start) ?? start
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyyMMdd"
+        let dayString = formatter.string(from: start)
+
+        async let baseSnapshot = snapshot(for: dayString)
+        async let expanded = ExpandedSportsScheduleClient.shared.games(from: start, to: end, racingTo: end)
+        async let tennis = tennisSchedule(from: start, days: 1)
+        async let basketballPoll = CollegeFootballRankings.shared.latestPoll(.basketball)
+
+        let combined = Self.merging(await expanded, into: Self.adding(await tennis, to: await baseSnapshot))
+        return Self.ranking(combined, with: await basketballPoll)
+    }
+
     /// College basketball's ranks from its latest poll rather than the
     /// scoreboard's, as football's are. Without a poll, the scoreboard's stay.
     private static func ranking(_ snapshot: Snapshot, with poll: CollegeFootballRankings.Ranks?) -> Snapshot {

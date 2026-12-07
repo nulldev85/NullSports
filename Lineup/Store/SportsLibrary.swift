@@ -150,6 +150,9 @@ final class SportsLibrary {
     /// Moves with every new schedule, for what looks at each one as it
     /// comes: game alerts and reminders.
     private(set) var gamesRevision = 0
+    private(set) var dayGamesCache: [String: (fetchedAt: Date, games: [SportsLeague: [SportsGame]])] = [:]
+    private(set) var loadingDayKeys: Set<String> = []
+    @ObservationIgnored private var dayFetchTasks: [String: Task<Void, Never>] = [:]
     private(set) var scheduleLoadedLeagues: Set<SportsLeague> = []
     private(set) var scheduleErrorMessage: String?
     private(set) var isScheduleLoading = false
@@ -1737,6 +1740,82 @@ final class SportsLibrary {
     func games(for league: SportsLeague?) -> [SportsGame] {
         let games = league.map { gamesByLeague[$0] ?? [] } ?? SportsLeague.allCases.flatMap { gamesByLeague[$0] ?? [] }
         return games.filter { ($0.isLive || $0.isUpcoming) && isListed($0) }.sorted { $0.start < $1.start }
+    }
+
+    static func scheduleDayKey(for date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyyMMdd"
+        return formatter.string(from: Calendar.current.startOfDay(for: date))
+    }
+
+    /// Returns all games (live, upcoming, and final) for a specific calendar day.
+    /// Today and Tomorrow read directly from the live `gamesByLeague` store with zero
+    /// extra network calls; past and future days read from `dayGamesCache` populated
+    /// on demand via `loadGamesIfNeeded(forDay:)`.
+    func games(forDay date: Date, hiddenLeagues: Set<SportsLeague> = []) -> [SportsGame] {
+        let calendar = Calendar.current
+        let dayStart = calendar.startOfDay(for: date)
+        let dayEnd = calendar.date(byAdding: .day, value: 1, to: dayStart) ?? dayStart
+
+        let pool: [SportsGame]
+        if calendar.isDateInToday(dayStart) {
+            pool = SportsLeague.allCases.flatMap { gamesByLeague[$0] ?? [] }.filter {
+                $0.isLive || ($0.start >= dayStart && $0.start < dayEnd)
+            }
+        } else if calendar.isDateInTomorrow(dayStart) {
+            pool = SportsLeague.allCases.flatMap { gamesByLeague[$0] ?? [] }.filter {
+                $0.start >= dayStart && $0.start < dayEnd
+            }
+        } else {
+            let key = Self.scheduleDayKey(for: dayStart)
+            let cached = dayGamesCache[key]?.games ?? [:]
+            pool = SportsLeague.allCases.flatMap { cached[$0] ?? [] }
+        }
+
+        return pool
+            .filter { !hiddenLeagues.contains($0.league) && isListed($0) }
+            .sorted { lhs, rhs in
+                if lhs.isLive != rhs.isLive { return lhs.isLive }
+                if lhs.isUpcoming != rhs.isUpcoming { return lhs.isUpcoming }
+                return lhs.start < rhs.start
+            }
+    }
+
+    /// Whether a day already has games in memory (no network fetch triggered).
+    func hasKnownGames(forDay date: Date, hiddenLeagues: Set<SportsLeague> = []) -> Bool {
+        !games(forDay: date, hiddenLeagues: hiddenLeagues).isEmpty
+    }
+
+    func isLoadingDay(_ date: Date) -> Bool {
+        loadingDayKeys.contains(Self.scheduleDayKey(for: date))
+    }
+
+    /// Loads a non-Today/Tomorrow day's schedule on demand and caches it in memory
+    /// (past days for 6 hours, future days for 15 minutes). Safe to call repeatedly.
+    func loadGamesIfNeeded(forDay date: Date) {
+        let calendar = Calendar.current
+        let dayStart = calendar.startOfDay(for: date)
+        if calendar.isDateInToday(dayStart) || calendar.isDateInTomorrow(dayStart) { return }
+
+        let key = Self.scheduleDayKey(for: dayStart)
+        let isPast = dayStart < calendar.startOfDay(for: Date())
+        let ttl: TimeInterval = isPast ? 6 * 3600 : 15 * 60
+        if let cached = dayGamesCache[key], Date().timeIntervalSince(cached.fetchedAt) < ttl {
+            return
+        }
+        guard dayFetchTasks[key] == nil else { return }
+
+        loadingDayKeys.insert(key)
+        dayFetchTasks[key] = Task { [weak self] in
+            let snapshot = await SportsScheduleClient().games(forDay: dayStart)
+            await MainActor.run {
+                guard let self else { return }
+                self.dayGamesCache[key] = (Date(), snapshot.games)
+                self.loadingDayKeys.remove(key)
+                self.dayFetchTasks.removeValue(forKey: key)
+            }
+        }
     }
 
     /// Whether a game has a card of its own.

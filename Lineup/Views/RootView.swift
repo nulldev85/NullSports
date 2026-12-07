@@ -358,6 +358,7 @@ struct MainView: View {
                 selectedTab: selectedTab,
                 opened: opened,
                 stripHeight: stripHeight,
+                sportsUnderTabs: sportsUnderTabs,
                 libraryUnderTabs: libraryUnderTabs,
                 guideUnderTabs: guideUnderTabs,
                 accent: accent,
@@ -528,6 +529,7 @@ struct MainView: View {
         }
     }
 
+    private var sportsUnderTabs: Bool { !tabBar.hidden }
     private var libraryUnderTabs: Bool { tabBar.libraryFullBleed && !tabBar.hidden }
     private var guideUnderTabs: Bool { !tabBar.hidden }
 
@@ -553,6 +555,7 @@ private struct TVTabPagesHost: View {
     let selectedTab: Int
     let opened: Set<Int>
     let stripHeight: CGFloat
+    let sportsUnderTabs: Bool
     let libraryUnderTabs: Bool
     let guideUnderTabs: Bool
     let accent: String
@@ -582,6 +585,8 @@ private struct TVTabPagesHost: View {
             LiveView(isActive: selectedTab == 0)
                 .environment(\.tvPlaybackPlace, .sports)
                 .lineupAccentScope(accent)
+                .padding(.top, sportsUnderTabs ? -stripHeight : 0)
+                .environment(\.tvTabStripInset, sportsUnderTabs ? stripHeight : 0)
                 .tvBackToTabs()
         case 1:
             GuideView(isActive: selectedTab == 1)

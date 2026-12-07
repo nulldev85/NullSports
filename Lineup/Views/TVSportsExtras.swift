@@ -64,6 +64,8 @@ struct TVEventChannelsScreen: View {
     let onPick: (MobileProviderPlaybackSource, SportsGame) -> Void
     let onSearch: () -> Void
 
+    @AppStorage(SportsSpoilerSettings.hideAllKey) private var hideAllSpoilers = false
+    @AppStorage(SportsSpoilerSettings.teamsKey) private var spoilerTeamsRaw = ""
     @State private var results = MobileGameChannelResults()
     @State private var reload = 0
     @State private var selected: MobileProviderChannel.ID?
@@ -74,27 +76,43 @@ struct TVEventChannelsScreen: View {
         library.gamesByLeague[page.game.league]?.first { $0.id == page.game.id } ?? page.game
     }
 
+    private var hidesScore: Bool {
+        SportsSpoilerSettings.hidesScore(for: current, hideAll: hideAllSpoilers, teamRaw: spoilerTeamsRaw)
+    }
+
+    private var relativeDayLabel: String {
+        let calendar = Calendar.current
+        if calendar.isDateInToday(current.start) { return "Today" }
+        if calendar.isDateInTomorrow(current.start) { return "Tomorrow" }
+        if calendar.isDateInYesterday(current.start) { return "Yesterday" }
+        return current.start.formatted(.dateTime.weekday(.wide).month(.abbreviated).day())
+    }
+
     var body: some View {
         let inputs = library.tvEventChannelsInputs(for: current)
-        HStack(alignment: .top, spacing: 64) {
-            VStack(alignment: .leading, spacing: 20) {
-                if page.pregame {
-                    pregameDetails
-                } else {
-                    LineupIconTile(symbol: "tv", size: 72)
-                    Text(current.matchupLine).font(.inter(36, .bold)).lineLimit(3)
+        ZStack {
+            TVSportsDynamicBackdrop(game: current, active: true)
+                .ignoresSafeArea()
+
+            VStack(alignment: .leading, spacing: 30) {
+                matchupHero
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 38)
+
+                HStack(alignment: .top, spacing: 56) {
+                    whereToWatchColumn
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+
+                    eventMetadataColumn
+                        .frame(width: 470, alignment: .leading)
+                        .padding(.top, 52)
+                        .lineupFocusRegion()
                 }
-                TVServerLibraryChip(title: "Choose Another Channel", symbol: "magnifyingglass",
-                                    chosen: false, action: onSearch)
             }
-            .frame(width: 550, alignment: .leading)
-            .lineupFocusRegion()
-            list.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .padding(.horizontal, 90)
         }
-        .padding(.horizontal, 90).padding(.top, 70)
-        .foregroundStyle(LineupPresentationStyle.text)
+        .foregroundStyle(.white)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(LineupPresentationStyle.ground.ignoresSafeArea())
         .task(id: inputs + [AnyHashable(reload)]) {
             if results.confirmed.isEmpty && results.network.isEmpty { results.finished = false }
             await MobileGameChannels.find(in: library, game: current) { found in
@@ -106,101 +124,246 @@ struct TVEventChannelsScreen: View {
         .onDisappear { pickTask?.cancel() }
     }
 
-    private var pregameDetails: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            SportsMark(league: current.isNFLRedZone ? .nfl : current.league,
-                       competition: current.league == .soccer ? current.competition : nil, size: 58)
-                .accessibilityLabel(current.competition?.name ?? current.league.fullName)
-            if !current.isEvent {
-                HStack(alignment: .top, spacing: 14) {
-                    team(current.awayTeam, logo: current.awayLogo, abbreviation: current.awayAbbreviation,
-                         rank: current.awayRank, record: current.awayRecord)
-                    Text(current.sidesWord).font(.inter(22, .semibold))
-                        .foregroundStyle(LineupPresentationStyle.secondary).padding(.top, 34)
-                    team(current.homeTeam, logo: current.homeLogo, abbreviation: current.homeAbbreviation,
-                         rank: current.homeRank, record: current.homeRecord)
+    private var matchupHero: some View {
+        let showsScore = (current.isLive || current.state == "post") && !hidesScore
+        return VStack(spacing: 16) {
+            HStack(spacing: 10) {
+                SportsMark(league: current.isNFLRedZone ? .nfl : current.league,
+                           competition: current.league == .soccer ? current.competition : nil, size: 32)
+                Text(current.competition?.name ?? liveLeagueName(current.league))
+                    .font(.inter(22, .bold))
+                    .foregroundStyle(Color.white.opacity(0.92))
+            }
+            .shadow(color: .black.opacity(0.35), radius: 6, y: 1)
+
+            if current.isEvent {
+                VStack(spacing: 10) {
+                    LeagueLogo(league: current.isNFLRedZone ? .nfl : current.league, size: 84)
+                    Text(current.eventName ?? current.matchupLine)
+                        .font(.inter(42, .black))
+                        .multilineTextAlignment(.center)
+                        .lineLimit(2)
+                    Text("\(current.start.formatted(.dateTime.hour().minute())) · \(relativeDayLabel)")
+                        .font(.inter(22, .semibold))
+                        .foregroundStyle(Color.white.opacity(0.84))
                 }
             } else {
-                Text(current.matchupLine).font(.inter(40, .bold)).lineLimit(3)
-            }
-            Label(current.start.formatted(.dateTime.weekday(.wide).month(.wide).day().hour().minute()),
-                  systemImage: "calendar")
-            let place = [current.venue, current.location].compactMap { $0 }.filter { !$0.isEmpty }
-            if !place.isEmpty { Label(place.joined(separator: ", "), systemImage: "mappin.and.ellipse") }
-            if !current.broadcast.isEmpty { Label(current.broadcast, systemImage: "tv") }
-            if current.isUpcoming {
-                let on = reminders.reminds(current)
-                TVServerLibraryChip(title: on ? "Reminder Set" : "Remind Me",
-                                    symbol: on ? "bell.fill" : "bell", chosen: on) {
-                    reminders.toggleGame(current)
-                }
-            }
-        }
-        .font(.inter(22))
-    }
+                HStack(alignment: .center, spacing: 48) {
+                    heroSide(
+                        name: current.awayTeam,
+                        logo: current.awayLogo,
+                        abbreviation: current.awayAbbreviation,
+                        rank: current.awayRank,
+                        record: current.awayRecord
+                    )
 
-    private func team(_ name: String, logo: String, abbreviation: String, rank: Int?, record: String?) -> some View {
-        VStack(spacing: 8) {
-            TeamBadge(url: logo, fallback: abbreviation, size: 92)
-            Text(rank.map { $0 <= 25 ? "\($0) \(name)" : name } ?? name)
-                .font(.inter(26, .bold)).multilineTextAlignment(.center).lineLimit(2)
-            if let record, !record.isEmpty {
-                Text(record).font(.inter(18)).foregroundStyle(LineupPresentationStyle.secondary)
-            }
-        }
-        .frame(maxWidth: .infinity)
-    }
+                    VStack(spacing: 10) {
+                        if showsScore {
+                            HStack(spacing: 18) {
+                                Text(current.awayScore.isEmpty ? "0" : current.awayScore)
+                                    .font(.interDigits(66, .black))
+                                Text("–")
+                                    .font(.inter(40, .bold))
+                                    .foregroundStyle(Color.white.opacity(0.70))
+                                Text(current.homeScore.isEmpty ? "0" : current.homeScore)
+                                    .font(.interDigits(66, .black))
+                            }
+                            .shadow(color: .black.opacity(0.38), radius: 10, y: 3)
 
-    private var list: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 14) {
-                Text("Where to Watch").font(.inter(42, .bold)).accessibilityAddTraits(.isHeader)
-                if !results.confirmed.isEmpty {
-                    Text("Confirmed Channels").font(.inter(22, .bold))
-                    rows(results.confirmed, confirmed: true)
-                }
-                if !results.network.isEmpty {
-                    Text("On \(current.broadcast)").font(.inter(22, .bold)).padding(.top, 10)
-                    Text("Your guide hasn't listed this game on these feeds yet.")
-                        .font(.inter(19)).foregroundStyle(LineupPresentationStyle.secondary)
-                    rows(results.network, confirmed: false)
-                }
-                if !results.finished {
-                    HStack(spacing: 12) {
-                        ProgressView()
-                        Text(results.confirmed.isEmpty && results.network.isEmpty
-                             ? "Looking through your playlists…" : "Checking your other playlists…")
-                            .font(.inter(21)).foregroundStyle(LineupPresentationStyle.secondary)
+                            if current.isLive {
+                                HStack(spacing: 8) {
+                                    Circle().fill(LineupStyle.liveDot).frame(width: 9, height: 9)
+                                    Text(current.status.isEmpty ? "Live" : current.status)
+                                        .font(.inter(18, .heavy))
+                                }
+                                .padding(.horizontal, 16).padding(.vertical, 6)
+                                .background(Color.black.opacity(0.42), in: Capsule())
+                            } else {
+                                Text(current.status.isEmpty || current.status.lowercased() == "final" ? "Full time" : current.status)
+                                    .font(.inter(18, .bold))
+                                    .foregroundStyle(Color.white.opacity(0.90))
+                                    .padding(.horizontal, 16).padding(.vertical, 6)
+                                    .background(Color.black.opacity(0.36), in: Capsule())
+                            }
+                        } else {
+                            Text(current.start.formatted(.dateTime.hour().minute()))
+                                .font(.interDigits(68, .black))
+                                .shadow(color: .black.opacity(0.38), radius: 10, y: 3)
+                            Text(relativeDayLabel)
+                                .font(.inter(22, .semibold))
+                                .foregroundStyle(Color.white.opacity(0.86))
+                        }
                     }
-                } else if results.confirmed.isEmpty && results.network.isEmpty {
-                    Text("No matching channels").font(.inter(26, .semibold))
-                    Text(current.isLive ? "Search your provider with Choose Another Channel."
-                                        : "Channels usually show up closer to the start.")
-                        .font(.inter(19)).foregroundStyle(LineupPresentationStyle.secondary)
-                }
-                ForEach(results.issues) { issue in
-                    Label(issue.message, systemImage: "exclamationmark.triangle")
-                        .font(.inter(19)).foregroundStyle(LineupPresentationStyle.secondary)
-                }
-                if pickFailed {
-                    Text("This feed is unavailable. Try another channel.")
-                        .font(.inter(19)).foregroundStyle(LineupPresentationStyle.secondary)
+                    .frame(minWidth: 280)
+
+                    heroSide(
+                        name: current.homeTeam,
+                        logo: current.homeLogo,
+                        abbreviation: current.homeAbbreviation,
+                        rank: current.homeRank,
+                        record: current.homeRecord
+                    )
                 }
             }
-            .padding(.horizontal, 14).padding(.vertical, 10).padding(.bottom, 70)
         }
-        .scrollIndicators(.hidden)
-        .lineupFocusRegion()
+    }
+
+    private func heroSide(name: String, logo: String, abbreviation: String, rank: Int?, record: String?) -> some View {
+        VStack(spacing: 12) {
+            TeamBadge(url: logo, fallback: abbreviation, size: 108, tight: true)
+                .shadow(color: .black.opacity(0.30), radius: 12, y: 4)
+            Text(rank.map { $0 <= 25 ? "#\($0) \(name)" : name } ?? name)
+                .font(.inter(28, .bold))
+                .multilineTextAlignment(.center)
+                .lineLimit(2)
+                .shadow(color: .black.opacity(0.45), radius: 8, y: 2)
+            if let record, !record.isEmpty {
+                Text(record)
+                    .font(.interDigits(18, .medium))
+                    .foregroundStyle(Color.white.opacity(0.72))
+            }
+        }
+        .frame(width: 340)
+    }
+
+    private var whereToWatchColumn: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("Where to watch")
+                .font(.inter(32, .heavy))
+                .foregroundStyle(.white)
+                .shadow(color: .black.opacity(0.35), radius: 6, y: 1)
+                .accessibilityAddTraits(.isHeader)
+
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 14) {
+                    if !results.confirmed.isEmpty {
+                        rows(results.confirmed, confirmed: true)
+                    }
+                    if !results.network.isEmpty {
+                        rows(results.network, confirmed: false)
+                    }
+                    if !results.finished {
+                        HStack(spacing: 12) {
+                            ProgressView().tint(.white)
+                            Text(results.confirmed.isEmpty && results.network.isEmpty
+                                 ? "Looking through your playlists…" : "Checking your other playlists…")
+                                .font(.inter(21, .medium))
+                                .foregroundStyle(Color.white.opacity(0.82))
+                        }
+                        .padding(.vertical, 12)
+                    } else if results.confirmed.isEmpty && results.network.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("No matching channels")
+                                .font(.inter(26, .bold))
+                            Text(current.isLive ? "Search your provider with Choose Another Channel."
+                                                : "Channels usually show up closer to the start.")
+                                .font(.inter(20, .medium))
+                                .foregroundStyle(Color.white.opacity(0.78))
+                        }
+                        .padding(.vertical, 14)
+                    }
+                    ForEach(results.issues) { issue in
+                        Label(issue.message, systemImage: "exclamationmark.triangle")
+                            .font(.inter(19, .medium))
+                            .foregroundStyle(Color.white.opacity(0.82))
+                    }
+                    if pickFailed {
+                        Text("This feed is unavailable. Try another channel.")
+                            .font(.inter(19, .semibold))
+                            .foregroundStyle(Color.white.opacity(0.90))
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .padding(.bottom, 60)
+            }
+            .scrollIndicators(.hidden)
+            .scrollClipDisabled()
+            .lineupFocusRegion()
+        }
+    }
+
+    private var eventMetadataColumn: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            HStack(spacing: 14) {
+                Image(systemName: "calendar")
+                    .font(.system(size: 22, weight: .semibold))
+                    .foregroundStyle(Color.white.opacity(0.90))
+                    .frame(width: 28)
+                Text("\(current.start.formatted(.dateTime.weekday(.wide).month(.wide).day())) · \(current.start.formatted(.dateTime.hour().minute()))")
+                    .font(.inter(22, .bold))
+                    .foregroundStyle(.white)
+            }
+            .shadow(color: .black.opacity(0.35), radius: 6, y: 1)
+
+            let place = [current.venue, current.location].compactMap { $0 }.filter { !$0.isEmpty }
+            if !place.isEmpty {
+                HStack(alignment: .top, spacing: 14) {
+                    Image(systemName: "mappin.and.ellipse")
+                        .font(.system(size: 22, weight: .semibold))
+                        .foregroundStyle(Color.white.opacity(0.90))
+                        .frame(width: 28)
+                    Text(place.joined(separator: ", "))
+                        .font(.inter(22, .bold))
+                        .foregroundStyle(.white)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .shadow(color: .black.opacity(0.35), radius: 6, y: 1)
+            }
+
+            if !current.broadcast.isEmpty {
+                HStack(spacing: 14) {
+                    Image(systemName: "tv")
+                        .font(.system(size: 20, weight: .semibold))
+                        .foregroundStyle(Color.white.opacity(0.84))
+                        .frame(width: 28)
+                    Text(current.broadcast)
+                        .font(.inter(20, .semibold))
+                        .foregroundStyle(Color.white.opacity(0.88))
+                }
+                .shadow(color: .black.opacity(0.35), radius: 6, y: 1)
+            }
+
+            VStack(alignment: .leading, spacing: 12) {
+                if current.isUpcoming {
+                    let on = reminders.reminds(current)
+                    TVSelectable(scale: 1.03, fillRadius: 16, drawsFocusChrome: false, action: {
+                        reminders.toggleGame(current)
+                    }) {
+                        TVPregameActionRow(
+                            title: on ? "Reminder Set" : "Remind Me",
+                            symbol: on ? "bell.fill" : "bell",
+                            active: on
+                        )
+                    }
+                }
+
+                TVSelectable(scale: 1.03, fillRadius: 16, drawsFocusChrome: false, action: onSearch) {
+                    TVPregameActionRow(
+                        title: "Choose Another Channel",
+                        symbol: "magnifyingglass",
+                        active: false
+                    )
+                }
+            }
+            .padding(.top, 14)
+        }
     }
 
     private func rows(_ entries: [MobileProviderChannel], confirmed: Bool) -> some View {
         ForEach(entries) { entry in
-            TVSelectable(scale: LineupStyle.cardLift, fillRadius: LineupPanelStyle.radius,
+            TVSelectable(scale: 1.025, fillRadius: 18, drawsFocusChrome: false,
                          action: { pick(entry, confirmed: confirmed) }) {
-                TVEventChannelRow(channel: entry.channel, provider: entry.profile.name,
-                                  serverURL: entry.profile.serverURL,
-                                  opening: selected == entry.id, live: current.isLive,
-                                  fallback: confirmed ? current.matchupLine : "On \(current.broadcast)")
+                TVEventChannelRow(
+                    channel: entry.channel,
+                    provider: entry.profile.name,
+                    serverURL: entry.profile.serverURL,
+                    opening: selected == entry.id,
+                    confirmed: confirmed,
+                    fallback: confirmed
+                        ? "Match channel"
+                        : "Probably here · According to TV listings"
+                )
             }
         }
     }
@@ -223,50 +386,120 @@ struct TVEventChannelsScreen: View {
     }
 }
 
+private struct TVPregameActionRow: View {
+    @Environment(\.lineupTVSelectableFocused) private var focused
+    let title: String
+    let symbol: String
+    let active: Bool
+
+    var body: some View {
+        HStack(spacing: 14) {
+            Image(systemName: symbol)
+                .font(.system(size: 20, weight: .bold))
+            Text(title)
+                .font(.inter(21, .bold))
+                .lineLimit(1)
+            Spacer(minLength: 0)
+        }
+        .foregroundStyle(focused ? Color.black.opacity(0.92) : Color.white)
+        .padding(.horizontal, 22)
+        .frame(height: 64)
+        .background(
+            focused
+                ? Color.white
+                : (active ? Color.white.opacity(0.24) : Color.white.opacity(0.14)),
+            in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(Color.white.opacity(focused ? 1.0 : 0.22), lineWidth: 1.2)
+        )
+        .shadow(color: focused ? Color.black.opacity(0.35) : .clear, radius: 14, y: 6)
+        .animation(.easeOut(duration: 0.14), value: focused)
+    }
+}
+
 private struct TVEventChannelRow: View {
+    @Environment(\.lineupTVSelectableFocused) private var focused
     let channel: LiveEventChannel
     let provider: String
     let serverURL: String
     let opening: Bool
-    let live: Bool
+    let confirmed: Bool
     let fallback: String
 
+    private var subtitle: String {
+        if confirmed, let programTitle = channel.program?.title, !programTitle.isEmpty {
+            return "Match channel · \(programTitle)"
+        }
+        return fallback
+    }
+
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+        let primaryColor: Color = focused ? Color(white: 0.10) : .white
+        let secondaryColor: Color = focused ? Color(white: 0.36) : Color.white.opacity(0.76)
+
         HStack(spacing: 20) {
-            TeamBadge(url: channel.stream.streamIcon ?? "", fallback: "TV", size: 64, tight: true)
+            TeamBadge(url: channel.stream.streamIcon ?? "", fallback: "TV", size: 54, tight: true)
+                .frame(width: 82, height: 58)
+                .background(
+                    focused ? Color.black.opacity(0.06) : Color.black.opacity(0.22),
+                    in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                )
+
             VStack(alignment: .leading, spacing: 6) {
-                Text(channel.stream.name).font(.inter(23, .bold)).lineLimit(2)
-                Text(channel.program?.title ?? fallback).font(.inter(18))
-                    .foregroundStyle(LineupPresentationStyle.secondary).lineLimit(2)
-                HStack(spacing: 12) {
-                    Text(provider).foregroundStyle(LineupPresentationStyle.secondary).lineLimit(1)
-                    if live {
-                        HStack(spacing: 6) {
-                            Circle().fill(LineupStyle.liveStatus).frame(width: 8, height: 8)
-                            Text("Live now").foregroundStyle(LineupStyle.liveStatus)
-                        }
-                    }
+                HStack(spacing: 10) {
+                    Text(channel.stream.name)
+                        .font(.inter(23, .bold))
+                        .foregroundStyle(primaryColor)
+                        .lineLimit(1)
+
                     if let verified = ChannelQualityStore.shared.quality(
                         for: channel.stream, serverURL: serverURL
                     ) {
-                        ChannelQualityBadges(quality: verified, limit: 3)
+                        ChannelQualityBadges(quality: verified, limit: 2)
                     } else if let label = channel.quality.label {
-                        Text("Provider \(label)").foregroundStyle(LineupPresentationStyle.secondary)
-                            .accessibilityLabel("Provider quality: \(label)")
+                        Text(label)
+                            .font(.inter(13, .heavy))
+                            .foregroundStyle(focused ? Color.red : Color(red: 1.0, green: 0.35, blue: 0.35))
+                            .padding(.horizontal, 9).padding(.vertical, 3)
+                            .background(Color.black.opacity(focused ? 0.08 : 0.36), in: Capsule())
+                            .overlay(Capsule().strokeBorder(Color(red: 1.0, green: 0.35, blue: 0.35).opacity(0.7), lineWidth: 1))
                     }
                 }
-                .font(.inter(17, .semibold))
+
+                Text(subtitle)
+                    .font(.inter(18, .medium))
+                    .foregroundStyle(secondaryColor)
+                    .lineLimit(1)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            Group {
-                if opening { ProgressView() }
-                else { Image(systemName: "play.fill").font(.system(size: 22, weight: .bold)) }
+
+            if opening {
+                ProgressView()
+                    .tint(primaryColor)
             }
-            .foregroundStyle(LineupStyle.onHighlight)
-            .frame(width: 58, height: 58).background(LineupStyle.highlight, in: Circle())
         }
-        .padding(22).frame(maxWidth: .infinity, alignment: .leading)
-        .background(LineupPresentationStyle.card, in: LineupPanelStyle.shape)
+        .padding(.horizontal, 20)
+        .padding(.vertical, 16)
+        .frame(maxWidth: .infinity, minHeight: 96, alignment: .leading)
+        .background(
+            focused ? Color.white : Color.white.opacity(0.14),
+            in: shape
+        )
+        .overlay(
+            shape.strokeBorder(
+                focused ? Color.white : Color.white.opacity(0.22),
+                lineWidth: focused ? 2 : 1
+            )
+        )
+        .shadow(
+            color: focused ? Color.black.opacity(0.38) : .clear,
+            radius: focused ? 18 : 0,
+            y: focused ? 8 : 0
+        )
+        .animation(.easeOut(duration: 0.14), value: focused)
         .accessibilityElement(children: .combine)
         .accessibilityHint("Play this event on this channel")
     }

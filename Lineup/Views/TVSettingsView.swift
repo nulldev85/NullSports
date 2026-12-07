@@ -34,6 +34,7 @@ struct AccountView: View {
     @State private var managingTeams = false
     @State private var choosingPoll = false
     @AppStorage(SportsVisibility.storageKey) private var hiddenSports = ""
+    @AppStorage(SportsShelfOrder.storageKey) private var sportsShelfOrder = ""
     @AppStorage(CollegeFootballRankings.Poll.storageKey) private var collegePoll = CollegeFootballRankings.Poll.ap.rawValue
     @State private var choosingAccent = false
     @State private var choosingEngineFor: TVPlaybackPlace?
@@ -559,6 +560,11 @@ struct AccountView: View {
                            value: "\(SportsLeague.allCases.count - SportsVisibility.hidden(hiddenSports).count) of \(SportsLeague.allCases.count)") {
                 TVSportsShownView()
             }
+            TVSettingsLink(symbol: "arrow.up.arrow.down", title: "Sports Shelf Order",
+                           detail: "Arrange the order of Live Now, My Teams, and league shelves on the Sports tab.",
+                           value: SportsShelfOrder.isCustomized(sportsShelfOrder) ? "Custom" : "Default") {
+                TVSportsShelfOrderView()
+            }
             TVSettingsAction(symbol: "list.number", title: "College Top 25",
                              detail: "Choose the Top 25 shown beside college football and basketball teams.",
                              value: (CollegeFootballRankings.Poll(rawValue: collegePoll) ?? .ap).title) { choosingPoll = true }
@@ -989,6 +995,166 @@ private struct TVSportsShownRow: View {
         .lineupFocusLayer(focused, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .opacity(enabled ? 1 : 0.5)
         .animation(.easeOut(duration: 0.16), value: focused)
+    }
+}
+
+/// Reorder shelves on the Apple TV Sports tab. Press Select on any shelf to
+/// pick it up, Up/Down to move it, and Select again to place it.
+private struct TVSportsShelfOrderView: View {
+    @AppStorage(SportsShelfOrder.storageKey) private var orderRaw = ""
+    @AppStorage(SportsVisibility.storageKey) private var hiddenRaw = ""
+    @State private var movingItem: SportsShelfOrder.Item?
+    @FocusState private var focusedItem: SportsShelfOrder.Item?
+
+    private var visibleItems: [SportsShelfOrder.Item] {
+        let hidden = SportsVisibility.hidden(hiddenRaw)
+        return SportsShelfOrder.ordered(orderRaw).filter { item in
+            guard let league = item.league else { return true }
+            return !hidden.contains(league)
+        }
+    }
+
+    var body: some View {
+        let items = visibleItems
+        ScrollView {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Sports Shelf Order")
+                    .font(.inter(44, .heavy)).foregroundStyle(LineupPresentationStyle.text)
+                    .padding(.horizontal, 18)
+                Text(movingItem == nil
+                     ? "Press Select on any shelf to move it up or down on the Sports tab."
+                     : "Press Up or Down to move \(movingItem?.title ?? ""), then press Select to place it.")
+                    .font(.inter(22)).foregroundStyle(movingItem == nil ? TVSettingsPalette.secondary : LineupStyle.highlight)
+                    .padding(.horizontal, 18).padding(.bottom, 18)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                ForEach(Array(items.enumerated()), id: \.element) { index, item in
+                    let isMoving = movingItem == item
+                    TVSelectable(scale: 1, drawsFocusChrome: false, action: {
+                        movingItem = isMoving ? nil : item
+                    }) {
+                        TVSportsShelfOrderRow(
+                            item: item,
+                            position: index + 1,
+                            isMoving: isMoving,
+                            canMoveUp: index > 0,
+                            canMoveDown: index < items.count - 1
+                        )
+                    }
+                    .focused($focusedItem, equals: item)
+                    .onMoveCommand { direction in
+                        guard movingItem == item else { return }
+                        switch direction {
+                        case .up:
+                            orderRaw = SportsShelfOrder.moving(item, by: -1, in: orderRaw)
+                            focusedItem = item
+                        case .down:
+                            orderRaw = SportsShelfOrder.moving(item, by: 1, in: orderRaw)
+                            focusedItem = item
+                        default:
+                            break
+                        }
+                    }
+                }
+
+                if SportsShelfOrder.isCustomized(orderRaw) {
+                    TVSelectable(scale: 1, drawsFocusChrome: false, action: {
+                        movingItem = nil
+                        orderRaw = ""
+                    }) {
+                        HStack(spacing: 16) {
+                            Image(systemName: "arrow.counterclockwise")
+                                .font(.system(size: 24, weight: .semibold))
+                                .foregroundStyle(LineupStyle.highlight)
+                                .frame(width: 48, height: 48)
+                            Text("Reset to Default Order")
+                                .font(.inter(26, .semibold))
+                                .foregroundStyle(LineupStyle.highlight)
+                            Spacer()
+                        }
+                        .padding(.horizontal, 18).padding(.vertical, 14)
+                        .frame(minHeight: 76)
+                        .background(TVSettingsPalette.focus.opacity(0.45),
+                                    in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    }
+                    .padding(.top, 18)
+                }
+            }
+            .frame(maxWidth: 1100)
+            .padding(.horizontal, 80).padding(.vertical, 60)
+            .frame(maxWidth: .infinity)
+        }
+        .background(LineupPresentationStyle.ground)
+        .onExitCommand {
+            if movingItem != nil {
+                movingItem = nil
+            }
+        }
+    }
+}
+
+private struct TVSportsShelfOrderRow: View {
+    @Environment(\.lineupTVSelectableFocused) private var focused
+    let item: SportsShelfOrder.Item
+    let position: Int
+    let isMoving: Bool
+    let canMoveUp: Bool
+    let canMoveDown: Bool
+
+    var body: some View {
+        HStack(spacing: 20) {
+            Text("\(position)")
+                .font(.interDigits(22, .bold))
+                .foregroundStyle(isMoving ? LineupStyle.highlight : TVSettingsPalette.secondary)
+                .frame(width: 34, alignment: .trailing)
+
+            if let league = item.league {
+                LeagueLogo(league: league, size: 38)
+                    .frame(width: 46, height: 46)
+            } else if let symbol = item.symbol {
+                Image(systemName: symbol)
+                    .font(.system(size: 24, weight: .bold))
+                    .foregroundStyle(isMoving ? LineupStyle.highlight : TVSettingsPalette.text)
+                    .frame(width: 46, height: 46)
+            }
+
+            Text(item.title)
+                .font(.inter(26, isMoving ? .bold : .medium))
+                .foregroundStyle(TVSettingsPalette.text)
+
+            Spacer(minLength: 20)
+
+            if isMoving {
+                HStack(spacing: 10) {
+                    Image(systemName: "chevron.up")
+                        .opacity(canMoveUp ? 1 : 0.25)
+                    Text("Moving")
+                        .font(.inter(20, .bold))
+                    Image(systemName: "chevron.down")
+                        .opacity(canMoveDown ? 1 : 0.25)
+                }
+                .foregroundStyle(LineupStyle.highlight)
+            } else {
+                Image(systemName: "line.3.horizontal")
+                    .font(.system(size: 22, weight: .semibold))
+                    .foregroundStyle(TVSettingsPalette.secondary.opacity(focused ? 0.9 : 0.45))
+            }
+        }
+        .padding(.horizontal, 18).padding(.vertical, 14)
+        .frame(minHeight: 76)
+        .background(
+            isMoving
+                ? LineupStyle.highlight.opacity(0.18)
+                : (focused ? TVSettingsPalette.focus : .clear),
+            in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(isMoving ? LineupStyle.highlight : .clear, lineWidth: 2)
+        )
+        .lineupFocusLayer(focused && !isMoving, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .animation(.easeOut(duration: 0.16), value: focused)
+        .animation(.easeOut(duration: 0.16), value: isMoving)
     }
 }
 

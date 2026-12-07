@@ -100,3 +100,124 @@ enum SportsCompetitionVisibility {
         return ids.sorted().joined(separator: ",")
     }
 }
+
+/// Custom shelf order for the Apple TV Sports tab. Stored as a comma-separated
+/// list of shelf identifiers; any newly added shelves automatically append at
+/// the end in their default order.
+enum SportsShelfOrder {
+    static let storageKey = "lineup.tv.sports.shelfOrder.v1"
+
+    enum Item: String, CaseIterable, Identifiable, Hashable, Sendable {
+        case liveNow
+        case followed
+        case nfl
+        case nba
+        case nhl
+        case mlb
+        case soccer
+        case ncaaf
+        case ncaab
+        case ufc
+        case f1
+        case nascar
+        case atp
+        case wta
+        case otherLeagues
+
+        var id: String { rawValue }
+
+        var title: String {
+            switch self {
+            case .liveNow: "Live Now"
+            case .followed: "My Teams"
+            case .nfl: "NFL"
+            case .nba: "NBA"
+            case .nhl: "NHL"
+            case .mlb: "MLB"
+            case .soccer: "Soccer"
+            case .ncaaf: "College Football"
+            case .ncaab: "College Basketball"
+            case .ufc: "UFC"
+            case .f1: "Formula 1"
+            case .nascar: "NASCAR"
+            case .atp: "ATP Tennis"
+            case .wta: "WTA Tennis"
+            case .otherLeagues: "Other Leagues"
+            }
+        }
+
+        var symbol: String? {
+            switch self {
+            case .liveNow: "dot.radiowaves.left.and.right"
+            case .followed: "star.fill"
+            case .otherLeagues: "sportscourt.fill"
+            default: nil
+            }
+        }
+
+        var league: SportsLeague? {
+            switch self {
+            case .nfl: .nfl
+            case .nba: .nba
+            case .nhl: .nhl
+            case .mlb: .mlb
+            case .soccer: .soccer
+            case .ncaaf: .ncaaf
+            case .ncaab: .ncaab
+            case .ufc: .ufc
+            case .f1: .f1
+            case .nascar: .nascar
+            case .atp: .atp
+            case .wta: .wta
+            case .liveNow, .followed, .otherLeagues: nil
+            }
+        }
+
+        static func forLeague(_ league: SportsLeague) -> Item {
+            switch league {
+            case .nfl: .nfl
+            case .nba: .nba
+            case .nhl: .nhl
+            case .mlb: .mlb
+            case .soccer: .soccer
+            case .ncaaf: .ncaaf
+            case .ncaab: .ncaab
+            case .ufc: .ufc
+            case .f1: .f1
+            case .nascar: .nascar
+            case .atp: .atp
+            case .wta: .wta
+            }
+        }
+    }
+
+    static var defaultOrder: [Item] { Item.allCases }
+
+    static func ordered(_ raw: String) -> [Item] {
+        let parsed = raw.split(separator: ",").compactMap { Item(rawValue: String($0)) }
+        var seen: Set<Item> = []
+        var result: [Item] = []
+        for item in parsed where seen.insert(item).inserted {
+            result.append(item)
+        }
+        for item in defaultOrder where seen.insert(item).inserted {
+            result.append(item)
+        }
+        return result
+    }
+
+    static func moving(_ item: Item, by delta: Int, in raw: String) -> String {
+        var list = ordered(raw)
+        guard let index = list.firstIndex(of: item) else { return raw }
+        let target = max(0, min(list.count - 1, index + delta))
+        guard target != index else { return raw }
+        list.remove(at: index)
+        list.insert(item, at: target)
+        return list.map(\.rawValue).joined(separator: ",")
+    }
+
+    static func isCustomized(_ raw: String) -> Bool {
+        !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && ordered(raw) != defaultOrder
+    }
+}
