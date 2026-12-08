@@ -473,10 +473,20 @@ final class MediaLibrary {
         let items: [MediaItem]
     }
 
+    /// Version 2 keeps only what a card needs. Version 1 kept every title's
+    /// cast and crew; it is removed unread, since reading a large one could
+    /// take more memory than Apple TV allows.
     nonisolated private static var inventoryURL: URL {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("lineup-title-inventory-v2.json")
+    }
+    nonisolated private static var formerInventoryURL: URL {
         FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("lineup-title-inventory.json")
     }
+    /// The saved copy being read, shared by everything that asks at once, as
+    /// a download is: at launch, tracking imports and the hero all ask.
+    @ObservationIgnored private var keptInventoryRead: Task<KeptInventory?, Never>?
     @ObservationIgnored private var inventoryLoad: (id: UUID, profiles: [MediaServerProfile], task: Task<(items: [MediaItem], failure: Error?), Never>)?
     @ObservationIgnored private var inventoryGeneration = UUID()
     @ObservationIgnored private let serverClientFactory: ((MediaServerProfile) throws -> any MediaServerClient)?
@@ -1238,6 +1248,7 @@ final class MediaLibrary {
         loadIDs[profile.id] = nil
         inventoryLoad?.task.cancel()
         inventoryLoad = nil
+        keptInventoryRead = nil
         inventoryGeneration = UUID()
         inventoryMemo = nil
         for (key, load) in detailLoads where key.hasPrefix(profile.id.uuidString + "|") {
@@ -1344,6 +1355,7 @@ final class MediaLibrary {
         inventoryMemo = nil
         inventoryLoad?.task.cancel()
         inventoryLoad = nil
+        keptInventoryRead = nil
         inventoryGeneration = UUID()
         await withTaskGroup(of: Void.self) { group in
             for profile in currentTargets {
@@ -2100,10 +2112,18 @@ final class MediaLibrary {
         // The copy kept on the device, for the real app only: tests run on a
         // store of their own and must not see one another's.
         if !inventoryMustRefetch, defaults === UserDefaults.standard {
-            let kept = await Task.detached(priority: .utility) { () -> KeptInventory? in
+            let read = keptInventoryRead ?? Task.detached(priority: .utility) { () -> KeptInventory? in
+                try? FileManager.default.removeItem(at: Self.formerInventoryURL)
                 guard let data = try? Data(contentsOf: Self.inventoryURL) else { return nil }
                 return try? JSONDecoder().decode(KeptInventory.self, from: data)
-            }.value
+            }
+            keptInventoryRead = read
+            let kept = await read.value
+            if keptInventoryRead == read { keptInventoryRead = nil }
+            if let memo = inventoryMemo, memo.sources == sources,
+               Date().timeIntervalSince(memo.at) < Self.inventoryLifetime {
+                return (memo.items, nil)
+            }
             if let kept, kept.sources == sources, profiles.map(\.id) == sources,
                Date().timeIntervalSince(kept.at) < Self.inventoryLifetime, kept.at <= Date() {
                 inventoryMemo = (sources, kept.at, kept.items)
@@ -2152,7 +2172,7 @@ final class MediaLibrary {
                         let titles = try await source.allTitles(userID: profile.userID,
                                                                 pageSize: MediaServerQuery.titlePage,
                                                                 maxPages: MediaServerQuery.titlePages)
-                        return (index, .success(titles.map { $0.servedBy(profile.id) }))
+                        return (index, .success(titles.map { $0.servedBy(profile.id).cardOnly }))
                     } catch {
                         return (index, .failure(error))
                     }
