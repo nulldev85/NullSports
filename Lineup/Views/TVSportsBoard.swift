@@ -288,7 +288,7 @@ struct TVSportsBoard: View {
 
             VStack(spacing: 0) {
                 daySelectorBar
-                    .padding(.top, tabStripInset + 6)
+                    .padding(.top, tabStripInset + 10)
                     .focusSection()
 
                 if let multiviewTitle {
@@ -297,17 +297,16 @@ struct TVSportsBoard: View {
                         .padding(.top, 14)
                 }
 
+                Spacer(minLength: 12)
+
                 if let heroGame {
                     pinnedHeroStage(heroGame)
-                        .frame(maxWidth: .infinity)
+                        .frame(maxWidth: .infinity, alignment: .center)
                         .padding(.horizontal, Self.margin)
-                        .padding(.top, 14)
                         .allowsHitTesting(false)
-                } else {
-                    Spacer(minLength: 40)
                 }
 
-                Spacer(minLength: 10)
+                Spacer(minLength: 16)
 
                 if let activeShelf {
                     shelfViewport(
@@ -373,57 +372,61 @@ struct TVSportsBoard: View {
     // MARK: - Day Selector Bar
 
     private var daySelectorBar: some View {
-        ScrollViewReader { proxy in
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 14) {
-                    ForEach(Self.dayOffsets, id: \.self) { offset in
-                        let day = date(for: offset)
-                        let selected = selectedDayOffset == offset
-                        let focused = boardFocus == .day(offset)
-                        let hasDot = library.hasKnownGames(forDay: day, hiddenLeagues: hiddenLeagues)
-                        TVDaySelectorPill(
-                            title: dayLabel(for: offset, date: day),
-                            selected: selected,
-                            focused: focused,
-                            showsDot: hasDot
-                        )
-                        .focusable()
-                        .focused($boardFocus, equals: .day(offset))
-                        .focusEffectDisabled()
-                        .tvSelectAction { selectedDayOffset = offset }
-                        .tvRemoteTrackFocus(focused, select: { selectedDayOffset = offset })
-                        .id(offset)
-                    }
+        GeometryReader { geo in
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 16) {
+                        ForEach(Self.dayOffsets, id: \.self) { offset in
+                            let day = date(for: offset)
+                            let selected = selectedDayOffset == offset
+                            let focused = boardFocus == .day(offset)
+                            let hasDot = library.hasKnownGames(forDay: day, hiddenLeagues: hiddenLeagues)
+                            TVDaySelectorPill(
+                                title: dayLabel(for: offset, date: day),
+                                selected: selected,
+                                focused: focused,
+                                showsDot: hasDot
+                            )
+                            .focusable()
+                            .focused($boardFocus, equals: .day(offset))
+                            .focusEffectDisabled()
+                            .tvSelectAction { selectedDayOffset = offset }
+                            .tvRemoteTrackFocus(focused, select: { selectedDayOffset = offset })
+                            .id(offset)
+                        }
 
-                    if MobileGameReplayPolicy.isVisible(myTeams: onlyFollowed, league: selectedLeague) {
-                        let focused = boardFocus == .replays
-                        TVDaySelectorPill(
-                            title: "Replays",
-                            selected: false,
-                            focused: focused,
-                            showsDot: false,
-                            symbol: "clock.arrow.circlepath"
-                        )
-                        .focusable()
-                        .focused($boardFocus, equals: .replays)
-                        .focusEffectDisabled()
-                        .tvSelectAction(onShowReplays)
-                        .tvRemoteTrackFocus(focused, select: onShowReplays)
+                        if MobileGameReplayPolicy.isVisible(myTeams: onlyFollowed, league: selectedLeague) {
+                            let focused = boardFocus == .replays
+                            TVDaySelectorPill(
+                                title: "Replays",
+                                selected: false,
+                                focused: focused,
+                                showsDot: false,
+                                symbol: "clock.arrow.circlepath"
+                            )
+                            .focusable()
+                            .focused($boardFocus, equals: .replays)
+                            .focusEffectDisabled()
+                            .tvSelectAction(onShowReplays)
+                            .tvRemoteTrackFocus(focused, select: onShowReplays)
+                        }
                     }
+                    .padding(.horizontal, 48)
+                    .padding(.vertical, 10)
+                    .frame(minWidth: geo.size.width, alignment: .center)
                 }
-                .padding(.horizontal, Self.margin)
-                .padding(.vertical, 10)
-            }
-            .scrollClipDisabled()
-            .onAppear {
-                proxy.scrollTo(0, anchor: .center)
-            }
-            .onChange(of: selectedDayOffset) { _, newOffset in
-                withAnimation(.easeOut(duration: 0.2)) {
-                    proxy.scrollTo(newOffset, anchor: .center)
+                .scrollClipDisabled()
+                .onAppear {
+                    proxy.scrollTo(0, anchor: .center)
+                }
+                .onChange(of: selectedDayOffset) { _, newOffset in
+                    withAnimation(.easeOut(duration: 0.2)) {
+                        proxy.scrollTo(newOffset, anchor: .center)
+                    }
                 }
             }
         }
+        .frame(height: 76)
     }
 
     private func dayLabel(for offset: Int, date: Date) -> String {
@@ -441,105 +444,109 @@ struct TVSportsBoard: View {
         let masked = hidesScore(for: game)
         let showsScore = (game.isLive || game.state == "post") && !masked
 
-        return VStack(spacing: 12) {
+        return VStack(spacing: 18) {
             // League logo + competition/league name
-            HStack(spacing: 10) {
+            HStack(spacing: 12) {
                 SportsMark(league: game.isNFLRedZone ? .nfl : game.league,
-                           competition: game.competition, size: 30)
+                           competition: game.competition, size: 36)
                 Text(game.competition?.name ?? liveLeagueName(game.league))
-                    .font(.inter(21, .bold))
-                    .foregroundStyle(Color.white.opacity(0.92))
+                    .font(.inter(26, .bold))
+                    .foregroundStyle(Color.white.opacity(0.94))
                     .lineLimit(1)
             }
-            .shadow(color: .black.opacity(0.35), radius: 6, y: 1)
+            .shadow(color: .black.opacity(0.35), radius: 8, y: 2)
 
             if game.isEvent {
-                VStack(spacing: 10) {
-                    LeagueLogo(league: game.isNFLRedZone ? .nfl : game.league, size: 78)
+                VStack(spacing: 14) {
+                    LeagueLogo(league: game.isNFLRedZone ? .nfl : game.league, size: 110)
                     Text(game.eventName ?? game.matchupLine)
-                        .font(.inter(38, .black))
+                        .font(.inter(46, .black))
                         .foregroundStyle(.white)
                         .multilineTextAlignment(.center)
                         .lineLimit(2)
                     Text(heroSubtitle(for: game))
-                        .font(.inter(20, .semibold))
-                        .foregroundStyle(Color.white.opacity(0.84))
+                        .font(.inter(24, .semibold))
+                        .foregroundStyle(Color.white.opacity(0.88))
                 }
                 .padding(.vertical, 8)
             } else {
-                HStack(alignment: .center, spacing: 36) {
+                HStack(alignment: .top, spacing: 48) {
                     // Away side
-                    VStack(spacing: 10) {
-                        TeamBadge(url: game.awayLogo, fallback: game.awayAbbreviation, size: 96, tight: true)
-                            .shadow(color: .black.opacity(0.30), radius: 12, y: 4)
+                    VStack(spacing: 14) {
+                        TeamBadge(url: game.awayLogo, fallback: game.awayAbbreviation, size: 144, tight: true)
+                            .frame(width: 148, height: 148)
+                            .shadow(color: .black.opacity(0.32), radius: 16, y: 6)
                         Text(game.awayTeam)
-                            .font(.inter(26, .bold))
+                            .font(.inter(32, .bold))
                             .foregroundStyle(.white)
                             .multilineTextAlignment(.center)
                             .lineLimit(2)
-                            .shadow(color: .black.opacity(0.45), radius: 8, y: 2)
+                            .shadow(color: .black.opacity(0.45), radius: 10, y: 2)
                     }
-                    .frame(width: 310)
+                    .frame(width: 440)
 
                     // Center score or start time
-                    VStack(spacing: 10) {
+                    VStack(spacing: 14) {
                         if showsScore {
                             if let sets = game.tennis {
-                                VStack(spacing: 6) {
-                                    TennisSetColumns(score: sets, isAway: true, size: 28)
-                                    TennisSetColumns(score: sets, isAway: false, size: 28)
+                                VStack(spacing: 8) {
+                                    TennisSetColumns(score: sets, isAway: true, size: 34)
+                                    TennisSetColumns(score: sets, isAway: false, size: 34)
                                 }
                             } else {
-                                HStack(spacing: 18) {
+                                HStack(spacing: 22) {
                                     Text(game.awayScore.isEmpty ? "0" : game.awayScore)
-                                        .font(.interDigits(60, .black))
+                                        .font(.interDigits(84, .black))
                                         .foregroundStyle(.white)
                                     Text("–")
-                                        .font(.inter(38, .bold))
-                                        .foregroundStyle(Color.white.opacity(0.75))
+                                        .font(.inter(52, .bold))
+                                        .foregroundStyle(Color.white.opacity(0.78))
                                     Text(game.homeScore.isEmpty ? "0" : game.homeScore)
-                                        .font(.interDigits(60, .black))
+                                        .font(.interDigits(84, .black))
                                         .foregroundStyle(.white)
                                 }
-                                .shadow(color: .black.opacity(0.40), radius: 10, y: 3)
+                                .shadow(color: .black.opacity(0.42), radius: 14, y: 4)
                             }
 
                             heroStatusPill(for: game)
                         } else {
                             Text(game.start.formatted(.dateTime.hour().minute()))
-                                .font(.interDigits(58, .black))
+                                .font(.interDigits(82, .black))
                                 .foregroundStyle(.white)
-                                .shadow(color: .black.opacity(0.40), radius: 10, y: 3)
+                                .shadow(color: .black.opacity(0.42), radius: 14, y: 4)
                             if masked && (game.isLive || game.state == "post") {
                                 Text("Score hidden")
-                                    .font(.inter(16, .bold))
-                                    .foregroundStyle(Color.white.opacity(0.84))
-                                    .padding(.horizontal, 14).padding(.vertical, 5)
-                                    .background(Color.black.opacity(0.36), in: Capsule())
+                                    .font(.inter(19, .bold))
+                                    .foregroundStyle(Color.white.opacity(0.88))
+                                    .padding(.horizontal, 18).padding(.vertical, 7)
+                                    .background(Color.black.opacity(0.38), in: Capsule())
                             }
                         }
                     }
-                    .frame(minWidth: 260)
+                    .frame(minWidth: 320)
+                    .padding(.top, 18)
 
                     // Home side
-                    VStack(spacing: 10) {
-                        TeamBadge(url: game.homeLogo, fallback: game.homeAbbreviation, size: 96, tight: true)
-                            .shadow(color: .black.opacity(0.30), radius: 12, y: 4)
+                    VStack(spacing: 14) {
+                        TeamBadge(url: game.homeLogo, fallback: game.homeAbbreviation, size: 144, tight: true)
+                            .frame(width: 148, height: 148)
+                            .shadow(color: .black.opacity(0.32), radius: 16, y: 6)
                         Text(game.homeTeam)
-                            .font(.inter(26, .bold))
+                            .font(.inter(32, .bold))
                             .foregroundStyle(.white)
                             .multilineTextAlignment(.center)
                             .lineLimit(2)
-                            .shadow(color: .black.opacity(0.45), radius: 8, y: 2)
+                            .shadow(color: .black.opacity(0.45), radius: 10, y: 2)
                     }
-                    .frame(width: 310)
+                    .frame(width: 440)
                 }
 
                 Text(heroSubtitle(for: game))
-                    .font(.inter(20, .semibold))
-                    .foregroundStyle(Color.white.opacity(0.88))
+                    .font(.inter(24, .semibold))
+                    .foregroundStyle(Color.white.opacity(0.90))
                     .lineLimit(1)
                     .shadow(color: .black.opacity(0.45), radius: 8, y: 2)
+                    .padding(.top, 2)
             }
         }
         .id(game.id)
@@ -550,20 +557,22 @@ struct TVSportsBoard: View {
     @ViewBuilder
     private func heroStatusPill(for game: SportsGame) -> some View {
         if game.isLive {
-            HStack(spacing: 8) {
-                Circle().fill(LineupStyle.liveDot).frame(width: 9, height: 9)
+            HStack(spacing: 9) {
+                Circle().fill(LineupStyle.liveDot).frame(width: 10, height: 10)
                 Text(game.status.isEmpty ? "Live" : game.status)
-                    .font(.inter(17, .heavy))
+                    .font(.inter(20, .heavy))
             }
             .foregroundStyle(.white)
-            .padding(.horizontal, 16).padding(.vertical, 6)
-            .background(Color.black.opacity(0.44), in: Capsule())
+            .padding(.horizontal, 22).padding(.vertical, 8)
+            .background(Color.black.opacity(0.42), in: Capsule())
+            .overlay(Capsule().strokeBorder(Color.white.opacity(0.14), lineWidth: 1))
         } else {
             Text(game.status.isEmpty || game.status.lowercased() == "final" ? "Full time" : game.status)
-                .font(.inter(17, .bold))
-                .foregroundStyle(Color.white.opacity(0.92))
-                .padding(.horizontal, 16).padding(.vertical, 6)
+                .font(.inter(20, .bold))
+                .foregroundStyle(Color.white.opacity(0.94))
+                .padding(.horizontal, 22).padding(.vertical, 8)
                 .background(Color.black.opacity(0.38), in: Capsule())
+                .overlay(Capsule().strokeBorder(Color.white.opacity(0.14), lineWidth: 1))
         }
     }
 
@@ -904,23 +913,23 @@ private struct TVDaySelectorPill: View {
     private static let activeRed = Color(red: 0.95, green: 0.13, blue: 0.16)
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 9) {
             if let symbol {
                 Image(systemName: symbol)
-                    .font(.system(size: 16, weight: .bold))
+                    .font(.system(size: 18, weight: .bold))
             }
             Text(title)
-                .font(.inter(20, selected || focused ? .heavy : .semibold))
+                .font(.inter(22, selected || focused ? .heavy : .semibold))
                 .lineLimit(1)
             if showsDot && !selected {
                 Circle()
                     .fill(Self.activeRed)
-                    .frame(width: 7, height: 7)
+                    .frame(width: 8, height: 8)
             }
         }
-        .foregroundStyle(Color.white.opacity(selected || focused ? 1.0 : 0.88))
-        .padding(.horizontal, 22)
-        .frame(height: 48)
+        .foregroundStyle(Color.white.opacity(selected || focused ? 1.0 : 0.90))
+        .padding(.horizontal, 26)
+        .frame(height: 54)
         .background(
             selected
                 ? Self.activeRed
