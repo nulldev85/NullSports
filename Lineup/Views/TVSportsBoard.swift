@@ -866,16 +866,7 @@ struct TVSportsDynamicBackdrop: View {
             ?? Color(red: 0.04, green: 0.06, blue: 0.14)
 
         ZStack {
-            LinearGradient(
-                colors: [
-                    away.opacity(0.88),
-                    away.opacity(0.56),
-                    home.opacity(0.72),
-                    home.opacity(0.92)
-                ],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
+            SportsCardWash(away: away, home: home)
 
             // Soft radial glow behind the focused matchup hero
             RadialGradient(
@@ -1120,21 +1111,7 @@ private struct TVSportsShelfCard: View {
         .frame(width: Self.width, height: Self.height, alignment: .topLeading)
         .background {
             ZStack {
-                LinearGradient(
-                    colors: [
-                        awayColor.opacity(0.95),
-                        awayColor.opacity(0.68),
-                        homeColor.opacity(0.76),
-                        homeColor.opacity(0.96)
-                    ],
-                    startPoint: .leading,
-                    endPoint: .trailing
-                )
-                LinearGradient(
-                    colors: [Color.black.opacity(0.18), Color.black.opacity(0.32)],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
+                SportsCardWash(away: awayColor, home: homeColor, strength: focused ? 1.2 : 1)
                 // Ghosted corner team watermark crests reusing the exact cached
                 // 32pt crest scaled up so scrolling stays at a locked 60fps.
                 if !game.isEvent {
