@@ -885,6 +885,33 @@ struct TVSportsDynamicBackdrop: View {
                 endRadius: 560
             )
 
+            // Oversized ghosted team watermark crests bleeding off left & right edges
+            if let game {
+                Color.clear
+                    .overlay {
+                        if game.isEvent {
+                            LeagueLogo(league: game.isNFLRedZone ? .nfl : game.league, size: 110)
+                                .scaleEffect(4.2)
+                                .opacity(0.08)
+                                .offset(y: -40)
+                        } else {
+                            HStack {
+                                TeamBadge(url: game.awayLogo, fallback: "", size: 144, tight: true)
+                                    .scaleEffect(4.2)
+                                    .opacity(0.11)
+                                    .offset(x: -110, y: -30)
+                                Spacer()
+                                TeamBadge(url: game.homeLogo, fallback: "", size: 144, tight: true)
+                                    .scaleEffect(4.2)
+                                    .opacity(0.11)
+                                    .offset(x: 110, y: -30)
+                            }
+                        }
+                    }
+                    .clipped()
+                    .allowsHitTesting(false)
+            }
+
             // Gentle bottom & top readability scrim
             LinearGradient(
                 colors: [
@@ -1108,6 +1135,25 @@ private struct TVSportsShelfCard: View {
                     startPoint: .top,
                     endPoint: .bottom
                 )
+                // Ghosted corner team watermark crests reusing the exact cached
+                // 32pt crest scaled up so scrolling stays at a locked 60fps.
+                if !game.isEvent {
+                    Color.clear
+                        .overlay {
+                            HStack {
+                                TeamBadge(url: game.awayLogo, fallback: "", size: 32, tight: true)
+                                    .scaleEffect(3.6)
+                                    .opacity(focused ? 0.14 : 0.10)
+                                    .offset(x: -18, y: 6)
+                                Spacer()
+                                TeamBadge(url: game.homeLogo, fallback: "", size: 32, tight: true)
+                                    .scaleEffect(3.6)
+                                    .opacity(focused ? 0.14 : 0.10)
+                                    .offset(x: 18, y: 6)
+                            }
+                        }
+                        .allowsHitTesting(false)
+                }
             }
             .clipShape(shape)
         }
