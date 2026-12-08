@@ -1742,10 +1742,16 @@ final class SportsLibrary {
         return games.filter { ($0.isLive || $0.isUpcoming) && isListed($0) }.sorted { $0.start < $1.start }
     }
 
-    static func scheduleDayKey(for date: Date) -> String {
+    private static let scheduleDayFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyyMMdd"
+        return formatter
+    }()
+
+    static func scheduleDayKey(for date: Date) -> String {
+        let formatter = scheduleDayFormatter
+        formatter.timeZone = .current
         return formatter.string(from: Calendar.current.startOfDay(for: date))
     }
 
@@ -1754,6 +1760,17 @@ final class SportsLibrary {
     /// extra network calls; past and future days read from `dayGamesCache` populated
     /// on demand via `loadGamesIfNeeded(forDay:)`.
     func games(forDay date: Date, hiddenLeagues: Set<SportsLeague> = []) -> [SportsGame] {
+        dayPool(for: date)
+            .filter { !hiddenLeagues.contains($0.league) && isListed($0) }
+            .sorted { lhs, rhs in
+                if lhs.isLive != rhs.isLive { return lhs.isLive }
+                if lhs.isUpcoming != rhs.isUpcoming { return lhs.isUpcoming }
+                return lhs.start < rhs.start
+            }
+    }
+
+    /// Every game known for a day, unfiltered and unsorted.
+    private func dayPool(for date: Date) -> [SportsGame] {
         let calendar = Calendar.current
         let dayStart = calendar.startOfDay(for: date)
         let dayEnd = calendar.date(byAdding: .day, value: 1, to: dayStart) ?? dayStart
@@ -1772,19 +1789,13 @@ final class SportsLibrary {
             let cached = dayGamesCache[key]?.games ?? [:]
             pool = SportsLeague.allCases.flatMap { cached[$0] ?? [] }
         }
-
         return pool
-            .filter { !hiddenLeagues.contains($0.league) && isListed($0) }
-            .sorted { lhs, rhs in
-                if lhs.isLive != rhs.isLive { return lhs.isLive }
-                if lhs.isUpcoming != rhs.isUpcoming { return lhs.isUpcoming }
-                return lhs.start < rhs.start
-            }
     }
 
     /// Whether a day already has games in memory (no network fetch triggered).
+    /// Stops at the first listed game instead of sorting the day.
     func hasKnownGames(forDay date: Date, hiddenLeagues: Set<SportsLeague> = []) -> Bool {
-        !games(forDay: date, hiddenLeagues: hiddenLeagues).isEmpty
+        dayPool(for: date).contains { !hiddenLeagues.contains($0.league) && isListed($0) }
     }
 
     func isLoadingDay(_ date: Date) -> Bool {
