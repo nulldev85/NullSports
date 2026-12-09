@@ -916,6 +916,8 @@ struct ContinueWatchingCard: View {
     #endif
     let item: MediaItem
     let width: CGFloat
+    /// Pictures that wouldn't load on this card, passed over for the next.
+    @State private var failedPictures: Set<URL> = []
 
     #if os(tvOS)
     /// About two posters wide, and a little shorter than one: the same
@@ -975,22 +977,28 @@ struct ContinueWatchingCard: View {
     /// The card's picture, and whether it is the title's own landscape art --
     /// the server's Thumb, custom art that carries the title, so the card
     /// draws no logo of its own over it.
-    @MainActor static func picture(for item: MediaItem, width: CGFloat,
-                                   in media: MediaLibrary) -> (url: URL?, landscape: Bool) {
-        if let kept = keptPictures[item.libraryKey] { return (kept.url, kept.landscape) }
+    @MainActor static func picture(for item: MediaItem, width: CGFloat, in media: MediaLibrary,
+                                   skipping failed: Set<URL> = []) -> (url: URL?, landscape: Bool) {
+        if let kept = keptPictures[item.libraryKey], !failed.contains(kept.url) { return (kept.url, kept.landscape) }
         let shown = media.displayItem(item)
         // Whether the show has landscape art isn't known yet: nothing rather
         // than its backdrop now and its landscape art a moment later.
         guard media.knowsLandscape(for: shown) else { return (nil, false) }
         let pixels = Int(width * 2)
-        if let landscape = media.landscapeURL(for: shown, width: pixels) {
+        if let landscape = media.landscapeURL(for: shown, width: pixels), !failed.contains(landscape) {
             keptPictures[item.libraryKey] = (landscape, true)
             return (landscape, true)
         }
         let subject = Self.subject(for: item, in: media)
-        let url = media.backdropURL(for: subject, width: pixels)
-            ?? media.backdropURL(for: shown, width: pixels)
-            ?? media.imageURL(for: shown, width: pixels)
+        // In order, the first that hasn't failed to load on this card: a
+        // picture that won't load moves the card on to the next rather than
+        // leaving it blank.
+        let url = [media.backdropURL(for: subject, width: pixels),
+                   media.backdropURL(for: shown, width: pixels),
+                   media.imageURL(for: shown, width: pixels),
+                   subject.libraryKey != shown.libraryKey ? media.imageURL(for: subject, width: pixels) : nil]
+            .compactMap { $0 }
+            .first { !failed.contains($0) }
         // An episode's own picture stands in only until its show is known.
         if let url, subject.libraryKey != shown.libraryKey || shown.type != "Episode" {
             keptPictures[item.libraryKey] = (url, false)
@@ -1025,7 +1033,7 @@ struct ContinueWatchingCard: View {
         let shape = RoundedRectangle(cornerRadius: Self.radius, style: .continuous)
         let playback = media.cardPlayback(for: item, asShow: false)
         let line = pictureLine(playback)
-        let picture = Self.picture(for: item, width: width, in: media)
+        let picture = Self.picture(for: item, width: width, in: media, skipping: failedPictures)
         let pictureHeight = (width * 9 / 16).rounded()
         VStack(alignment: .leading, spacing: Self.captionGap) {
             ZStack(alignment: .bottom) {
@@ -1106,6 +1114,13 @@ struct ContinueWatchingCard: View {
         // Up Next saved before Lineup read landscape art: whether the show
         // has some, asked once.
         .task(id: item.libraryKey) { await media.resolveLandscape(for: shown) }
+        // A picture that won't load is passed over for the next one.
+        .task(id: picture.url) {
+            guard let url = picture.url,
+                  await LineupArt.load(url, pixels: LineupArt.pixels(for: width)) == nil,
+                  !Task.isCancelled else { return }
+            failedPictures.insert(url)
+        }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel([title, shown.type == "Episode" ? shown.name : nil].compactMap { $0 }.joined(separator: ", "))
         .accessibilityValue(line ?? "")

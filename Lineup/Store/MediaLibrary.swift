@@ -4201,7 +4201,7 @@ final class MediaLibrary {
     /// the server has none, and the backdrop serves instead.
     func landscapeURL(for item: MediaItem, width: Int = 1280) -> URL? {
         let item = displayItem(item)
-        guard let profile = profile(for: item) else { return nil }
+        guard let profile = profile(for: item), Self.hasLandscapeArt(profile) else { return nil }
         if item.type == "Episode" {
             guard let series = series(of: item) else { return nil }
             guard item.seriesThumbImageTag != nil
@@ -4269,12 +4269,19 @@ final class MediaLibrary {
         }
     }
 
+    /// Thumb art is Jellyfin's and Emby's. Silo has none, so its cards never
+    /// wait on a lookup that can only say no -- one that failed left the card
+    /// blank for the rest of the session.
+    private static func hasLandscapeArt(_ profile: MediaServerProfile) -> Bool {
+        profile.brand != .silo
+    }
+
     /// Nil while it isn't known yet whether the episode's show has landscape
     /// art, so a card can wait rather than show one picture and then another.
     func knowsLandscape(for episode: MediaItem) -> Bool {
         let episode = displayItem(episode)
         guard episode.type == "Episode", episode.seriesThumbImageTag == nil,
-              profile(for: episode) != nil,
+              let profile = profile(for: episode), Self.hasLandscapeArt(profile),
               let series = series(of: episode) else { return true }
         if series.imageTags?["Thumb"] != nil { return true }
         return seriesLandscapes[series.libraryKey] != nil
@@ -4283,7 +4290,7 @@ final class MediaLibrary {
     func resolveLandscape(for episode: MediaItem) async {
         let episode = displayItem(episode)
         guard episode.type == "Episode", episode.seriesThumbImageTag == nil,
-              profile(for: episode) != nil,
+              let profile = profile(for: episode), Self.hasLandscapeArt(profile),
               let series = series(of: episode) else { return }
         if series.imageTags?["Thumb"] != nil {
             seriesLandscapes[series.libraryKey] = true
