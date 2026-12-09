@@ -239,6 +239,11 @@ struct TVSportsBoardScreen: View {
     /// Selected pill inside the "Other leagues" shelf.
     @Binding var selectedOtherLeagueKey: String?
     @FocusState private var boardFocus: BoardFocus?
+    /// Where focus was on the board, to put it back when a page over the
+    /// board closes -- tvOS hands focus back to the first day pill.
+    @State private var lastBoardFocus: BoardFocus?
+    /// When focus last came back onto the board.
+    @State private var focusReturnedAt = Date.distantPast
 
     static let columns = 3
     static let margin: CGFloat = 80
@@ -416,6 +421,23 @@ struct TVSportsBoardScreen: View {
             if shelfIndex >= count { shelfIndex = max(0, count - 1) }
         }
         .onChange(of: boardFocus) { previous, current in
+            // Back from a page over the board: to the card or day that had
+            // focus, not the first day pill tvOS lands on.
+            if previous == nil, let current, current != .shelfAbove {
+                focusReturnedAt = Date()
+                if let remembered = lastBoardFocus, remembered != current, canRestore(remembered) {
+                    boardFocus = remembered
+                    Task { @MainActor in
+                        try? await Task.sleep(for: .milliseconds(150))
+                        // A card the row hasn't drawn can't take focus.
+                        if case .day(let offset)? = boardFocus, offset != selectedDayOffset {
+                            boardFocus = .day(selectedDayOffset)
+                        }
+                    }
+                    return
+                }
+            }
+            if let current, current != .shelfAbove { lastBoardFocus = current }
             if current == .shelfAbove {
                 stepShelfUp(from: previous, shelves: shelves)
             } else if case .card(let slot)? = current, let shelf = activeShelf,
@@ -428,7 +450,35 @@ struct TVSportsBoardScreen: View {
             if focusedGame == nil {
                 focusedGame = activeShelf?.games.first ?? games.first
             }
+            library.restoreSavedDays()
         }
+        // Coming to the Sports tab opens on Today. Set as the tab is left, so
+        // it is already there on the way back.
+        .onChange(of: isActive) { _, active in
+            guard !active else { return }
+            selectedDayOffset = 0
+            lastBoardFocus = .day(0)
+        }
+    }
+
+    private func canRestore(_ focus: BoardFocus) -> Bool {
+        let activeIndex = min(shelfIndex, max(0, shelves.count - 1))
+        let activeShelf = shelves.indices.contains(activeIndex) ? shelves[activeIndex] : nil
+        switch focus {
+        case .day: return true
+        case .card(let slot): return activeShelf?.games.indices.contains(slot) == true
+        case .otherLeaguePill(let id): return activeShelf?.otherBuckets.contains { $0.id == id } == true
+        case .multiviewCancel: return multiviewPrimaryID != nil
+        case .replays: return MobileGameReplayPolicy.isVisible(myTeams: onlyFollowed, league: selectedLeague)
+        case .shelfAbove: return false
+        }
+    }
+
+    /// A press that closed a page over the board can reach whichever pill
+    /// focus came back to; only a press made on the board picks a day.
+    private func selectDay(_ offset: Int) {
+        guard Date().timeIntervalSince(focusReturnedAt) > 0.5 else { return }
+        selectedDayOffset = offset
     }
 
     private var isCardFocused: Bool {
@@ -457,8 +507,8 @@ struct TVSportsBoardScreen: View {
                             .focusable()
                             .focused($boardFocus, equals: .day(offset))
                             .focusEffectDisabled()
-                            .tvSelectAction { selectedDayOffset = offset }
-                            .tvRemoteTrackFocus(focused, select: { selectedDayOffset = offset })
+                            .tvSelectAction { selectDay(offset) }
+                            .tvRemoteTrackFocus(focused, select: { selectDay(offset) })
                             .id(offset)
                         }
 
@@ -490,6 +540,10 @@ struct TVSportsBoardScreen: View {
                     withAnimation(.easeOut(duration: 0.2)) {
                         proxy.scrollTo(newOffset, anchor: .center)
                     }
+                }
+                // The bar scrolled to the first pill as focus passed it.
+                .onChange(of: focusReturnedAt) { _, _ in
+                    proxy.scrollTo(selectedDayOffset, anchor: .center)
                 }
             }
         }
