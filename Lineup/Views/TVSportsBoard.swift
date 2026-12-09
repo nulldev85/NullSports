@@ -381,7 +381,9 @@ struct TVSportsBoardScreen: View {
                         totalShelves: shelves.count
                     )
                     .overlay(alignment: .top) {
-                        shelfAboveStrip(shown: activeIndex > 0 && isCardFocused)
+                        // A row with league pills goes up to its pills first.
+                        shelfAboveStrip(shown: activeIndex > 0 && isCardFocused
+                                        && activeShelf.otherBuckets.isEmpty)
                     }
                     .lineupFocusRegion()
                 } else if isDayLoading {
@@ -712,6 +714,9 @@ struct TVSportsBoardScreen: View {
                                 selectedOtherLeagueKey = bucket.id
                                 focusedGame = bucket.games.first
                             })
+                            .onMoveCommand { direction in
+                                if direction == .up { stepShelfUp(from: boardFocus, shelves: shelves) }
+                            }
                         }
                     }
                     .padding(.horizontal, Self.margin)
@@ -822,7 +827,11 @@ struct TVSportsBoardScreen: View {
                         boardFocus = .card(nextTarget)
                     }
                 case .up:
-                    if index > 0 {
+                    if let pill = shelf.otherBuckets.first(where: { $0.id == selectedOtherLeagueKey })
+                        ?? shelf.otherBuckets.first {
+                        // Up to the row's own league pills, not past them.
+                        boardFocus = .otherLeaguePill(pill.id)
+                    } else if index > 0 {
                         shelfStepDown = false
                         shelfIndex = index - 1
                         boardFocus = .card(0)
