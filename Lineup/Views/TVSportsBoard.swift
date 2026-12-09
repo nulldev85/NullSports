@@ -244,6 +244,12 @@ struct TVSportsBoardScreen: View {
     @State private var lastBoardFocus: BoardFocus?
     /// When focus last came back onto the board.
     @State private var focusReturnedAt = Date.distantPast
+    /// When focus last left the board. Stepping rows swaps the cards and
+    /// leaves the board without focus for a moment; only a longer absence --
+    /// a page over the board, the tab bar -- is coming back.
+    @State private var focusLeftAt = Date.distantPast
+    /// When the board last moved between rows itself.
+    @State private var shelfSteppedAt = Date.distantPast
 
     static let columns = 3
     static let margin: CGFloat = 80
@@ -423,7 +429,10 @@ struct TVSportsBoardScreen: View {
         .onChange(of: boardFocus) { previous, current in
             // Back from a page over the board: to the card or day that had
             // focus, not the first day pill tvOS lands on.
-            if previous == nil, let current, current != .shelfAbove {
+            if current == nil { focusLeftAt = Date() }
+            if previous == nil, let current, current != .shelfAbove,
+               Date().timeIntervalSince(focusLeftAt) > 0.3,
+               Date().timeIntervalSince(shelfSteppedAt) > 1 {
                 focusReturnedAt = Date()
                 if let remembered = lastBoardFocus, remembered != current, canRestore(remembered) {
                     boardFocus = remembered
@@ -876,6 +885,7 @@ struct TVSportsBoardScreen: View {
                 case .down:
                     if index + 1 < totalShelves {
                         shelfStepDown = true
+                        shelfSteppedAt = Date()
                         shelfIndex = index + 1
                         let nextTarget = 0
                         boardFocus = .card(nextTarget)
@@ -887,6 +897,7 @@ struct TVSportsBoardScreen: View {
                         boardFocus = .otherLeaguePill(pill.id)
                     } else if index > 0 {
                         shelfStepDown = false
+                        shelfSteppedAt = Date()
                         shelfIndex = index - 1
                         boardFocus = .card(0)
                     }
@@ -925,6 +936,7 @@ struct TVSportsBoardScreen: View {
             return
         }
         shelfStepDown = false
+        shelfSteppedAt = Date()
         shelfIndex = targetIndex
         let targetShelf = shelves[targetIndex]
         let col = min(shelfColumns[targetShelf.id] ?? 0, max(0, targetShelf.games.count - 1))
