@@ -250,6 +250,10 @@ struct TVSportsBoardScreen: View {
     @State private var focusLeftAt = Date.distantPast
     /// When the board last moved between rows itself.
     @State private var shelfSteppedAt = Date.distantPast
+    /// The card a row step sends focus to. The row builds its cards as they
+    /// come on screen, so on a step the card isn't there yet to take focus;
+    /// it takes it as it appears.
+    @State private var pendingCardFocus: Int?
 
     static let columns = 3
     static let margin: CGFloat = 80
@@ -447,6 +451,8 @@ struct TVSportsBoardScreen: View {
                 }
             }
             if let current, current != .shelfAbove { lastBoardFocus = current }
+            if case .card(let slot)? = current, slot == pendingCardFocus { pendingCardFocus = nil }
+            else if let current, current != .shelfAbove, !isCardFocus(current) { pendingCardFocus = nil }
             if current == .shelfAbove {
                 stepShelfUp(from: previous, shelves: shelves)
             } else if case .card(let slot)? = current, let shelf = activeShelf,
@@ -488,6 +494,11 @@ struct TVSportsBoardScreen: View {
     private func selectDay(_ offset: Int) {
         guard Date().timeIntervalSince(focusReturnedAt) > 0.5 else { return }
         selectedDayOffset = offset
+    }
+
+    private func isCardFocus(_ focus: BoardFocus) -> Bool {
+        if case .card = focus { return true }
+        return false
     }
 
     private var isCardFocused: Bool {
@@ -878,6 +889,16 @@ struct TVSportsBoardScreen: View {
             .focusable()
             .focused($boardFocus, equals: .card(slot))
             .focusEffectDisabled()
+            .onAppear {
+                guard pendingCardFocus == slot else { return }
+                // After the row it replaced has gone, so only this card
+                // answers to the slot.
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(30))
+                    guard pendingCardFocus == slot else { return }
+                    boardFocus = .card(slot)
+                }
+            }
             .tvSelectAction { onPlay(game) }
             .tvRemoteTrackFocus(focused, select: { onPlay(game) })
             .onMoveCommand { direction in
@@ -887,8 +908,7 @@ struct TVSportsBoardScreen: View {
                         shelfStepDown = true
                         shelfSteppedAt = Date()
                         shelfIndex = index + 1
-                        let nextTarget = 0
-                        boardFocus = .card(nextTarget)
+                        focusCard(0)
                     }
                 case .up:
                     if let pill = shelf.otherBuckets.first(where: { $0.id == selectedOtherLeagueKey })
@@ -899,7 +919,7 @@ struct TVSportsBoardScreen: View {
                         shelfStepDown = false
                         shelfSteppedAt = Date()
                         shelfIndex = index - 1
-                        boardFocus = .card(0)
+                        focusCard(0)
                     }
                 default:
                     break
@@ -913,6 +933,17 @@ struct TVSportsBoardScreen: View {
         }
         .id("\(shelf.id)-\(game.id)")
         .transition(.opacity.combined(with: .offset(y: shelfStepDown ? 20 : -20)))
+    }
+
+    /// Focus to a card of the row just stepped to, once the row has drawn it.
+    private func focusCard(_ slot: Int) {
+        pendingCardFocus = slot
+        Task { @MainActor in
+            // In case the card was drawn without appearing anew.
+            try? await Task.sleep(for: .milliseconds(350))
+            guard pendingCardFocus == slot, boardFocus == nil || boardFocus == .card(slot) else { return }
+            boardFocus = .card(slot)
+        }
     }
 
     private func shelfAboveStrip(shown: Bool) -> some View {
@@ -940,7 +971,7 @@ struct TVSportsBoardScreen: View {
         shelfIndex = targetIndex
         let targetShelf = shelves[targetIndex]
         let col = min(shelfColumns[targetShelf.id] ?? 0, max(0, targetShelf.games.count - 1))
-        boardFocus = .card(col)
+        focusCard(col)
         if targetShelf.games.indices.contains(col) {
             focusedGame = targetShelf.games[col]
         }
