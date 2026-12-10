@@ -9,9 +9,12 @@ import SwiftUI
 /// - Per-card league logo + name headers on mixed-league rows (Live Now / My Teams)
 /// - Customizable shelf order via Settings › Sports › Sports Shelf Order
 /// - Vibrant team-color split gradient game cards with matched channel strips
+///
+/// Reads the day's games and builds its shelves here, so they are built again
+/// only when the games, the day or a setting changes. Moving the remote
+/// redraws `TVSportsBoardScreen` alone.
 struct TVSportsBoard: View {
     @Environment(SportsLibrary.self) private var library
-    @Environment(\.tvTabStripInset) private var tabStripInset
     let events: [SportsGame]
     @Binding var selectedLeague: SportsLeague?
     @Binding var soccerCompetition: String?
@@ -29,128 +32,57 @@ struct TVSportsBoard: View {
 
     @AppStorage(SportsVisibility.storageKey) private var hiddenLeaguesRaw = ""
     @AppStorage(SportsShelfOrder.storageKey) private var shelfOrderRaw = ""
-    @AppStorage(SportsSpoilerSettings.hideAllKey) private var hideAllSpoilers = false
-    @AppStorage(SportsSpoilerSettings.teamsKey) private var spoilerTeamsRaw = ""
-
     /// Day offset relative to today (-4 ... +6, where 0 is Today).
     @State private var selectedDayOffset = 0
-    /// Currently displayed vertical shelf index (one shelf on screen at a time).
-    @State private var shelfIndex = 0
-    /// Last focused column remembered per shelf ID.
-    @State private var shelfColumns: [String: Int] = [:]
-    /// Direction of the most recent vertical shelf step for slide transitions.
-    @State private var shelfStepDown = true
-    /// Currently focused game driving the pinned hero stage and full-bleed backdrop.
-    @State private var focusedGame: SportsGame?
     /// Selected pill inside the "Other leagues" shelf.
     @State private var selectedOtherLeagueKey: String?
-    @FocusState private var boardFocus: BoardFocus?
 
-    static let columns = 3
-    static let margin: CGFloat = 80
-    static let gap: CGFloat = 28
-    static let sectionGap: CGFloat = 34
-    static let headingGap: CGFloat = 18
-
-    private static let dayOffsets = Array(-4...6)
-
-    private enum BoardFocus: Hashable {
-        case day(Int)
-        case otherLeaguePill(String)
-        case shelfAbove
-        case card(Int)
-        case multiviewCancel
-        case replays
-    }
-
-    // MARK: - Preserved Public / Test APIs (`TVSportsBackgroundTests`)
-
-    /// The games, sorted once per render into what the screen draws.
-    struct Slate {
-        let all: [SportsGame]
-        let live: [SportsGame]
-        let days: [(day: Date, games: [SportsGame])]
-        let finished: [SportsGame]
-
-        init(_ games: [SportsGame]) {
-            all = games
-            let calendar = Calendar.current
-            var byDay: [Date: [SportsGame]] = [:]
-            var live: [SportsGame] = []
-            var finished: [SportsGame] = []
-            for game in games {
-                if game.isLive { live.append(game) }
-                else if game.isUpcoming { byDay[calendar.startOfDay(for: game.start), default: []].append(game) }
-                else if game.state == "post" { finished.append(game) }
-            }
-            self.live = live
-            days = byDay.keys.sorted().map { ($0, (byDay[$0] ?? []).sorted { $0.start < $1.start }) }
-            self.finished = finished.sorted { $0.start > $1.start }
-        }
-
-        /// Every card in the order it is drawn, for its place on screen.
-        var ordered: [SportsGame] { live + days.flatMap(\.games) }
-    }
-
-    /// One line of cards.
-    struct Row: Identifiable {
-        let id: String
-        let games: [SportsGame]
-        let isFirst: Bool
-
-        static func rows(_ games: [SportsGame], section: String) -> [Row] {
-            stride(from: 0, to: games.count, by: TVSportsBoard.columns).enumerated().map { index, start in
-                Row(id: "\(section)-\(index)",
-                    games: Array(games[start..<min(start + TVSportsBoard.columns, games.count)]),
-                    isFirst: index == 0)
-            }
-        }
-    }
-
-    // MARK: - Shelf Model
-
-    private struct OtherLeagueBucket: Identifiable, Hashable {
-        let id: String
-        let title: String
-        let league: SportsLeague
-        let competition: SportsCompetition?
-        let games: [SportsGame]
-    }
-
-    private struct SportsShelf: Identifiable {
-        let id: String
-        let title: String
-        let league: SportsLeague?
-        let symbol: String?
-        let showsPerCardLeagueHeader: Bool
-        let games: [SportsGame]
-        let otherBuckets: [OtherLeagueBucket]
-    }
-
-    // MARK: - Day & Shelf Data
-
-    private var todayStart: Date {
-        Calendar.current.startOfDay(for: Date())
-    }
+    typealias Slate = TVSportsBoardScreen.Slate
+    typealias Row = TVSportsBoardScreen.Row
+    static let columns = TVSportsBoardScreen.columns
+    fileprivate typealias SportsShelf = TVSportsBoardScreen.SportsShelf
+    fileprivate typealias OtherLeagueBucket = TVSportsBoardScreen.OtherLeagueBucket
 
     private func date(for offset: Int) -> Date {
-        Calendar.current.date(byAdding: .day, value: offset, to: todayStart) ?? todayStart
+        let today = Calendar.current.startOfDay(for: Date())
+        return Calendar.current.date(byAdding: .day, value: offset, to: today) ?? today
     }
 
-    private var selectedDate: Date {
-        date(for: selectedDayOffset)
-    }
+    var body: some View {
+        let hiddenLeagues = SportsVisibility.hidden(hiddenLeaguesRaw)
+        let selectedDate = date(for: selectedDayOffset)
+        let dayGames = library.games(forDay: selectedDate, hiddenLeagues: hiddenLeagues)
+        let games = onlyFollowed ? dayGames.filter { library.isFollowing($0) } : dayGames
+        let dayDots = Set(TVSportsBoardScreen.dayOffsets.filter {
+            library.hasKnownGames(forDay: date(for: $0), hiddenLeagues: hiddenLeagues)
+        })
+        let isDayLoading = (selectedDayOffset == 0 || selectedDayOffset == 1)
+            ? (isScheduleLoading && games.isEmpty)
+            : library.isLoadingDay(selectedDate)
 
-    private var hiddenLeagues: Set<SportsLeague> {
-        SportsVisibility.hidden(hiddenLeaguesRaw)
-    }
-
-    private var dayGames: [SportsGame] {
-        let raw = library.games(forDay: selectedDate, hiddenLeagues: hiddenLeagues)
-        if onlyFollowed {
-            return raw.filter { library.isFollowing($0) }
-        }
-        return raw
+        TVSportsBoardScreen(
+            events: events,
+            selectedLeague: $selectedLeague,
+            soccerCompetition: $soccerCompetition,
+            onlyFollowed: $onlyFollowed,
+            isActive: isActive,
+            multiviewPrimaryID: multiviewPrimaryID,
+            multiviewTitle: multiviewTitle,
+            isScheduleLoading: isScheduleLoading,
+            isScheduleAvailable: isScheduleAvailable,
+            scheduleErrorMessage: scheduleErrorMessage,
+            onPlay: onPlay,
+            onStartMultiview: onStartMultiview,
+            onCancelMultiview: onCancelMultiview,
+            onShowReplays: onShowReplays,
+            games: games,
+            shelves: buildShelves(from: games),
+            dayDots: dayDots,
+            isDayLoading: isDayLoading,
+            hiddenLeagues: hiddenLeagues,
+            selectedDayOffset: $selectedDayOffset,
+            selectedOtherLeagueKey: $selectedOtherLeagueKey
+        )
     }
 
     private func buildShelves(from games: [SportsGame]) -> [SportsShelf] {
@@ -264,6 +196,159 @@ struct TVSportsBoard: View {
         }
         return result
     }
+}
+
+struct TVSportsBoardScreen: View {
+    @Environment(SportsLibrary.self) private var library
+    @Environment(\.tvTabStripInset) private var tabStripInset
+    let events: [SportsGame]
+    @Binding var selectedLeague: SportsLeague?
+    @Binding var soccerCompetition: String?
+    @Binding var onlyFollowed: Bool
+    var isActive: Bool = true
+    let multiviewPrimaryID: Int?
+    let multiviewTitle: String?
+    let isScheduleLoading: Bool
+    let isScheduleAvailable: Bool
+    let scheduleErrorMessage: String?
+    let onPlay: (SportsGame) -> Void
+    let onStartMultiview: (SportsGame) -> Void
+    let onCancelMultiview: () -> Void
+    let onShowReplays: () -> Void
+    /// The selected day's games and shelves, built by `TVSportsBoard`.
+    let games: [SportsGame]
+    fileprivate let shelves: [SportsShelf]
+    /// The day pills with games known for them.
+    let dayDots: Set<Int>
+    let isDayLoading: Bool
+    let hiddenLeagues: Set<SportsLeague>
+
+    @AppStorage(SportsSpoilerSettings.hideAllKey) private var hideAllSpoilers = false
+    @AppStorage(SportsSpoilerSettings.teamsKey) private var spoilerTeamsRaw = ""
+
+    /// Day offset relative to today (-4 ... +6, where 0 is Today).
+    @Binding var selectedDayOffset: Int
+    /// Currently displayed vertical shelf index (one shelf on screen at a time).
+    @State private var shelfIndex = 0
+    /// Last focused column remembered per shelf ID.
+    @State private var shelfColumns: [String: Int] = [:]
+    /// Direction of the most recent vertical shelf step for slide transitions.
+    @State private var shelfStepDown = true
+    /// Currently focused game driving the pinned hero stage and full-bleed backdrop.
+    @State private var focusedGame: SportsGame?
+    /// Selected pill inside the "Other leagues" shelf.
+    @Binding var selectedOtherLeagueKey: String?
+    @FocusState private var boardFocus: BoardFocus?
+    /// Where focus was on the board, to put it back when a page over the
+    /// board closes -- tvOS hands focus back to the first day pill.
+    @State private var lastBoardFocus: BoardFocus?
+    /// When focus last came back onto the board.
+    @State private var focusReturnedAt = Date.distantPast
+    /// When focus last left the board. Stepping rows swaps the cards and
+    /// leaves the board without focus for a moment; only a longer absence --
+    /// a page over the board, the tab bar -- is coming back.
+    @State private var focusLeftAt = Date.distantPast
+    /// When the board last moved between rows itself.
+    @State private var shelfSteppedAt = Date.distantPast
+    /// The card a row step sends focus to. The row builds its cards as they
+    /// come on screen, so on a step the card isn't there yet to take focus;
+    /// it takes it as it appears.
+    @State private var pendingCardFocus: Int?
+
+    static let columns = 3
+    static let margin: CGFloat = 80
+    static let gap: CGFloat = 28
+    static let sectionGap: CGFloat = 34
+    static let headingGap: CGFloat = 18
+
+    static let dayOffsets = Array(-4...6)
+
+    private enum BoardFocus: Hashable {
+        case day(Int)
+        case otherLeaguePill(String)
+        case shelfAbove
+        case card(Int)
+        case multiviewCancel
+        case replays
+    }
+
+    // MARK: - Preserved Public / Test APIs (`TVSportsBackgroundTests`)
+
+    /// The games, sorted once per render into what the screen draws.
+    struct Slate {
+        let all: [SportsGame]
+        let live: [SportsGame]
+        let days: [(day: Date, games: [SportsGame])]
+        let finished: [SportsGame]
+
+        init(_ games: [SportsGame]) {
+            all = games
+            let calendar = Calendar.current
+            var byDay: [Date: [SportsGame]] = [:]
+            var live: [SportsGame] = []
+            var finished: [SportsGame] = []
+            for game in games {
+                if game.isLive { live.append(game) }
+                else if game.isUpcoming { byDay[calendar.startOfDay(for: game.start), default: []].append(game) }
+                else if game.state == "post" { finished.append(game) }
+            }
+            self.live = live
+            days = byDay.keys.sorted().map { ($0, (byDay[$0] ?? []).sorted { $0.start < $1.start }) }
+            self.finished = finished.sorted { $0.start > $1.start }
+        }
+
+        /// Every card in the order it is drawn, for its place on screen.
+        var ordered: [SportsGame] { live + days.flatMap(\.games) }
+    }
+
+    /// One line of cards.
+    struct Row: Identifiable {
+        let id: String
+        let games: [SportsGame]
+        let isFirst: Bool
+
+        static func rows(_ games: [SportsGame], section: String) -> [Row] {
+            stride(from: 0, to: games.count, by: TVSportsBoard.columns).enumerated().map { index, start in
+                Row(id: "\(section)-\(index)",
+                    games: Array(games[start..<min(start + TVSportsBoard.columns, games.count)]),
+                    isFirst: index == 0)
+            }
+        }
+    }
+
+    // MARK: - Shelf Model
+
+    fileprivate struct OtherLeagueBucket: Identifiable, Hashable {
+        let id: String
+        let title: String
+        let league: SportsLeague
+        let competition: SportsCompetition?
+        let games: [SportsGame]
+    }
+
+    fileprivate struct SportsShelf: Identifiable {
+        let id: String
+        let title: String
+        let league: SportsLeague?
+        let symbol: String?
+        let showsPerCardLeagueHeader: Bool
+        let games: [SportsGame]
+        let otherBuckets: [OtherLeagueBucket]
+    }
+
+    // MARK: - Day & Shelf Data
+
+    private var todayStart: Date {
+        Calendar.current.startOfDay(for: Date())
+    }
+
+    private func date(for offset: Int) -> Date {
+        Calendar.current.date(byAdding: .day, value: offset, to: todayStart) ?? todayStart
+    }
+
+    private var selectedDate: Date {
+        date(for: selectedDayOffset)
+    }
 
     private func hidesScore(for game: SportsGame) -> Bool {
         SportsSpoilerSettings.hidesScore(for: game, hideAll: hideAllSpoilers, teamRaw: spoilerTeamsRaw)
@@ -272,15 +357,10 @@ struct TVSportsBoard: View {
     // MARK: - Body
 
     var body: some View {
-        let games = dayGames
-        let shelves = buildShelves(from: games)
         let activeIndex = min(shelfIndex, max(0, shelves.count - 1))
         let activeShelf = shelves.indices.contains(activeIndex) ? shelves[activeIndex] : nil
         let nextShelf = shelves.indices.contains(activeIndex + 1) ? shelves[activeIndex + 1] : nil
         let heroGame = focusedGame ?? activeShelf?.games.first ?? games.first
-        let isDayLoading = (selectedDayOffset == 0 || selectedDayOffset == 1)
-            ? (isScheduleLoading && games.isEmpty)
-            : library.isLoadingDay(selectedDate)
 
         ZStack {
             TVSportsDynamicBackdrop(game: heroGame, active: isActive)
@@ -316,7 +396,9 @@ struct TVSportsBoard: View {
                         totalShelves: shelves.count
                     )
                     .overlay(alignment: .top) {
-                        shelfAboveStrip(shown: activeIndex > 0 && isCardFocused)
+                        // A row with league pills goes up to its pills first.
+                        shelfAboveStrip(shown: activeIndex > 0 && isCardFocused
+                                        && activeShelf.otherBuckets.isEmpty)
                     }
                     .lineupFocusRegion()
                 } else if isDayLoading {
@@ -349,6 +431,28 @@ struct TVSportsBoard: View {
             if shelfIndex >= count { shelfIndex = max(0, count - 1) }
         }
         .onChange(of: boardFocus) { previous, current in
+            // Back from a page over the board: to the card or day that had
+            // focus, not the first day pill tvOS lands on.
+            if current == nil { focusLeftAt = Date() }
+            if previous == nil, let current, current != .shelfAbove,
+               Date().timeIntervalSince(focusLeftAt) > 0.3,
+               Date().timeIntervalSince(shelfSteppedAt) > 1 {
+                focusReturnedAt = Date()
+                if let remembered = lastBoardFocus, remembered != current, canRestore(remembered) {
+                    boardFocus = remembered
+                    Task { @MainActor in
+                        try? await Task.sleep(for: .milliseconds(150))
+                        // A card the row hasn't drawn can't take focus.
+                        if case .day(let offset)? = boardFocus, offset != selectedDayOffset {
+                            boardFocus = .day(selectedDayOffset)
+                        }
+                    }
+                    return
+                }
+            }
+            if let current, current != .shelfAbove { lastBoardFocus = current }
+            if case .card(let slot)? = current, slot == pendingCardFocus { pendingCardFocus = nil }
+            else if let current, current != .shelfAbove, !isCardFocus(current) { pendingCardFocus = nil }
             if current == .shelfAbove {
                 stepShelfUp(from: previous, shelves: shelves)
             } else if case .card(let slot)? = current, let shelf = activeShelf,
@@ -361,7 +465,40 @@ struct TVSportsBoard: View {
             if focusedGame == nil {
                 focusedGame = activeShelf?.games.first ?? games.first
             }
+            library.restoreSavedDays()
         }
+        // Coming to the Sports tab opens on Today. Set as the tab is left, so
+        // it is already there on the way back.
+        .onChange(of: isActive) { _, active in
+            guard !active else { return }
+            selectedDayOffset = 0
+            lastBoardFocus = .day(0)
+        }
+    }
+
+    private func canRestore(_ focus: BoardFocus) -> Bool {
+        let activeIndex = min(shelfIndex, max(0, shelves.count - 1))
+        let activeShelf = shelves.indices.contains(activeIndex) ? shelves[activeIndex] : nil
+        switch focus {
+        case .day: return true
+        case .card(let slot): return activeShelf?.games.indices.contains(slot) == true
+        case .otherLeaguePill(let id): return activeShelf?.otherBuckets.contains { $0.id == id } == true
+        case .multiviewCancel: return multiviewPrimaryID != nil
+        case .replays: return MobileGameReplayPolicy.isVisible(myTeams: onlyFollowed, league: selectedLeague)
+        case .shelfAbove: return false
+        }
+    }
+
+    /// A press that closed a page over the board can reach whichever pill
+    /// focus came back to; only a press made on the board picks a day.
+    private func selectDay(_ offset: Int) {
+        guard Date().timeIntervalSince(focusReturnedAt) > 0.5 else { return }
+        selectedDayOffset = offset
+    }
+
+    private func isCardFocus(_ focus: BoardFocus) -> Bool {
+        if case .card = focus { return true }
+        return false
     }
 
     private var isCardFocused: Bool {
@@ -380,7 +517,7 @@ struct TVSportsBoard: View {
                             let day = date(for: offset)
                             let selected = selectedDayOffset == offset
                             let focused = boardFocus == .day(offset)
-                            let hasDot = library.hasKnownGames(forDay: day, hiddenLeagues: hiddenLeagues)
+                            let hasDot = dayDots.contains(offset)
                             TVDaySelectorPill(
                                 title: dayLabel(for: offset, date: day),
                                 selected: selected,
@@ -390,8 +527,8 @@ struct TVSportsBoard: View {
                             .focusable()
                             .focused($boardFocus, equals: .day(offset))
                             .focusEffectDisabled()
-                            .tvSelectAction { selectedDayOffset = offset }
-                            .tvRemoteTrackFocus(focused, select: { selectedDayOffset = offset })
+                            .tvSelectAction { selectDay(offset) }
+                            .tvRemoteTrackFocus(focused, select: { selectDay(offset) })
                             .id(offset)
                         }
 
@@ -423,6 +560,10 @@ struct TVSportsBoard: View {
                     withAnimation(.easeOut(duration: 0.2)) {
                         proxy.scrollTo(newOffset, anchor: .center)
                     }
+                }
+                // The bar scrolled to the first pill as focus passed it.
+                .onChange(of: focusReturnedAt) { _, _ in
+                    proxy.scrollTo(selectedDayOffset, anchor: .center)
                 }
             }
         }
@@ -599,27 +740,26 @@ struct TVSportsBoard: View {
         totalShelves: Int
     ) -> some View {
         VStack(alignment: .leading, spacing: 14) {
-            // Shelf header (omitted when cards draw their own per-card league headers)
-            if !shelf.showsPerCardLeagueHeader {
-                HStack(spacing: 12) {
-                    if let league = shelf.league {
-                        LeagueLogo(league: league, size: 36)
-                    } else if let symbol = shelf.symbol {
-                        Image(systemName: symbol)
-                            .font(.system(size: 24, weight: .bold))
-                            .foregroundStyle(.white)
-                    }
-                    Text(shelf.title)
-                        .font(.inter(30, .heavy))
+            // Shelf header. Live Now and My Teams keep it too, over cards that
+            // also name their own leagues.
+            HStack(spacing: 12) {
+                if let league = shelf.league {
+                    LeagueLogo(league: league, size: 36)
+                } else if let symbol = shelf.symbol {
+                    Image(systemName: symbol)
+                        .font(.system(size: 24, weight: .bold))
                         .foregroundStyle(.white)
-                        .lineLimit(1)
-                    Spacer()
                 }
-                .padding(.horizontal, Self.margin)
-                .shadow(color: .black.opacity(0.45), radius: 8, y: 2)
-                .id("header-\(shelf.id)")
-                .transition(.opacity.combined(with: .offset(y: shelfStepDown ? 18 : -18)))
+                Text(shelf.title)
+                    .font(.inter(30, .heavy))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                Spacer()
             }
+            .padding(.horizontal, Self.margin)
+            .shadow(color: .black.opacity(0.45), radius: 8, y: 2)
+            .id("header-\(shelf.id)")
+            .transition(.opacity.combined(with: .offset(y: shelfStepDown ? 18 : -18)))
 
             // Optional league selector pills inside "Other leagues · N"
             if !shelf.otherBuckets.isEmpty {
@@ -647,6 +787,9 @@ struct TVSportsBoard: View {
                                 selectedOtherLeagueKey = bucket.id
                                 focusedGame = bucket.games.first
                             })
+                            .onMoveCommand { direction in
+                                if direction == .up { stepShelfUp(from: boardFocus, shelves: shelves) }
+                            }
                         }
                     }
                     .padding(.horizontal, Self.margin)
@@ -659,7 +802,7 @@ struct TVSportsBoard: View {
             // Active horizontal card row
             ScrollViewReader { proxy in
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(alignment: .bottom, spacing: Self.gap) {
+                    LazyHStack(alignment: .bottom, spacing: Self.gap) {
                         ForEach(Array(shelf.games.enumerated()), id: \.offset) { slot, game in
                             shelfCardItem(
                                 game: game,
@@ -675,6 +818,9 @@ struct TVSportsBoard: View {
                 }
                 .contentMargins(.horizontal, Self.margin, for: .scrollContent)
                 .scrollClipDisabled()
+                // Only as tall as its cards, so the row's title sits just
+                // above them rather than at the top of the spare height.
+                .fixedSize(horizontal: false, vertical: true)
                 .onChange(of: shelf.id) { _, id in
                     proxy.scrollTo(shelfColumns[id] ?? 0, anchor: .leading)
                 }
@@ -716,8 +862,8 @@ struct TVSportsBoard: View {
         totalShelves: Int
     ) -> some View {
         let focused = boardFocus == .card(slot)
-        let isPrimary = multiviewPrimaryID != nil && library.stream(for: game)?.id == multiviewPrimaryID
         let matchedStream = library.stream(for: game)
+        let isPrimary = multiviewPrimaryID != nil && matchedStream?.id == multiviewPrimaryID
         let masked = hidesScore(for: game)
 
         return VStack(alignment: .leading, spacing: 10) {
@@ -745,6 +891,16 @@ struct TVSportsBoard: View {
             .focusable()
             .focused($boardFocus, equals: .card(slot))
             .focusEffectDisabled()
+            .onAppear {
+                guard pendingCardFocus == slot else { return }
+                // After the row it replaced has gone, so only this card
+                // answers to the slot.
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(30))
+                    guard pendingCardFocus == slot else { return }
+                    boardFocus = .card(slot)
+                }
+            }
             .tvSelectAction { onPlay(game) }
             .tvRemoteTrackFocus(focused, select: { onPlay(game) })
             .onMoveCommand { direction in
@@ -752,15 +908,20 @@ struct TVSportsBoard: View {
                 case .down:
                     if index + 1 < totalShelves {
                         shelfStepDown = true
+                        shelfSteppedAt = Date()
                         shelfIndex = index + 1
-                        let nextTarget = 0
-                        boardFocus = .card(nextTarget)
+                        focusCard(0)
                     }
                 case .up:
-                    if index > 0 {
+                    if let pill = shelf.otherBuckets.first(where: { $0.id == selectedOtherLeagueKey })
+                        ?? shelf.otherBuckets.first {
+                        // Up to the row's own league pills, not past them.
+                        boardFocus = .otherLeaguePill(pill.id)
+                    } else if index > 0 {
                         shelfStepDown = false
+                        shelfSteppedAt = Date()
                         shelfIndex = index - 1
-                        boardFocus = .card(0)
+                        focusCard(0)
                     }
                 default:
                     break
@@ -774,6 +935,17 @@ struct TVSportsBoard: View {
         }
         .id("\(shelf.id)-\(game.id)")
         .transition(.opacity.combined(with: .offset(y: shelfStepDown ? 20 : -20)))
+    }
+
+    /// Focus to a card of the row just stepped to, once the row has drawn it.
+    private func focusCard(_ slot: Int) {
+        pendingCardFocus = slot
+        Task { @MainActor in
+            // In case the card was drawn without appearing anew.
+            try? await Task.sleep(for: .milliseconds(350))
+            guard pendingCardFocus == slot, boardFocus == nil || boardFocus == .card(slot) else { return }
+            boardFocus = .card(slot)
+        }
     }
 
     private func shelfAboveStrip(shown: Bool) -> some View {
@@ -790,12 +962,18 @@ struct TVSportsBoard: View {
             boardFocus = .day(selectedDayOffset)
             return
         }
+        let targetIndex = min(shelfIndex, shelves.count) - 1
+        guard shelves.indices.contains(targetIndex) else {
+            shelfIndex = 0
+            boardFocus = .day(selectedDayOffset)
+            return
+        }
         shelfStepDown = false
-        let targetIndex = shelfIndex - 1
+        shelfSteppedAt = Date()
         shelfIndex = targetIndex
         let targetShelf = shelves[targetIndex]
         let col = min(shelfColumns[targetShelf.id] ?? 0, max(0, targetShelf.games.count - 1))
-        boardFocus = .card(col)
+        focusCard(col)
         if targetShelf.games.indices.contains(col) {
             focusedGame = targetShelf.games[col]
         }

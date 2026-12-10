@@ -161,6 +161,12 @@ struct JellyfinClient: Sendable {
     static let fields = "Overview,Genres,OfficialRating,CommunityRating,CriticRating,"
         + "RunTimeTicks,PremiereDate,PrimaryImageAspectRatio,ProductionYear,ChildCount,"
         + "People,Studios,ProductionLocations,Tags,RemoteTrailers,SeriesId,ProviderIds"
+    /// What a card and a match need, for `allTitles`: a large library's cast,
+    /// crew, studios and trailers can run to hundreds of megabytes, more than
+    /// Apple TV lets an app hold. A title's page asks for the rest when it opens.
+    static let titleFields = "Overview,Genres,OfficialRating,CommunityRating,CriticRating,"
+        + "RunTimeTicks,PremiereDate,PrimaryImageAspectRatio,ProductionYear,ChildCount,"
+        + "SeriesId,ProviderIds"
 
     func items(userID: String, parentID: String,
                sortBy: String = "SortName", limit: Int = 40) async throws -> [MediaItem] {
@@ -280,7 +286,7 @@ struct JellyfinClient: Sendable {
                 URLQueryItem(name: "UserId", value: userID),
                 URLQueryItem(name: "Recursive", value: "true"),
                 URLQueryItem(name: "IncludeItemTypes", value: "Movie,Series"),
-                URLQueryItem(name: "Fields", value: Self.fields),
+                URLQueryItem(name: "Fields", value: Self.titleFields),
                 URLQueryItem(name: "ImageTypeLimit", value: "1"),
                 URLQueryItem(name: "EnableImageTypes", value: "Primary,Backdrop,Logo,Thumb"),
                 URLQueryItem(name: "Limit", value: String(pageSize)),

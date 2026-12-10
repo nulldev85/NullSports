@@ -1001,6 +1001,7 @@ private struct TVSportsShownRow: View {
 /// Reorder shelves on the Apple TV Sports tab. Press Select on any shelf to
 /// pick it up, Up/Down to move it, and Select again to place it.
 private struct TVSportsShelfOrderView: View {
+    @Environment(\.dismiss) private var dismiss
     @AppStorage(SportsShelfOrder.storageKey) private var orderRaw = ""
     @AppStorage(SportsVisibility.storageKey) private var hiddenRaw = ""
     @State private var movingItem: SportsShelfOrder.Item?
@@ -1085,9 +1086,12 @@ private struct TVSportsShelfOrderView: View {
             .frame(maxWidth: .infinity)
         }
         .background(LineupPresentationStyle.ground)
+        // Back puts a shelf being moved down first, then returns to Settings.
         .onExitCommand {
             if movingItem != nil {
                 movingItem = nil
+            } else {
+                dismiss()
             }
         }
     }

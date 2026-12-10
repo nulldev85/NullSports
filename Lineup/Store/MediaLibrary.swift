@@ -473,10 +473,20 @@ final class MediaLibrary {
         let items: [MediaItem]
     }
 
+    /// Version 2 keeps only what a card needs. Version 1 kept every title's
+    /// cast and crew; it is removed unread, since reading a large one could
+    /// take more memory than Apple TV allows.
     nonisolated private static var inventoryURL: URL {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("lineup-title-inventory-v2.json")
+    }
+    nonisolated private static var formerInventoryURL: URL {
         FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("lineup-title-inventory.json")
     }
+    /// The saved copy being read, shared by everything that asks at once, as
+    /// a download is: at launch, tracking imports and the hero all ask.
+    @ObservationIgnored private var keptInventoryRead: Task<KeptInventory?, Never>?
     @ObservationIgnored private var inventoryLoad: (id: UUID, profiles: [MediaServerProfile], task: Task<(items: [MediaItem], failure: Error?), Never>)?
     @ObservationIgnored private var inventoryGeneration = UUID()
     @ObservationIgnored private let serverClientFactory: ((MediaServerProfile) throws -> any MediaServerClient)?
@@ -1238,6 +1248,7 @@ final class MediaLibrary {
         loadIDs[profile.id] = nil
         inventoryLoad?.task.cancel()
         inventoryLoad = nil
+        keptInventoryRead = nil
         inventoryGeneration = UUID()
         inventoryMemo = nil
         for (key, load) in detailLoads where key.hasPrefix(profile.id.uuidString + "|") {
@@ -1344,6 +1355,7 @@ final class MediaLibrary {
         inventoryMemo = nil
         inventoryLoad?.task.cancel()
         inventoryLoad = nil
+        keptInventoryRead = nil
         inventoryGeneration = UUID()
         await withTaskGroup(of: Void.self) { group in
             for profile in currentTargets {
@@ -2100,10 +2112,18 @@ final class MediaLibrary {
         // The copy kept on the device, for the real app only: tests run on a
         // store of their own and must not see one another's.
         if !inventoryMustRefetch, defaults === UserDefaults.standard {
-            let kept = await Task.detached(priority: .utility) { () -> KeptInventory? in
+            let read = keptInventoryRead ?? Task.detached(priority: .utility) { () -> KeptInventory? in
+                try? FileManager.default.removeItem(at: Self.formerInventoryURL)
                 guard let data = try? Data(contentsOf: Self.inventoryURL) else { return nil }
                 return try? JSONDecoder().decode(KeptInventory.self, from: data)
-            }.value
+            }
+            keptInventoryRead = read
+            let kept = await read.value
+            if keptInventoryRead == read { keptInventoryRead = nil }
+            if let memo = inventoryMemo, memo.sources == sources,
+               Date().timeIntervalSince(memo.at) < Self.inventoryLifetime {
+                return (memo.items, nil)
+            }
             if let kept, kept.sources == sources, profiles.map(\.id) == sources,
                Date().timeIntervalSince(kept.at) < Self.inventoryLifetime, kept.at <= Date() {
                 inventoryMemo = (sources, kept.at, kept.items)
@@ -2152,7 +2172,7 @@ final class MediaLibrary {
                         let titles = try await source.allTitles(userID: profile.userID,
                                                                 pageSize: MediaServerQuery.titlePage,
                                                                 maxPages: MediaServerQuery.titlePages)
-                        return (index, .success(titles.map { $0.servedBy(profile.id) }))
+                        return (index, .success(titles.map { $0.servedBy(profile.id).cardOnly }))
                     } catch {
                         return (index, .failure(error))
                     }
@@ -4181,7 +4201,7 @@ final class MediaLibrary {
     /// the server has none, and the backdrop serves instead.
     func landscapeURL(for item: MediaItem, width: Int = 1280) -> URL? {
         let item = displayItem(item)
-        guard let profile = profile(for: item) else { return nil }
+        guard let profile = profile(for: item), Self.hasLandscapeArt(profile) else { return nil }
         if item.type == "Episode" {
             guard let series = series(of: item) else { return nil }
             guard item.seriesThumbImageTag != nil
@@ -4249,12 +4269,19 @@ final class MediaLibrary {
         }
     }
 
+    /// Thumb art is Jellyfin's and Emby's. Silo has none, so its cards never
+    /// wait on a lookup that can only say no -- one that failed left the card
+    /// blank for the rest of the session.
+    private static func hasLandscapeArt(_ profile: MediaServerProfile) -> Bool {
+        profile.brand != .silo
+    }
+
     /// Nil while it isn't known yet whether the episode's show has landscape
     /// art, so a card can wait rather than show one picture and then another.
     func knowsLandscape(for episode: MediaItem) -> Bool {
         let episode = displayItem(episode)
         guard episode.type == "Episode", episode.seriesThumbImageTag == nil,
-              profile(for: episode) != nil,
+              let profile = profile(for: episode), Self.hasLandscapeArt(profile),
               let series = series(of: episode) else { return true }
         if series.imageTags?["Thumb"] != nil { return true }
         return seriesLandscapes[series.libraryKey] != nil
@@ -4263,7 +4290,7 @@ final class MediaLibrary {
     func resolveLandscape(for episode: MediaItem) async {
         let episode = displayItem(episode)
         guard episode.type == "Episode", episode.seriesThumbImageTag == nil,
-              profile(for: episode) != nil,
+              let profile = profile(for: episode), Self.hasLandscapeArt(profile),
               let series = series(of: episode) else { return }
         if series.imageTags?["Thumb"] != nil {
             seriesLandscapes[series.libraryKey] = true
