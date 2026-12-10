@@ -740,27 +740,26 @@ struct TVSportsBoardScreen: View {
         totalShelves: Int
     ) -> some View {
         VStack(alignment: .leading, spacing: 14) {
-            // Shelf header (omitted when cards draw their own per-card league headers)
-            if !shelf.showsPerCardLeagueHeader {
-                HStack(spacing: 12) {
-                    if let league = shelf.league {
-                        LeagueLogo(league: league, size: 36)
-                    } else if let symbol = shelf.symbol {
-                        Image(systemName: symbol)
-                            .font(.system(size: 24, weight: .bold))
-                            .foregroundStyle(.white)
-                    }
-                    Text(shelf.title)
-                        .font(.inter(30, .heavy))
+            // Shelf header. Live Now and My Teams keep it too, over cards that
+            // also name their own leagues.
+            HStack(spacing: 12) {
+                if let league = shelf.league {
+                    LeagueLogo(league: league, size: 36)
+                } else if let symbol = shelf.symbol {
+                    Image(systemName: symbol)
+                        .font(.system(size: 24, weight: .bold))
                         .foregroundStyle(.white)
-                        .lineLimit(1)
-                    Spacer()
                 }
-                .padding(.horizontal, Self.margin)
-                .shadow(color: .black.opacity(0.45), radius: 8, y: 2)
-                .id("header-\(shelf.id)")
-                .transition(.opacity.combined(with: .offset(y: shelfStepDown ? 18 : -18)))
+                Text(shelf.title)
+                    .font(.inter(30, .heavy))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                Spacer()
             }
+            .padding(.horizontal, Self.margin)
+            .shadow(color: .black.opacity(0.45), radius: 8, y: 2)
+            .id("header-\(shelf.id)")
+            .transition(.opacity.combined(with: .offset(y: shelfStepDown ? 18 : -18)))
 
             // Optional league selector pills inside "Other leagues · N"
             if !shelf.otherBuckets.isEmpty {
@@ -819,6 +818,9 @@ struct TVSportsBoardScreen: View {
                 }
                 .contentMargins(.horizontal, Self.margin, for: .scrollContent)
                 .scrollClipDisabled()
+                // Only as tall as its cards, so the row's title sits just
+                // above them rather than at the top of the spare height.
+                .fixedSize(horizontal: false, vertical: true)
                 .onChange(of: shelf.id) { _, id in
                     proxy.scrollTo(shelfColumns[id] ?? 0, anchor: .leading)
                 }
