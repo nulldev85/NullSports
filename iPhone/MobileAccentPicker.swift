@@ -12,6 +12,7 @@ struct MobileAccentPicker: View {
     @FocusState private var typingHex: Bool
     /// Colours of the viewer's own, kept to come back to, newest first.
     @AppStorage(LineupAccent.savedKey) private var savedRaw = ""
+    @AppStorage(LineupBackgroundTheme.storageKey) private var backgroundRaw = LineupBackgroundTheme.dynamic.rawValue
     let onChoose: (String) -> Void
 
     init(hex: String, onChoose: @escaping (String) -> Void) {
@@ -57,8 +58,18 @@ struct MobileAccentPicker: View {
                 .padding(.bottom, 32)
             }
             .scrollDismissesKeyboard(.interactively)
-            .background(LineupPresentationStyle.ground)
-            .navigationTitle("Accent Color")
+            .background {
+                let mode = LineupBackgroundTheme(rawValue: backgroundRaw) ?? .dynamic
+                Group {
+                    switch mode {
+                    case .black: Color.black
+                    case .tinted: accent.tintedGround
+                    case .dynamic: accent.dynamicGuideGround
+                    }
+                }
+                .ignoresSafeArea()
+            }
+            .navigationTitle("Custom Theme")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 LineupToolbarItem(placement: .cancellationAction) {
@@ -285,11 +296,26 @@ private struct AccentPreviewCard: View {
     var body: some View {
         let shape = LineupPanelStyle.shape
         VStack(alignment: .leading, spacing: 16) {
-            HStack(spacing: 10) {
-                Rectangle().fill(accent.color).frame(width: 3, height: 28)
+            HStack(spacing: 12) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .fill(accent.themeTileFill)
+                    Image("LineupBrandMark")
+                        .renderingMode(.template)
+                        .resizable()
+                        .scaledToFit()
+                        .foregroundStyle(accent.color)
+                        .frame(width: 26, height: 26)
+                }
+                .frame(width: 42, height: 42)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.8)
+                )
+
                 VStack(alignment: .leading, spacing: 1) {
                     Text("LINEUP").font(.inter(18, .heavy)).foregroundStyle(LineupPresentationStyle.text)
-                    Text("LIVE SPORTS").font(.inter(8, .bold)).tracking(2.2).foregroundStyle(LineupPresentationStyle.secondary)
+                    Text("CUSTOM THEME").font(.inter(8.5, .bold)).tracking(2.0).foregroundStyle(LineupPresentationStyle.secondary)
                 }
                 Spacer(minLength: 8)
                 Toggle("Example switch", isOn: .constant(true))
@@ -306,12 +332,13 @@ private struct AccentPreviewCard: View {
                     .font(.inter(12, .bold)).tracking(1.2)
                     .foregroundStyle(accent.onAccent)
                     .padding(.horizontal, 16).frame(height: 32)
-                    .background(accent.color, in: Capsule())
+                    .background(accent.themePillFill, in: Capsule())
             }
         }
         .padding(18)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(LineupPresentationStyle.card, in: shape)
+        .background(accent.tintedGround, in: shape)
+        .overlay(shape.strokeBorder(Color.white.opacity(0.12), lineWidth: 0.9))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Preview in \(accent.name)")
     }

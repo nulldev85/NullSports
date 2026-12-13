@@ -101,7 +101,7 @@ struct MobileThemeSettingsView: View {
                         HStack(spacing: 6) {
                             Image(systemName: "paintpalette")
                                 .font(.system(size: 12.5, weight: .semibold))
-                            Text(accent.isPreset ? "Custom color…" : "Custom color (#\(accent.hex))")
+                            Text(accent.isPreset ? "Custom Theme…" : "Custom Theme (#\(accent.hex))")
                                 .font(.inter(13, .semibold))
                         }
                         .foregroundStyle(Color.white.opacity(0.74))
@@ -139,6 +139,7 @@ struct MobileThemeSettingsView: View {
         .lineupSheet(isPresented: $showingCustomPicker) {
             MobileAccentPicker(hex: accentHex) { chosen in
                 accentHex = chosen
+                CloudSettingsSync.shared.localSettingsChanged()
                 if let idx = presets.firstIndex(where: { $0.hex == chosen }) {
                     selectedIndex = idx
                 }
