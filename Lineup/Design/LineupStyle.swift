@@ -1243,18 +1243,29 @@ struct SportsCardWash: View {
     let home: Color
     /// Below 1 for a game that's over, above it for a card under the remote.
     var strength: Double = 1
+    /// Single-color continuous wash (no dark center seam) for single-event cards
+    /// like UFC, F1, NASCAR, Tennis tournaments, and NFL RedZone.
+    var unified: Bool = false
 
     var body: some View {
         ZStack {
             Color(red: 0.035, green: 0.037, blue: 0.047)
-            LinearGradient(stops: [
-                .init(color: away.opacity(0.50 * strength), location: 0),
-                .init(color: away.opacity(0.16 * strength), location: 0.30),
-                .init(color: .clear, location: 0.50),
-                .init(color: home.opacity(0.16 * strength), location: 0.70),
-                .init(color: home.opacity(0.50 * strength), location: 1)
-            ], startPoint: .leading, endPoint: .trailing)
-            LinearGradient(colors: [.clear, .black.opacity(0.42)], startPoint: .center, endPoint: .bottom)
+            if unified {
+                LinearGradient(stops: [
+                    .init(color: away.opacity(0.46 * strength), location: 0),
+                    .init(color: away.opacity(0.32 * strength), location: 0.48),
+                    .init(color: away.opacity(0.48 * strength), location: 1)
+                ], startPoint: .leading, endPoint: .trailing)
+            } else {
+                LinearGradient(stops: [
+                    .init(color: away.opacity(0.50 * strength), location: 0),
+                    .init(color: away.opacity(0.16 * strength), location: 0.30),
+                    .init(color: .clear, location: 0.50),
+                    .init(color: home.opacity(0.16 * strength), location: 0.70),
+                    .init(color: home.opacity(0.50 * strength), location: 1)
+                ], startPoint: .leading, endPoint: .trailing)
+            }
+            LinearGradient(colors: [.clear, .black.opacity(0.36)], startPoint: .center, endPoint: .bottom)
         }
     }
 }

@@ -546,11 +546,18 @@ struct MobileFeaturedGameHero: View {
         .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 15)
         .background {
             ZStack {
-                SportsCardWash(away: awayColor, home: homeColor)
+                SportsCardWash(away: awayColor, home: homeColor, unified: game.isEvent)
                 // Ghosted corner watermark crests (strictly clipped inside Color.clear.overlay)
-                if !game.isEvent {
-                    Color.clear
-                        .overlay {
+                Color.clear
+                    .overlay {
+                        if game.isEvent {
+                            HStack {
+                                Spacer()
+                                MobileLeagueLogo(league: game.isNFLRedZone ? .nfl : game.league, size: 128)
+                                    .opacity(0.14)
+                                    .offset(x: 24, y: 4)
+                            }
+                        } else {
                             HStack {
                                 TeamBadge(url: game.awayLogo, fallback: "", size: 112, tight: true)
                                     .opacity(0.10)
@@ -561,8 +568,8 @@ struct MobileFeaturedGameHero: View {
                                     .offset(x: 24, y: -6)
                             }
                         }
-                        .allowsHitTesting(false)
-                }
+                    }
+                    .allowsHitTesting(false)
             }
             .clipShape(shape)
         }

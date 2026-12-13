@@ -1875,12 +1875,20 @@ private struct MobileMatchupRow: View, Equatable {
         .padding(.horizontal, 14).padding(.top, 11).padding(.bottom, 13)
         .background {
             ZStack {
-                SportsCardWash(away: awayColor, home: homeColor, strength: isFinal ? 0.55 : 1)
-                // Ghosted corner watermark crests reusing the exact cached 38pt crest
-                // scaled up so there is zero extra image decode during scrolling.
-                if !isEvent {
-                    Color.clear
-                        .overlay {
+                SportsCardWash(away: awayColor, home: homeColor, strength: isFinal ? 0.55 : 1, unified: isEvent)
+                // Ghosted watermark crests reusing cached sizes scaled up so
+                // scrolling stays smooth with zero extra image decodes.
+                Color.clear
+                    .overlay {
+                        if isEvent {
+                            HStack {
+                                Spacer()
+                                MobileLeagueLogo(league: game.isNFLRedZone ? .nfl : game.league, size: 46)
+                                    .scaleEffect(2.45)
+                                    .opacity(isFinal ? 0.08 : 0.14)
+                                    .offset(x: 18, y: 6)
+                            }
+                        } else {
                             HStack {
                                 TeamBadge(url: game.awayLogo, fallback: "", size: 38, tight: true)
                                     .scaleEffect(2.2)
@@ -1893,8 +1901,8 @@ private struct MobileMatchupRow: View, Equatable {
                                     .offset(x: 14, y: 6)
                             }
                         }
-                        .allowsHitTesting(false)
-                }
+                    }
+                    .allowsHitTesting(false)
             }
             .clipShape(shape)
         }
