@@ -165,6 +165,8 @@ struct PlaybackClockReader<Content: View>: View {
             let off = self.selectedSubtitleID == PlaybackSubtitleTrack.off.id
             let selected = self.subtitleTracks.first { $0.id == self.selectedSubtitleID }?.title
             let sidecars = self.nativeSiloPlayback?.sidecars ?? []
+            self.reopenPosition = nil
+            self.retryAt = nil
             self.discardOnlineSubtitles()
             self.chosenSubtitle = nil
             self.scrubSeeks.cancel()
@@ -509,6 +511,7 @@ struct PlaybackClockReader<Content: View>: View {
             if !asset.requiresServerSeek, !seekLanding.accepts(time, now: uptime()) { return }
             elapsed = time
             appliedInitialPosition = true
+            if playing && time > 0 { reopenPosition = nil }
             return
         }
         let length = backend.duration
@@ -800,6 +803,27 @@ struct PlaybackClockReader<Content: View>: View {
         // reconnecting a film used to start it over.
         if !isLive, reopenPosition == nil, elapsed > 0 {
             reopenPosition = max(0, elapsed - 2)
+        }
+        // Silo streams carry a short-lived JWT `?token=` and server session lease.
+        // Reopening the old `urls[0]` after a drop or token expiry loops 401/404
+        // forever; mint a fresh Silo session at the exact resume position instead.
+        if let nativeSiloPlayback {
+            let resumeAt = reopenPosition ?? max(0, elapsed - 2)
+            nativeSiloPlayback.finalPosition(resumeAt)
+            guard retries.nextDelay() != nil else {
+                log(reason + ". Gave up renewing Silo session after \(retries.attempts) tries")
+                error = "The Silo stream disconnected. Select Retry to reconnect."
+                loading = false
+                reconnecting = false
+                holdScreenAwake()
+                return
+            }
+            log(reason + (resumeAt <= 0 ? "" : " at " + PlaybackJournal.clock(resumeAt))
+                + ". Requesting fresh Silo session (try \(retries.attempts))")
+            retryAt = nil
+            reconnecting = true
+            nativeSiloPlayback.retry()
+            return
         }
         // A recording that stops is picked up from where it had got to --
         // or, having reached the present or the end of its programme, isn't.

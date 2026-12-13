@@ -248,12 +248,13 @@ final class SiloPlaybackSession {
             self.isReplanning = true
             let position = self.lastPosition, paused = self.lastPaused
             do {
-                // Retire the old lease before waiting, so a concurrent Close
-                // cannot send a second stop for it under a different stop ID.
+                // Retire the old lease best-effort before opening a fresh one.
+                // If the server already expired or dropped the old session (e.g.
+                // after a token rotation or timeout), do not let DELETE failure
+                // block minting a new playback session at `position`.
                 let old = self.asset; self.asset = nil
                 if let old {
-                    do { try await self.stopAsset(old, client: client, position: position, paused: paused) }
-                    catch { if !self.closed { self.asset = old }; throw error }
+                    try? await self.stopAsset(old, client: client, position: position, paused: paused)
                 }
                 guard !self.closed, self.retryAllowed?() != false else { return }
                 self.client = nil; self.sequence = 0; self.progressWriting = false
