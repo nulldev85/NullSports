@@ -198,7 +198,7 @@ struct MobilePlayerProGestureBackdrop: View {
                         onTap()
                     }
                     .gesture(
-                        DragGesture(minimumDistance: 14, coordinateSpace: .local)
+                        DragGesture(minimumDistance: 10, coordinateSpace: .local)
                             .onChanged { value in
                                 guard enabled, !MobileScreenLock.shared.isLocked, !speedBoostActive else { return }
                                 if dragMode == nil {
@@ -206,7 +206,7 @@ struct MobilePlayerProGestureBackdrop: View {
                                     // so center vertical dismiss & horizontal scrubbing stay untouched.
                                     let dx = abs(value.translation.width)
                                     let dy = abs(value.translation.height)
-                                    guard dy > dx * 1.35 else { return }
+                                    guard dy > dx * 1.3 else { return }
                                     let x = value.startLocation.x
                                     let width = max(geo.size.width, 1)
                                     if x <= width * 0.36 {
@@ -218,6 +218,7 @@ struct MobilePlayerProGestureBackdrop: View {
                                     } else {
                                         return
                                     }
+                                    MobileDismissSuspension.shared.isSuspended = true
                                     UIImpactFeedbackGenerator(style: .light).impactOccurred()
                                 }
 
@@ -234,12 +235,15 @@ struct MobilePlayerProGestureBackdrop: View {
                                 showHUD(mode)
                             }
                             .onEnded { _ in
+                                if dragMode != nil {
+                                    MobileDismissSuspension.shared.isSuspended = false
+                                }
                                 dragMode = nil
                                 scheduleHUDHide()
                             }
                     )
                     .simultaneousGesture(
-                        LongPressGesture(minimumDuration: 0.35, maximumDistance: 24)
+                        LongPressGesture(minimumDuration: 0.35, maximumDistance: 12)
                             .sequenced(before: DragGesture(minimumDistance: 0))
                             .onChanged { value in
                                 guard enabled, allowsSpeedBoost, !MobileScreenLock.shared.isLocked, dragMode == nil else { return }
@@ -296,6 +300,10 @@ struct MobilePlayerProGestureBackdrop: View {
         .ignoresSafeArea()
         .onDisappear {
             hudHideTask?.cancel()
+            if dragMode != nil {
+                dragMode = nil
+                MobileDismissSuspension.shared.isSuspended = false
+            }
             endSpeedBoostIfNeeded()
         }
     }

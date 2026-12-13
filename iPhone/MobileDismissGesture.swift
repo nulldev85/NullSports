@@ -23,19 +23,25 @@ struct MobileDismissGesture: ViewModifier {
     @GestureState private var drag: CGFloat = 0
     @State private var completing = false
     @State private var exitOffset: CGFloat = 0
-    /// How tall the dismissed content is, which is how far it travels to leave.
-    @State private var height: CGFloat = 0
+    /// How big the dismissed content is, so pull-to-dismiss stays in the center
+    /// band and never fights the left/right brightness & volume edge swipes.
+    @State private var containerSize: CGSize = .zero
     let enabled: Bool
     /// Called the moment the exit is committed, before anything moves, so a
     /// live picture can be stilled first.
     var onBeginExit: () -> Void = {}
     let onDismiss: () -> Void
 
+    private func isInCenterDismissBand(_ startX: CGFloat) -> Bool {
+        guard containerSize.width > 0 else { return true }
+        return startX > containerSize.width * 0.36 && startX < containerSize.width * 0.64
+    }
+
     func body(content: Content) -> some View {
         // A locked screen or an open scrollable popover/drawer can't be pulled closed.
         let enabled = self.enabled && !MobileScreenLock.shared.isLocked && !MobileDismissSuspension.shared.isSuspended
         return content
-            .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { height = $0 }
+            .onGeometryChange(for: CGSize.self, of: { $0.size }) { containerSize = $0 }
             .offset(y: reduceMotion ? 0 : (completing ? exitOffset : drag))
             .scaleEffect(reduceMotion ? 1 : 1 - min((completing ? exitOffset : drag) / 1800, 0.08))
             .opacity(reduceMotion ? 1 : 1 - min((completing ? exitOffset : drag) / 1200, 0.25))
@@ -43,11 +49,14 @@ struct MobileDismissGesture: ViewModifier {
             .simultaneousGesture(
                 DragGesture(minimumDistance: 18)
                     .updating($drag) { value, state, _ in
-                        guard enabled, value.translation.height > abs(value.translation.width) * 1.3 else { return }
+                        guard enabled,
+                              isInCenterDismissBand(value.startLocation.x),
+                              value.translation.height > abs(value.translation.width) * 1.3 else { return }
                         state = max(0, value.translation.height)
                     }
                     .onEnded { value in
                         guard enabled, !completing,
+                              isInCenterDismissBand(value.startLocation.x),
                               MobileDismissPolicy.shouldDismiss(x: value.translation.width, y: value.translation.height,
                                                                projectedY: value.predictedEndTranslation.height) else { return }
                         if reduceMotion { onDismiss(); return }
@@ -60,7 +69,7 @@ struct MobileDismissGesture: ViewModifier {
                         completing = true
                         DispatchQueue.main.async {
                             withAnimation(.easeOut(duration: 0.22)) {
-                                exitOffset = height > 0 ? height : 1000
+                                exitOffset = containerSize.height > 0 ? containerSize.height : 1000
                             } completion: {
                                 var transaction = Transaction()
                                 transaction.disablesAnimations = true
