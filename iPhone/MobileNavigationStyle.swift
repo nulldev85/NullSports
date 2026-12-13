@@ -97,12 +97,14 @@ struct MobileLineupNavigationBar: View {
     var liquidGlass = false
     let activate: (MobileNavigationTab) -> Void
     @AppStorage(MobileNavigationOrder.storageKey) private var savedOrder = MobileNavigationOrder.defaultValue
+    @AppStorage(LineupFontChoice.storageKey) private var fontChoiceRaw = LineupFontChoice.sfRounded.rawValue
     @ScaledMetric(relativeTo: .caption2) private var labelSize: CGFloat = 10
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var compactBloomSettled = false
 
     var body: some View {
         let needsGlassBloom = liquidGlass && compact && !reduceMotion && !compactBloomSettled
+        let activeFont = LineupFontChoice(rawValue: fontChoiceRaw) ?? .sfRounded
         HStack(spacing: 0) {
             ForEach(compact ? [.sports] : MobileNavigationOrder.tabs(in: savedOrder)) { tab in
                 let selected = selection == tab.rawValue
@@ -117,7 +119,7 @@ struct MobileLineupNavigationBar: View {
                             .foregroundStyle(!liquidGlass && (compact || selected) ? LineupStyle.highlight : (selected ? Color.white : LineupPresentationStyle.secondary))
                         if !compact {
                             Text(tab.title)
-                                .font(.inter(labelSize, .semibold))
+                                .font(activeFont.font(size: labelSize, weight: .semibold, digits: false))
                                 .lineLimit(1).minimumScaleFactor(0.75)
                                 .foregroundStyle(!liquidGlass && selected ? LineupStyle.highlight
                                     : (selected ? LineupPresentationStyle.text : LineupPresentationStyle.secondary))
@@ -312,7 +314,10 @@ final class MobileTabNavigation: ObservableObject {
         transaction.disablesAnimations = true
         withTransaction(transaction) {
             selection()
-            home?.reset?()
+            // Broadcast directly so every tab's `.mobileTabHome(...)` resets back to
+            // its root page once, even when SwiftUI's TabView hosting boundary drops
+            // the environment reference.
+            NotificationCenter.default.post(name: .lineupReturnToTabHome, object: tab.rawValue)
         }
         guard let tabs, let controllers = tabs.viewControllers, controllers.indices.contains(index) else { return }
         // Commit immediately; SwiftUI's binding update reconciles the same
@@ -571,6 +576,10 @@ extension View {
     func mobileTabHome(_ tab: MobileNavigationTab, reset: @escaping () -> Void) -> some View {
         background(MobileTabHomeRegistration(tab: tab, reset: reset)
             .frame(width: 0, height: 0).allowsHitTesting(false))
+        .onReceive(NotificationCenter.default.publisher(for: .lineupReturnToTabHome)) { note in
+            guard (note.object as? Int) == tab.rawValue else { return }
+            reset()
+        }
     }
     /// State the visibility on each destination too: its NavigationStack owns
     /// the toolbar preference, including after a push or return from a player.
@@ -817,16 +826,41 @@ final class MobileTabBarStyle {
             bar.standardAppearance = appearance
             bar.scrollEdgeAppearance = appearance
         } else if enabled {
-            bar.standardAppearance = nativeAppearance ?? UITabBarAppearance()
-            bar.scrollEdgeAppearance = nativeScrollEdgeAppearance
+            let appearance = nativeAppearance?.copy() as? UITabBarAppearance ?? UITabBarAppearance()
+            Self.applyTabFont(to: appearance)
+            bar.standardAppearance = appearance
+            if let scrollEdge = nativeScrollEdgeAppearance?.copy() as? UITabBarAppearance {
+                Self.applyTabFont(to: scrollEdge)
+                bar.scrollEdgeAppearance = scrollEdge
+            } else {
+                bar.scrollEdgeAppearance = appearance
+            }
         } else {
             let appearance = nativeAppearance?.copy() as? UITabBarAppearance ?? UITabBarAppearance()
             appearance.configureWithOpaqueBackground()
             appearance.backgroundColor = UIColor(LineupStyle.background)
+            Self.applyTabFont(to: appearance)
             bar.standardAppearance = appearance
             bar.scrollEdgeAppearance = appearance
         }
+        let tabFont = roundedUIFont(10, .semibold)
+        bar.items?.forEach {
+            $0.setTitleTextAttributes([.font: tabFont], for: .normal)
+            $0.setTitleTextAttributes([.font: tabFont], for: .selected)
+        }
         bar.setNeedsLayout()
+    }
+
+    private static func applyTabFont(to appearance: UITabBarAppearance) {
+        let tabFont = roundedUIFont(10, .semibold)
+        for layout in [appearance.stackedLayoutAppearance, appearance.inlineLayoutAppearance, appearance.compactInlineLayoutAppearance] {
+            var normal = layout.normal.titleTextAttributes
+            normal[.font] = tabFont
+            layout.normal.titleTextAttributes = normal
+            var selected = layout.selected.titleTextAttributes
+            selected[.font] = tabFont
+            layout.selected.titleTextAttributes = selected
+        }
     }
 }
 
@@ -844,4 +878,8 @@ enum MobileTopBand {
     static func clockCorner(_ width: CGFloat) -> CGFloat {
         max(170, width * 0.24)
     }
+}
+
+extension Notification.Name {
+    static let lineupReturnToTabHome = Notification.Name("lineup.returnToTabHome")
 }

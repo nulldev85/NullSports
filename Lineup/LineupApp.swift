@@ -30,27 +30,77 @@ struct LineupApp: App {
         #else
         // Apple's daily report on how the app ran, for Diagnostics.
         MobileDeviceReports.shared.start()
-        // Navigation titles are drawn by UIKit: set in the app's rounded face.
-        UINavigationBar.appearance().titleTextAttributes = [.font: roundedUIFont(17, .heavy)]
-        UINavigationBar.appearance().largeTitleTextAttributes = [.font: roundedUIFont(34, .heavy)]
-        // The rest of the text UIKit draws itself: the tab bar's names, the
-        // search field, segmented pickers and the toolbar's buttons.
-        UITabBarItem.appearance().setTitleTextAttributes([.font: roundedUIFont(10, .semibold)], for: .normal)
+        Self.applyUIKitFontAppearance()
+        #endif
+    }
+
+    #if os(iOS)
+    @MainActor
+    private static func applyUIKitFontAppearance() {
+        let navTitle = roundedUIFont(17, .heavy)
+        let navLargeTitle = roundedUIFont(34, .heavy)
+        let tabFont = roundedUIFont(10, .semibold)
+
+        UINavigationBar.appearance().titleTextAttributes = [.font: navTitle]
+        UINavigationBar.appearance().largeTitleTextAttributes = [.font: navLargeTitle]
+        UITabBarItem.appearance().setTitleTextAttributes([.font: tabFont], for: .normal)
+        UITabBarItem.appearance().setTitleTextAttributes([.font: tabFont], for: .selected)
         UISearchTextField.appearance().font = roundedUIFont(17, .regular)
         UISegmentedControl.appearance().setTitleTextAttributes([.font: roundedUIFont(13, .semibold)], for: .normal)
         UIBarButtonItem.appearance().setTitleTextAttributes([.font: roundedUIFont(17, .semibold)], for: .normal)
-        // The optional glass belongs to the bottom tab bar. Page headers keep
-        // the app's solid background when linked against the current SDK.
+
         let navigationAppearance = UINavigationBarAppearance()
         navigationAppearance.configureWithOpaqueBackground()
         navigationAppearance.backgroundColor = UIColor(LineupStyle.background)
-        navigationAppearance.titleTextAttributes = [.font: roundedUIFont(17, .heavy), .foregroundColor: UIColor.white]
-        navigationAppearance.largeTitleTextAttributes = [.font: roundedUIFont(34, .heavy), .foregroundColor: UIColor.white]
+        navigationAppearance.titleTextAttributes = [.font: navTitle, .foregroundColor: UIColor.white]
+        navigationAppearance.largeTitleTextAttributes = [.font: navLargeTitle, .foregroundColor: UIColor.white]
         UINavigationBar.appearance().standardAppearance = navigationAppearance
         UINavigationBar.appearance().scrollEdgeAppearance = navigationAppearance
         UINavigationBar.appearance().compactAppearance = navigationAppearance
-        #endif
+
+        // Push the new font live to any UINavigationBar and UITabBar already on screen
+        // (including Apple's Liquid Glass native tab bar) so switching fonts in Settings
+        // updates chrome immediately without restarting the app.
+        let windows = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap(\.windows)
+        for window in windows {
+            updateLiveChromeFonts(in: window, navAppearance: navigationAppearance, tabFont: tabFont)
+        }
     }
+
+    @MainActor
+    private static func updateLiveChromeFonts(in view: UIView, navAppearance: UINavigationBarAppearance, tabFont: UIFont) {
+        if let navBar = view as? UINavigationBar {
+            navBar.standardAppearance = navAppearance
+            navBar.scrollEdgeAppearance = navAppearance
+            navBar.compactAppearance = navAppearance
+            navBar.setNeedsLayout()
+        } else if let tabBar = view as? UITabBar {
+            if let items = tabBar.items {
+                for item in items {
+                    item.setTitleTextAttributes([.font: tabFont], for: .normal)
+                    item.setTitleTextAttributes([.font: tabFont], for: .selected)
+                }
+            }
+            let appearance = tabBar.standardAppearance.copy()
+            for layout in [appearance.stackedLayoutAppearance, appearance.inlineLayoutAppearance, appearance.compactInlineLayoutAppearance] {
+                var normal = layout.normal.titleTextAttributes
+                normal[.font] = tabFont
+                layout.normal.titleTextAttributes = normal
+                var selected = layout.selected.titleTextAttributes
+                selected[.font] = tabFont
+                layout.selected.titleTextAttributes = selected
+            }
+            tabBar.standardAppearance = appearance
+            tabBar.scrollEdgeAppearance = appearance
+            tabBar.setNeedsLayout()
+        }
+        for subview in view.subviews {
+            updateLiveChromeFonts(in: subview, navAppearance: navAppearance, tabFont: tabFont)
+        }
+    }
+    #endif
 
     var body: some Scene {
         WindowGroup {
@@ -81,6 +131,11 @@ struct LineupApp: App {
                 // -- form rows, field text, a progress view's label.
                 .environment(\.font, activeFontChoice.font(style: .body, weight: nil, digits: false))
                 .fontDesign(activeFontChoice.fontDesign)
+                #if os(iOS)
+                .onChange(of: fontChoiceRaw) { _, _ in
+                    Self.applyUIKitFontAppearance()
+                }
+                #endif
                 .preferredColorScheme(.dark)
                 // Settings sync as the app comes to the front and after every
                 // change made here. While it stays open, a look every ten

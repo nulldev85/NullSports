@@ -19,6 +19,7 @@ struct MobileLiveView: View {
     @State private var finalsExpanded = false
     /// Selected calendar day offset relative to today (-4 ... +6, where 0 is Today).
     @State private var selectedDayOffset = 0
+    @State private var homeRevision = 0
     private static let dayOffsets = Array(-4...6)
     @StateObject private var gameReplays = MobileGameReplayStore()
     @State private var selectedGameReplay: MobileGameReplaySelection?
@@ -741,6 +742,15 @@ struct MobileLiveView: View {
                 // decides whether this transition touches playback at all.
                 playback.handleScenePhase(active: phase == .active)
             }
+        }
+        .id(homeRevision)
+        .mobileTabHome(.sports) {
+            guard !fillsScreen else { return }
+            league = nil
+            soccerCompetition = nil
+            onlyFollowed = false
+            selectedDayOffset = 0
+            homeRevision &+= 1
         }
     }
 
