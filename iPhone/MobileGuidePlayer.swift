@@ -102,13 +102,15 @@ struct MobileGuidePlayer: View {
                 LineupAmbientGlow(frames: { await controller.captureFrame() },
                                   enabled: expanded && !controller.loading && controller.error == nil
                                     && !controller.pictureInPictureActive)
-                // A transparent tap-catching layer above the non-interactive
-                // video host. Using a normal tap gesture ensures buttons and
-                // controls stacked above it always win taps cleanly.
-                Color.black.opacity(0.001)
-                    .contentShape(Rectangle())
-                    .onTapGesture { toggleControls() }
-                    .accessibilityLabel("Video. Tap to show playback controls")
+                // Interactive video backdrop: tap for controls, plus left/right
+                // vertical edge swipes for brightness & volume when fullscreen.
+                MobilePlayerProGestureBackdrop(
+                    brightnessController: brightnessController,
+                    volumeController: volumeController,
+                    enabled: expanded && !editingTopRightSlider && !editingTimeline && activeDrawerTab == nil && !hasOpenPopover,
+                    allowsSpeedBoost: false,
+                    onTap: { toggleControls() }
+                )
                 if let error = controller.error {
                     VStack(spacing: 8) {
                         Text(error).font(.inter(.caption)).multilineTextAlignment(.center)

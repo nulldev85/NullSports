@@ -20,6 +20,8 @@ struct MobileGamePreview: View {
     @State private var findingChannels = true
     @State private var awayForm: [TeamPageGame.Outcome]?
     @State private var homeForm: [TeamPageGame.Outcome]?
+    @AppStorage(SportsSpoilerSettings.hideAllKey) private var hideAllSpoilers = false
+    @AppStorage(SportsSpoilerSettings.teamsKey) private var spoilerTeamsRaw = ""
 
     /// The widest the page's column grows.
     static let columnWidth: CGFloat = 620
@@ -34,13 +36,19 @@ struct MobileGamePreview: View {
     }
     private var homeColor: Color { MobileTeamColor.readable(current.homeColor) ?? awayColor }
 
+    private var hidesScore: Bool {
+        SportsSpoilerSettings.hidesScore(for: current, hideAll: hideAllSpoilers, teamRaw: spoilerTeamsRaw)
+    }
+
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 28) {
+            VStack(alignment: .leading, spacing: 24) {
                 header
-                details
+                detailsCard
+                if current.isUpcoming {
+                    remindButton
+                }
                 whereToWatch
-                remindButton
                 if !current.isEvent { form }
             }
             // A column as wide as a phone's, centred: on the unfolded Duo or
@@ -55,13 +63,38 @@ struct MobileGamePreview: View {
         .background {
             ZStack(alignment: .top) {
                 LineupPresentationStyle.ground
-                // The teams' colours, as a game's card carries them, fading
-                // into the page.
-                LinearGradient(colors: [awayColor.opacity(0.3), homeColor.opacity(0.3)],
-                               startPoint: .leading, endPoint: .trailing)
-                    .frame(height: 460)
-                    .mask(LinearGradient(colors: [.black, .black.opacity(0.6), .clear],
-                                         startPoint: .top, endPoint: .bottom))
+                // Rich dual team-color gradient wash + ghosted team watermark crests
+                // bleeding off the left and right edges, matching the remodeled tvOS screen.
+                ZStack {
+                    LinearGradient(
+                        colors: [
+                            awayColor.opacity(0.72),
+                            awayColor.opacity(0.42),
+                            homeColor.opacity(0.52),
+                            homeColor.opacity(0.76)
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                    if !current.isEvent {
+                        HStack {
+                            TeamBadge(url: current.awayLogo, fallback: "", size: 84, tight: true)
+                                .scaleEffect(2.4)
+                                .opacity(0.11)
+                                .offset(x: -24, y: -12)
+                            Spacer()
+                            TeamBadge(url: current.homeLogo, fallback: "", size: 84, tight: true)
+                                .scaleEffect(2.4)
+                                .opacity(0.11)
+                                .offset(x: 24, y: -12)
+                        }
+                        .clipped()
+                        .allowsHitTesting(false)
+                    }
+                }
+                .frame(height: 460)
+                .mask(LinearGradient(colors: [.black, .black.opacity(0.78), .black.opacity(0.25), .clear],
+                                     startPoint: .top, endPoint: .bottom))
             }
             .ignoresSafeArea()
         }
@@ -85,61 +118,109 @@ struct MobileGamePreview: View {
     // MARK: Header
 
     private var header: some View {
-        VStack(spacing: 18) {
-            // The league's own mark, or a soccer competition's, where its
-            // name used to be.
-            SportsMark(league: current.isNFLRedZone ? .nfl : current.league,
-                       competition: current.league == .soccer ? current.competition : nil, size: 46)
-                .frame(maxWidth: .infinity)
-                .accessibilityLabel(competitionName)
+        VStack(spacing: 20) {
+            HStack(spacing: 8) {
+                SportsMark(league: current.isNFLRedZone ? .nfl : current.league,
+                           competition: current.league == .soccer ? current.competition : nil, size: 22)
+                Text(competitionName)
+                    .font(.inter(13.5, .heavy))
+                    .foregroundStyle(.white.opacity(0.94))
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 14).padding(.vertical, 7)
+            .background(.ultraThinMaterial, in: Capsule())
+            .overlay(Capsule().strokeBorder(Color.white.opacity(0.16), lineWidth: 0.9))
+            .accessibilityLabel(competitionName)
+
             if current.isEvent {
                 VStack(spacing: 10) {
+                    LeagueLogo(league: current.isNFLRedZone ? .nfl : current.league, size: 68)
                     Text(current.matchupLine).font(.inter(26, .heavy)).multilineTextAlignment(.center)
-                    startTime
+                    centerStage
                 }
                 .frame(maxWidth: .infinity)
             } else {
                 HStack(alignment: .top, spacing: 8) {
                     side(name: current.awayTeam, logo: current.awayLogo, abbreviation: current.awayAbbreviation,
-                         rank: current.awayRank, record: current.awayRecord)
-                    startTime.padding(.top, 14)
+                         rank: current.awayRank, record: current.awayRecord, tint: awayColor)
+                    centerStage.padding(.top, 14)
                     side(name: current.homeTeam, logo: current.homeLogo, abbreviation: current.homeAbbreviation,
-                         rank: current.homeRank, record: current.homeRecord)
+                         rank: current.homeRank, record: current.homeRecord, tint: homeColor)
                 }
             }
         }
-        .padding(.horizontal, 16).padding(.top, 62)
+        .padding(.horizontal, 16).padding(.top, 58)
     }
 
     private var competitionName: String {
         current.competition?.name ?? current.league.fullName
     }
 
-    private func side(name: String, logo: String, abbreviation: String, rank: Int?, record: String?) -> some View {
+    private func side(name: String, logo: String, abbreviation: String, rank: Int?, record: String?, tint: Color) -> some View {
         VStack(spacing: 10) {
-            TeamBadge(url: logo, fallback: abbreviation, size: 72)
+            ZStack {
+                Circle()
+                    .fill(RadialGradient(colors: [tint.opacity(0.38), .clear], center: .center, startRadius: 6, endRadius: 46))
+                    .frame(width: 92, height: 92)
+                TeamBadge(url: logo, fallback: abbreviation, size: 84, tight: true)
+                    .shadow(color: .black.opacity(0.32), radius: 10, y: 4)
+            }
             VStack(spacing: 3) {
                 HStack(alignment: .firstTextBaseline, spacing: 4) {
                     if let rank, rank <= 25 {
-                        Text("\(rank)").font(.inter(12, .bold)).foregroundStyle(LineupPresentationStyle.secondary)
+                        Text("#\(rank)").font(.inter(12, .heavy)).foregroundStyle(Color.white.opacity(0.76))
                     }
-                    Text(name).font(.inter(16, .bold)).lineLimit(2).multilineTextAlignment(.center)
-                        .minimumScaleFactor(0.85)
+                    Text(name).font(.inter(16.5, .heavy)).lineLimit(2).multilineTextAlignment(.center)
+                        .minimumScaleFactor(0.82)
+                        .shadow(color: .black.opacity(0.40), radius: 6, y: 1)
                 }
                 if let record, !record.isEmpty {
-                    Text(record).font(.inter(13, .semibold)).foregroundStyle(LineupPresentationStyle.secondary)
+                    Text(record).font(.interDigits(12.5, .semibold)).foregroundStyle(Color.white.opacity(0.70))
                 }
             }
         }
         .frame(maxWidth: .infinity)
     }
 
-    private var startTime: some View {
-        VStack(spacing: 4) {
-            Text(current.start.formatted(date: .omitted, time: .shortened))
-                .font(.interDigits(30, .heavy)).lineLimit(1).minimumScaleFactor(0.6)
-            Text(Self.day(of: current.start))
-                .font(.inter(13, .semibold)).foregroundStyle(LineupPresentationStyle.secondary)
+    @ViewBuilder
+    private var centerStage: some View {
+        let showsScore = (current.isLive || current.state == "post") && !hidesScore
+        VStack(spacing: 6) {
+            if showsScore {
+                HStack(spacing: 8) {
+                    Text(current.awayScore.isEmpty ? "0" : current.awayScore)
+                        .font(.interDigits(36, .black))
+                    Text("–")
+                        .font(.inter(22, .bold))
+                        .foregroundStyle(Color.white.opacity(0.60))
+                    Text(current.homeScore.isEmpty ? "0" : current.homeScore)
+                        .font(.interDigits(36, .black))
+                }
+                .shadow(color: .black.opacity(0.36), radius: 8, y: 2)
+
+                if current.isLive {
+                    HStack(spacing: 5) {
+                        Circle().fill(LineupStyle.liveDot).frame(width: 6, height: 6)
+                        Text(current.status.isEmpty ? "Live" : current.status)
+                            .font(.inter(12, .heavy))
+                    }
+                    .padding(.horizontal, 10).padding(.vertical, 4)
+                    .background(Color.black.opacity(0.42), in: Capsule())
+                } else {
+                    Text(current.status.isEmpty || current.status.lowercased() == "final" ? "Full time" : current.status)
+                        .font(.inter(12, .bold))
+                        .foregroundStyle(Color.white.opacity(0.90))
+                        .padding(.horizontal, 10).padding(.vertical, 4)
+                        .background(Color.black.opacity(0.36), in: Capsule())
+                }
+            } else {
+                Text(current.start.formatted(date: .omitted, time: .shortened))
+                    .font(.interDigits(34, .black)).lineLimit(1).minimumScaleFactor(0.65)
+                    .shadow(color: .black.opacity(0.36), radius: 8, y: 2)
+                Text(Self.day(of: current.start))
+                    .font(.inter(13, .bold))
+                    .foregroundStyle(Color.white.opacity(0.82))
+            }
         }
         .fixedSize(horizontal: true, vertical: false)
     }
@@ -157,14 +238,18 @@ struct MobileGamePreview: View {
 
     // MARK: Details
 
-    private var details: some View {
-        VStack(alignment: .leading, spacing: 12) {
+    private var detailsCard: some View {
+        VStack(alignment: .leading, spacing: 11) {
             detail("calendar", current.start.formatted(.dateTime.weekday(.wide).month(.wide).day())
                     + " · " + current.start.formatted(date: .omitted, time: .shortened))
             if let venue = place { detail("mappin.and.ellipse", venue) }
             if !current.broadcast.isEmpty { detail("tv", current.broadcast) }
         }
-        .padding(.horizontal, 20)
+        .padding(.horizontal, 16).padding(.vertical, 14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Color.white.opacity(0.11), lineWidth: 0.9))
+        .padding(.horizontal, 16)
     }
 
     /// The venue, and its city when the feed gives one.

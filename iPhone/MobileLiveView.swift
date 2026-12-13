@@ -17,6 +17,9 @@ struct MobileLiveView: View {
     @State private var soccerCompetition: String?
     @State private var onlyFollowed = false
     @State private var finalsExpanded = false
+    /// Selected calendar day offset relative to today (-4 ... +6, where 0 is Today).
+    @State private var selectedDayOffset = 0
+    private static let dayOffsets = Array(-4...6)
     @StateObject private var gameReplays = MobileGameReplayStore()
     @State private var selectedGameReplay: MobileGameReplaySelection?
     @State private var catchUpChannel: MobileSportsCatchUpChannel?
@@ -102,16 +105,62 @@ struct MobileLiveView: View {
         let final: [SportsGame]
     }
 
+    private var selectedDate: Date {
+        let today = Calendar.current.startOfDay(for: Date())
+        return Calendar.current.date(byAdding: .day, value: selectedDayOffset, to: today) ?? today
+    }
+
+    private func date(for offset: Int) -> Date {
+        let today = Calendar.current.startOfDay(for: Date())
+        return Calendar.current.date(byAdding: .day, value: offset, to: today) ?? today
+    }
+
+    private func dayLabel(for offset: Int, date: Date) -> String {
+        switch offset {
+        case -1: "Yesterday"
+        case 0: "Today"
+        case 1: "Tomorrow"
+        default: date.formatted(.dateTime.weekday(.abbreviated).day())
+        }
+    }
+
     private func slate() -> Slate {
         let hidden = league == nil ? hiddenLeagues : []
         let hiddenComps = soccerCompetition == nil ? hiddenCompetitions : []
+        let calendar = Calendar.current
+
+        // When browsing a specific past or future day, read directly from the
+        // cached on-demand day slate in `SportsLibrary`.
+        if selectedDayOffset != 0 {
+            let dayPool = library.games(forDay: selectedDate, hiddenLeagues: hidden).map(gameStats.shield).filter {
+                (league == nil || $0.league == league)
+                    && !($0.league == .soccer && $0.competition.map { hiddenComps.contains($0.id) } == true)
+                    && (!onlyFollowed || library.isFollowing($0))
+                    && (league != .soccer || soccerCompetition == nil || $0.competition?.id == soccerCompetition)
+            }
+            var byDay: [Date: [SportsGame]] = [:]
+            var live: [SportsGame] = []
+            var finals: [SportsGame] = []
+            for game in dayPool {
+                if game.isLive { live.append(game) }
+                else if game.isUpcoming {
+                    byDay[calendar.startOfDay(for: game.start), default: []].append(game)
+                } else if game.state == "post" {
+                    finals.append(game)
+                }
+            }
+            let active = live + byDay.values.flatMap { $0 }
+            return Slate(all: active, mine: [], live: live,
+                         days: byDay.keys.sorted().map { ($0, (byDay[$0] ?? []).sorted { $0.start < $1.start }) },
+                         final: finals.sorted { $0.start > $1.start })
+        }
+
         let all = library.games(for: league).map(gameStats.shield).filter {
             !hidden.contains($0.league)
                 && !($0.league == .soccer && $0.competition.map { hiddenComps.contains($0.id) } == true)
                 && (!onlyFollowed || library.isFollowing($0))
                 && (league != .soccer || soccerCompetition == nil || $0.competition?.id == soccerCompetition)
         }
-        let calendar = Calendar.current
         let now = Date()
         var byDay: [Date: [SportsGame]] = [:]
         var live: [SportsGame] = []
@@ -185,11 +234,12 @@ struct MobileLiveView: View {
     /// The picture has the screen to itself, or its top half.
     private var immersive: Bool { fillsScreen || splitsScreen }
 
-    /// The masthead and the league strip, at fixed heights so the preview
+    /// The masthead, league strip, and day bar at fixed heights so the preview
     /// knows where to sit below them.
     private static let mastheadHeight: CGFloat = 62
     private static let leagueStripHeight: CGFloat = 48
-    private static var headerHeight: CGFloat { mastheadHeight + leagueStripHeight }
+    private static let dayStripHeight: CGFloat = 40
+    private static var headerHeight: CGFloat { mastheadHeight + leagueStripHeight + dayStripHeight }
     /// The margin the preview and the score bar under it keep from the edges.
     private static let inset: CGFloat = LineupPanelStyle.margin
 
@@ -246,6 +296,7 @@ struct MobileLiveView: View {
                                 masthead(slate)
                                     .padding(.trailing, topBand ? MobileTopBand.clockCorner(screenWidth) : 0)
                                 leagueBar
+                                dayBar
                             }
                             if previewStream != nil && !pickingMultiviewSecond {
                                 Color.clear.frame(height: splitsScreen ? splitHeight
@@ -838,6 +889,66 @@ struct MobileLiveView: View {
         .sensoryFeedback(.selection, trigger: onlyFollowed)
     }
 
+    /// Horizontal multi-day schedule strip (-4 ... +6 days) reusing `SportsLibrary`'s
+    /// on-demand day cache so switching between Yesterday, Today, Tomorrow, and future
+    /// dates stays instant without hammering ESPN.
+    private var dayBar: some View {
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 7) {
+                    ForEach(Self.dayOffsets, id: \.self) { offset in
+                        let day = date(for: offset)
+                        let selected = selectedDayOffset == offset
+                        let hasDot = library.hasKnownGames(forDay: day, hiddenLeagues: hiddenLeagues)
+                        Button {
+                            withAnimation(.easeOut(duration: 0.18)) {
+                                selectedDayOffset = offset
+                            }
+                            library.loadGamesIfNeeded(forDay: day)
+                        } label: {
+                            HStack(spacing: 5) {
+                                Text(dayLabel(for: offset, date: day))
+                                    .font(.inter(12, selected ? .heavy : .semibold))
+                                    .foregroundStyle(selected ? LineupStyle.onHighlight : Color.white.opacity(0.84))
+                                    .lineLimit(1)
+                                if hasDot && !selected {
+                                    Circle()
+                                        .fill(LineupStyle.highlight)
+                                        .frame(width: 5, height: 5)
+                                }
+                            }
+                            .padding(.horizontal, 12)
+                            .frame(height: 30)
+                            .background(
+                                selected ? LineupStyle.highlight : Color.white.opacity(0.075),
+                                in: Capsule()
+                            )
+                            .overlay(
+                                Capsule().strokeBorder(
+                                    selected ? Color.white.opacity(0.22) : Color.white.opacity(0.11),
+                                    lineWidth: 0.8
+                                )
+                            )
+                        }
+                        .buttonStyle(MobileCardButtonStyle())
+                        .id(offset)
+                    }
+                }
+                .padding(.horizontal, Self.inset)
+            }
+            .onAppear {
+                proxy.scrollTo(selectedDayOffset, anchor: .center)
+            }
+            .onChange(of: selectedDayOffset) { _, newOffset in
+                withAnimation(.easeOut(duration: 0.22)) {
+                    proxy.scrollTo(newOffset, anchor: .center)
+                }
+            }
+        }
+        .frame(height: Self.dayStripHeight)
+        .sensoryFeedback(.selection, trigger: selectedDayOffset)
+    }
+
     private func sportRailPill(
         title: String,
         symbol: String?,
@@ -1014,7 +1125,16 @@ struct MobileLiveView: View {
                                detail: day.formatted(.dateTime.month(.abbreviated).day()),
                                games: dayGames)
                 }
-                if slate.all.isEmpty && slate.final.isEmpty && onlyFollowed && !library.isScheduleLoading {
+                if selectedDayOffset != 0 && library.isLoadingDay(selectedDate) && slate.all.isEmpty && slate.final.isEmpty {
+                    VStack(spacing: 12) {
+                        ProgressView().tint(.white)
+                        Text("Loading \(dayLabel(for: selectedDayOffset, date: selectedDate))…")
+                            .font(.inter(14, .semibold))
+                            .foregroundStyle(LineupStyle.secondary)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 56)
+                } else if slate.all.isEmpty && slate.final.isEmpty && onlyFollowed && !library.isScheduleLoading {
                     LineupUnavailableView("Nothing for your teams",
                         systemImage: "star",
                         description: Text("None of the teams you follow are playing in this range. Tap My Teams again to see everything."))
@@ -1023,7 +1143,9 @@ struct MobileLiveView: View {
                     LineupUnavailableView(
                         library.scheduleAvailable(for: league) ? "No games scheduled" : "Schedule unavailable",
                         systemImage: "sportscourt",
-                        description: Text("Pull down to refresh, or find your channels in Guide."))
+                        description: Text(selectedDayOffset == 0
+                            ? "Pull down to refresh, or find your channels in Guide."
+                            : "Try another day in the bar above, or switch back to Today."))
                         .padding(.top, 40)
                 }
                 if !slate.final.isEmpty {

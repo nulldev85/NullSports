@@ -90,6 +90,10 @@ struct MobilePlayerView: View {
     @State private var pictureStartedAt: Date?
     /// An episode without a rating of its own takes its show's.
     @State private var showRating: String?
+    @StateObject private var sleepTimer = MobilePlayerSleepTimer()
+    @StateObject private var brightnessController = MobileScreenBrightnessController()
+    @StateObject private var volumeController = MobileSystemVolumeController()
+    @State private var speedBeforeBoost: Double = 1.0
     @Environment(MediaLibrary.self) private var media: MediaLibrary?
 
     var body: some View {
@@ -99,14 +103,23 @@ struct MobilePlayerView: View {
             LineupAmbientGlow(frames: { await controller.captureFrame() },
                               enabled: !controller.loading && controller.error == nil
                                 && !controller.pictureInPictureActive)
-            // A transparent tap-catching layer above the non-interactive video
-            // host. Using a normal tap gesture (instead of highPriorityGesture)
-            // ensures buttons and overlays stacked above it always win taps.
-            Color.black.opacity(0.001)
-                .ignoresSafeArea()
-                .contentShape(Rectangle())
-                .onTapGesture { handleBackdropTap() }
-                .accessibilityLabel("Video. Tap to show playback controls")
+            // Interactive video backdrop: tap for controls, left/right vertical
+            // edge swipes for brightness & volume, and hold-to-2x speed on VOD.
+            MobilePlayerProGestureBackdrop(
+                brightnessController: brightnessController,
+                volumeController: volumeController,
+                enabled: !isScrubbing && !playbackOptionsOpen && !discoveryOpen,
+                allowsSpeedBoost: !isLive && controller.error == nil && !controller.loading,
+                onTap: { handleBackdropTap() },
+                onSpeedBoostChanged: { active in
+                    if active {
+                        speedBeforeBoost = controller.playbackSpeed
+                        controller.setPlaybackSpeed(2.0)
+                    } else {
+                        controller.setPlaybackSpeed(speedBeforeBoost)
+                    }
+                }
+            )
             if let error = controller.error {
                 VStack(spacing: 16) {
                     Text(error).multilineTextAlignment(.center)
@@ -225,6 +238,19 @@ struct MobilePlayerView: View {
                     .transition(.opacity)
                 }
             }
+            if sleepTimer.didExpireNotice {
+                VStack {
+                    Spacer()
+                    Label("Sleep timer paused playback", systemImage: "moon.zzz.fill")
+                        .font(.inter(.subheadline, .semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 16).padding(.vertical, 10)
+                        .lineupPlayerPanelGlass(Capsule())
+                        .padding(.bottom, 44)
+                }
+                .transition(.opacity)
+                .allowsHitTesting(false)
+            }
             playbackOptionsOverlay
             discoveryOverlay
         }
@@ -232,7 +258,10 @@ struct MobilePlayerView: View {
         .overlay {
             if MobileScreenLock.shared.isLocked { MobileScreenLockOverlay() }
         }
-        .onDisappear { MobileScreenLock.shared.endPlayerSession() }
+        .onDisappear {
+            sleepTimer.cancel()
+            MobileScreenLock.shared.endPlayerSession()
+        }
         .task(id: urls) {
             segments = nil
             nextEpisodeDeclined = false
@@ -296,7 +325,11 @@ struct MobilePlayerView: View {
             guard finished else { return }
             reportProgress(force: true)
             onReachedEnd?()
-            if autoPlayNext { nextEpisode?.play() }
+            if sleepTimer.preset == .endOfVideo {
+                sleepTimer.cancel()
+            } else if autoPlayNext {
+                nextEpisode?.play()
+            }
             exit()
         }
         // Backgrounding is no longer a stop. MobileBackgroundPolicy decides
@@ -619,6 +652,14 @@ struct MobilePlayerView: View {
                             MobileScreenLock.shared.toggleLandscape()
                         }
                         control("lock", label: "Lock screen") { lockScreen() }
+                        MobilePlayerSleepTimerButton(
+                            timer: sleepTimer,
+                            allowsEndOfVideo: !isLive,
+                            onInteract: { showControls() },
+                            onExpire: {
+                                if controller.isPlaying { controller.toggle() }
+                            }
+                        )
                         if controller.canOfferPictureInPicture {
                             control("pip.enter", label: "Picture in Picture") {
                                 showControls()
