@@ -83,22 +83,13 @@ private struct MobileLibraryGround: ViewModifier {
     }
 }
 
-/// The colour across a whole page, deepening down the lower half of the
-/// screen rather than one flat fill.
+/// Clean unified theme background canvas for Library pages without radial or
+/// bottom accent gradients.
 private struct MobileLibraryPageGround: View {
     let tint: MobileLibraryTint?
-    @AppStorage(LineupBackgroundTheme.storageKey) private var backgroundRaw = LineupBackgroundTheme.dynamic.rawValue
 
     var body: some View {
-        let mode = LineupBackgroundTheme(rawValue: backgroundRaw) ?? .dynamic
         MobileLibraryTintFill(tint: tint)
-            .overlay {
-                LinearGradient(stops: [.init(color: .clear, location: 0.5),
-                                       .init(color: .black.opacity(mode == .tinted ? 0.22 : 0.3), location: 1)],
-                               startPoint: .top, endPoint: .bottom)
-                    // Black is already pure black; plain dynamic ground is dark enough already.
-                    .opacity(mode == .black || (mode == .dynamic && tint?.shown == nil) ? 0 : 1)
-            }
     }
 }
 

@@ -26,19 +26,21 @@ struct LineupAccent: Identifiable, Equatable, Sendable {
     static func joined(_ list: [String]) -> String { list.joined(separator: ",") }
     static let red = LineupAccent(name: "Red", hex: "FF3347")
 
-    /// Ten around the wheel, spaced through the hues so each sits where its
-    /// colour is on the ring.
+    /// Twelve curated app themes (Lineup's signature Red plus Gold, Silver,
+    /// White, Brown, Fuchsia, Green, Indigo, Lime, Orange, Purple, and Teal).
     static let presets: [LineupAccent] = [
         .red,
-        LineupAccent(name: "Orange", hex: "FF7A1A"),
-        LineupAccent(name: "Gold", hex: "FFC21A"),
-        LineupAccent(name: "Lime", hex: "9BE22D"),
-        LineupAccent(name: "Green", hex: "2FD27A"),
-        LineupAccent(name: "Teal", hex: "18C9C1"),
-        LineupAccent(name: "Sky", hex: "2FA8FF"),
-        LineupAccent(name: "Blue", hex: "4D6BFF"),
-        LineupAccent(name: "Violet", hex: "9B5CFF"),
-        LineupAccent(name: "Pink", hex: "FF4FA3")
+        LineupAccent(name: "Gold", hex: "D9A621"),
+        LineupAccent(name: "Silver", hex: "A9B2BC"),
+        LineupAccent(name: "White", hex: "FFFFFF"),
+        LineupAccent(name: "Brown", hex: "8F5829"),
+        LineupAccent(name: "Fuchsia", hex: "D6268F"),
+        LineupAccent(name: "Green", hex: "1E9E56"),
+        LineupAccent(name: "Indigo", hex: "3B5CE6"),
+        LineupAccent(name: "Lime", hex: "73C71E"),
+        LineupAccent(name: "Orange", hex: "E86C17"),
+        LineupAccent(name: "Purple", hex: "7E3BE8"),
+        LineupAccent(name: "Teal", hex: "18A899")
     ]
 
     /// The accent stored on this device, Red until one is chosen.
@@ -112,35 +114,56 @@ struct LineupAccent: Identifiable, Equatable, Sendable {
         return String(format: "%02X%02X%02X", byte(red), byte(green), byte(blue))
     }
 
-    /// Deep, rich accent-tinted page canvas matching the reference Red theme
-    /// luminance/saturation across every accent hue.
+    /// True for achromatic themes like White and Silver where forcing chromatic
+    /// saturation would tint them red.
+    var isNeutral: Bool { hsb.saturation < 0.08 }
+
+    /// Deep, rich accent-tinted page canvas matching across every theme.
     var tintedGround: Color {
-        Color(hue: hsb.hue, saturation: min(0.74, max(0.50, hsb.saturation * 0.80)), brightness: 0.22)
+        if isNeutral {
+            return Color(hue: hsb.hue, saturation: hsb.saturation * 0.45, brightness: hsb.brightness > 0.9 ? 0.22 : 0.19)
+        }
+        return Color(hue: hsb.hue, saturation: min(0.74, max(0.50, hsb.saturation * 0.80)), brightness: 0.22)
     }
 
-    /// Soft ambient charcoal-tinted ground used by TV Guide in Dynamic mode.
+    /// Soft ambient charcoal-tinted ground used in Dynamic mode.
     var dynamicGuideGround: Color {
-        Color(hue: hsb.hue, saturation: 0.16, brightness: 0.19)
+        if isNeutral {
+            return Color(hue: hsb.hue, saturation: hsb.saturation * 0.30, brightness: 0.17)
+        }
+        return Color(hue: hsb.hue, saturation: 0.16, brightness: 0.19)
     }
 
     /// Center glow on the Theme preview screen.
     var themeGlowCenter: Color {
-        Color(hue: hsb.hue, saturation: min(0.78, max(0.54, hsb.saturation * 0.84)), brightness: 0.34)
+        if isNeutral {
+            return Color(hue: hsb.hue, saturation: hsb.saturation * 0.35, brightness: hsb.brightness > 0.9 ? 0.32 : 0.27)
+        }
+        return Color(hue: hsb.hue, saturation: min(0.78, max(0.54, hsb.saturation * 0.84)), brightness: 0.34)
     }
 
     /// Outer edge tone on the Theme preview screen.
     var themeGlowEdge: Color {
-        Color(hue: hsb.hue, saturation: min(0.72, max(0.48, hsb.saturation * 0.78)), brightness: 0.14)
+        if isNeutral {
+            return Color(hue: hsb.hue, saturation: hsb.saturation * 0.25, brightness: 0.14)
+        }
+        return Color(hue: hsb.hue, saturation: min(0.72, max(0.48, hsb.saturation * 0.78)), brightness: 0.14)
     }
 
     /// Squircle icon tile backdrop on the Theme preview screen.
     var themeTileFill: Color {
-        Color(hue: hsb.hue, saturation: min(0.74, max(0.50, hsb.saturation * 0.80)), brightness: 0.25)
+        if isNeutral {
+            return Color(hue: hsb.hue, saturation: hsb.saturation * 0.35, brightness: hsb.brightness > 0.9 ? 0.28 : 0.24)
+        }
+        return Color(hue: hsb.hue, saturation: min(0.74, max(0.50, hsb.saturation * 0.80)), brightness: 0.25)
     }
 
     /// Active segment pill color on the Theme screen's Background selector.
     var themePillFill: Color {
-        Color(hue: hsb.hue, saturation: min(0.86, max(0.60, hsb.saturation * 0.92)), brightness: 0.68)
+        if isNeutral {
+            return color
+        }
+        return Color(hue: hsb.hue, saturation: min(0.86, max(0.60, hsb.saturation * 0.92)), brightness: 0.68)
     }
 }
 

@@ -150,35 +150,11 @@ struct MobileThemeSettingsView: View {
     private func themeBackdrop(accent: LineupAccent) -> some View {
         switch backgroundMode {
         case .black:
-            ZStack {
-                Color.black
-                RadialGradient(
-                    colors: [accent.color.opacity(0.22), .clear],
-                    center: UnitPoint(x: 0.5, y: 0.36),
-                    startRadius: 10,
-                    endRadius: 290
-                )
-            }
+            Color.black
         case .tinted:
-            ZStack {
-                accent.themeGlowEdge
-                RadialGradient(
-                    colors: [accent.themeGlowCenter, accent.themeGlowEdge.opacity(0.0)],
-                    center: UnitPoint(x: 0.5, y: 0.36),
-                    startRadius: 10,
-                    endRadius: 340
-                )
-            }
+            accent.tintedGround
         case .dynamic:
-            ZStack {
-                accent.dynamicGuideGround
-                RadialGradient(
-                    colors: [accent.color.opacity(0.24), .clear],
-                    center: UnitPoint(x: 0.5, y: 0.36),
-                    startRadius: 10,
-                    endRadius: 320
-                )
-            }
+            accent.dynamicGuideGround
         }
     }
 
@@ -196,7 +172,7 @@ struct MobileThemeSettingsView: View {
                 } label: {
                     Text(option.label(for: accent))
                         .font(.inter(14, isSelected ? .semibold : .medium))
-                        .foregroundStyle(isSelected ? .white : Color.white.opacity(0.68))
+                        .foregroundStyle(isSelected ? accent.onAccent : Color.white.opacity(0.68))
                         .lineLimit(1)
                         .minimumScaleFactor(0.85)
                         .frame(maxWidth: .infinity)

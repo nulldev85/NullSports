@@ -71,7 +71,11 @@ struct AppSearchView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.bottom, Metrics.bottomInset)
                 }
+                #if os(iOS)
+                .background { MobileThemeBackdrop().ignoresSafeArea() }
+                #else
                 .background(LineupStyle.background.ignoresSafeArea())
+                #endif
                 #endif
             }
             .tvBackToTabs()
@@ -573,7 +577,11 @@ struct AppSearchView: View {
         #if os(iOS)
         .background { LineupThemeBackdrop() }
         #else
+        #if os(iOS)
+        .background { MobileThemeBackdrop().ignoresSafeArea() }
+        #else
         .background(LineupStyle.background)
+        #endif
         #endif
     }
 
