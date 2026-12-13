@@ -1087,36 +1087,16 @@ struct MobileAccountView: View {
 
     private var settingsMasthead: some View {
         HStack(alignment: .center, spacing: 10) {
-            HStack(spacing: 10) {
-                Image("LineupBrandMark")
-                    .resizable()
-                    .scaledToFit()
-                    .frame(width: 28, height: 28)
-                    .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("SETTINGS")
-                        .font(.inter(20, .black)).tracking(-0.5)
-                        .foregroundStyle(LineupStyle.text.opacity(0.95))
-                    Text("SOURCES · LIBRARY · SYSTEM")
-                        .font(.inter(10, .bold)).tracking(0.75)
-                        .foregroundStyle(LineupStyle.secondary.opacity(0.76))
-                        .lineLimit(1)
-                }
-            }
-            .accessibilityElement(children: .combine)
-            .accessibilityAddTraits(.isHeader)
+            Text("v\(shortVersion)")
+                .font(.interDigits(11, .heavy))
+                .foregroundStyle(Color.white.opacity(0.66))
+                .padding(.horizontal, 10).padding(.vertical, 5)
+                .background(Color.white.opacity(0.07), in: Capsule())
+                .overlay(Capsule().strokeBorder(Color.white.opacity(0.09), lineWidth: 0.7))
 
             Spacer(minLength: 8)
 
-            HStack(spacing: 8) {
-                MobileTVRemoteButton()
-                Text("v\(shortVersion)")
-                    .font(.interDigits(11, .heavy))
-                    .foregroundStyle(Color.white.opacity(0.66))
-                    .padding(.horizontal, 10).padding(.vertical, 5)
-                    .background(Color.white.opacity(0.07), in: Capsule())
-                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.09), lineWidth: 0.7))
-            }
+            MobileTVRemoteButton()
         }
         .padding(.horizontal, 4)
     }

@@ -499,41 +499,36 @@ struct AppSearchView: View {
     #if os(iOS)
     private var mobileSearchHeader: some View {
         VStack(spacing: 10) {
-            HStack(alignment: .center) {
-                Text("Search")
-                    .font(.inter(26, .bold))
-                    .foregroundStyle(.white)
-                Spacer()
+            HStack(spacing: 10) {
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(Color.white.opacity(0.56))
+                    TextField("Movies, series, channels, programs", text: $query)
+                        .font(.inter(15.5, .medium))
+                        .foregroundStyle(.white)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .submitLabel(.search)
+                    if !query.isEmpty {
+                        Button {
+                            query = ""
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 16))
+                                .foregroundStyle(Color.white.opacity(0.45))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .background(Color.white.opacity(0.11), in: Capsule())
+
                 MobileTVRemoteButton()
             }
             .padding(.horizontal, Metrics.inset)
-            .padding(.top, 4)
-
-            HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 15, weight: .medium))
-                    .foregroundStyle(Color.white.opacity(0.56))
-                TextField("Movies, series, channels, programs", text: $query)
-                    .font(.inter(15.5, .medium))
-                    .foregroundStyle(.white)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .submitLabel(.search)
-                if !query.isEmpty {
-                    Button {
-                        query = ""
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 16))
-                            .foregroundStyle(Color.white.opacity(0.45))
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-            .background(Color.white.opacity(0.11), in: Capsule())
-            .padding(.horizontal, Metrics.inset)
+            .padding(.top, 8)
 
             typeFilter
 

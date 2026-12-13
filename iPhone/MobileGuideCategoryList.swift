@@ -86,24 +86,10 @@ struct MobileGuideCategoryList: View {
 
     private var masthead: some View {
         HStack(alignment: .center, spacing: 10) {
-            HStack(spacing: 10) {
-                Image("LineupBrandMark")
-                    .resizable()
-                    .scaledToFit()
-                    .frame(width: 28, height: 28)
-                    .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("TV GUIDE")
-                        .font(.inter(20, .black)).tracking(-0.5)
-                        .foregroundStyle(LineupStyle.text.opacity(0.95))
-                    Text(mastheadSubtitle)
-                        .font(.inter(10, .bold)).tracking(0.75)
-                        .foregroundStyle(LineupStyle.secondary.opacity(0.76))
-                        .lineLimit(1)
-                }
-            }
-            .accessibilityElement(children: .combine)
-            .accessibilityAddTraits(.isHeader)
+            Text(mastheadSubtitle)
+                .font(.inter(11, .bold)).tracking(0.75)
+                .foregroundStyle(LineupStyle.secondary.opacity(0.76))
+                .lineLimit(1)
 
             Spacer(minLength: 6)
 

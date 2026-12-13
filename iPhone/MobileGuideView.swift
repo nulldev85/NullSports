@@ -657,23 +657,10 @@ struct MobileGuideView: View {
     /// Sports sets its own, and round search and options buttons, all clear
     /// of the clock's corner.
     private var categoriesHeader: some View {
-        HStack(alignment: .bottom) {
-            HStack(spacing: 10) {
-                Image("LineupBrandMark")
-                    .resizable()
-                    .scaledToFit()
-                    .frame(width: 28, height: 28)
-                    .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("TV GUIDE").font(.inter(20, .black)).tracking(-0.5)
-                        .foregroundStyle(LineupStyle.text.opacity(0.95))
-                    Text("\(channelCounts.total.formatted()) CHANNELS")
-                        .font(.inter(10, .bold)).tracking(0.6).lineLimit(1)
-                        .foregroundStyle(LineupStyle.secondary.opacity(0.76))
-                }
-            }
-            .accessibilityElement(children: .combine)
-            .accessibilityAddTraits(.isHeader)
+        HStack(alignment: .center) {
+            Text("\(channelCounts.total.formatted()) CHANNELS")
+                .font(.inter(11, .bold)).tracking(0.6).lineLimit(1)
+                .foregroundStyle(LineupStyle.secondary.opacity(0.76))
             Spacer()
             HStack(spacing: 8) {
                 Button {
