@@ -16,8 +16,10 @@ struct LineupApp: App {
     @StateObject private var cloud = CloudSettingsSync.shared
     @StateObject private var reminders = GameReminders.shared
     @Environment(\.scenePhase) private var scenePhase
+    @AppStorage(LineupFontChoice.storageKey) private var fontChoiceRaw = LineupFontChoice.sfRounded.rawValue
 
     init() {
+        LineupFonts.registerBundledFonts()
         forgetThemeChoice()
         // Subtitle files a run that ended mid-title left behind.
         let launched = Date()
@@ -64,7 +66,8 @@ struct LineupApp: App {
     }
 
     private var rootContent: some View {
-        RootView()
+        let activeFontChoice = LineupFontChoice(rawValue: fontChoiceRaw) ?? .sfRounded
+        return RootView()
             .environment(library)
                 .environment(media)
                 #if os(iOS)
@@ -74,15 +77,10 @@ struct LineupApp: App {
                 .environmentObject(reminders)
                 .environmentObject(cloud)
                 .environmentObject(library.refreshProgress)
-                // The app's face for everything that never asked for a font of its own
-                // -- form rows, field text, a progress view's label. Without
-                // this they keep the system font and the app reads in two
-                // typefaces depending on how carefully each line was written.
-                .environment(\.font, .inter(.body))
-                // And the rounded cut for any font that names no design of
-                // its own -- a symbol's size, a text style set by hand -- so
-                // the whole app, sheets included, reads in the one face.
-                .fontDesign(.rounded)
+                // The app's active face for everything that never asked for a font of its own
+                // -- form rows, field text, a progress view's label.
+                .environment(\.font, activeFontChoice.font(style: .body, weight: nil, digits: false))
+                .fontDesign(activeFontChoice.fontDesign)
                 .preferredColorScheme(.dark)
                 // Settings sync as the app comes to the front and after every
                 // change made here. While it stays open, a look every ten
@@ -241,8 +239,7 @@ private func tabBarTitleFont(in bars: [UITabBar]) -> UIFont? {
 }
 #endif
 
-/// The system's rounded face, for the places UIKit draws text itself.
+/// The app's active face, for the places UIKit draws text itself.
 func roundedUIFont(_ size: CGFloat, _ weight: UIFont.Weight) -> UIFont {
-    let base = UIFont.systemFont(ofSize: size, weight: weight)
-    return base.fontDescriptor.withDesign(.rounded).map { UIFont(descriptor: $0, size: size) } ?? base
+    LineupFontChoice.current.uiFont(size: size, weight: weight)
 }

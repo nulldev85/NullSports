@@ -35,6 +35,7 @@ struct AccountView: View {
     @State private var choosingPoll = false
     @AppStorage(SportsVisibility.storageKey) private var hiddenSports = ""
     @AppStorage(SportsShelfOrder.storageKey) private var sportsShelfOrder = ""
+    @AppStorage(LineupFontChoice.storageKey) private var fontChoiceRaw = LineupFontChoice.sfRounded.rawValue
     @AppStorage(CollegeFootballRankings.Poll.storageKey) private var collegePoll = CollegeFootballRankings.Poll.ap.rawValue
     @State private var choosingAccent = false
     @State private var choosingEngineFor: TVPlaybackPlace?
@@ -578,6 +579,11 @@ struct AccountView: View {
             TVSettingsAction(symbol: "paintpalette", title: "Accent Color",
                              detail: "Choose from presets, custom colors and My Colors.",
                              value: chosen.isPreset ? chosen.name : "#\(chosen.hex)") { choosingAccent = true }
+            TVSettingsLink(symbol: "textformat", title: "Font",
+                           detail: "Choose between SF Pro Rounded, SF Pro, IBM Plex Sans + Mono, and IBM Plex Mono.",
+                           value: (LineupFontChoice(rawValue: fontChoiceRaw) ?? .sfRounded).title) {
+                TVFontSettingsView()
+            }
             TVSettingsSection("Search")
             TVSettingsAction(symbol: "magnifyingglass", title: "Show Search Genres",
                              detail: showsSearchGenres
@@ -1155,6 +1161,73 @@ private struct TVSportsShelfOrderRow: View {
         .lineupFocusLayer(focused && !isMoving, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .animation(.easeOut(duration: 0.16), value: focused)
         .animation(.easeOut(duration: 0.16), value: isMoving)
+    }
+}
+
+private struct TVFontSettingsView: View {
+    @AppStorage(LineupFontChoice.storageKey) private var fontRaw = LineupFontChoice.sfRounded.rawValue
+
+    private var activeChoice: LineupFontChoice {
+        LineupFontChoice(rawValue: fontRaw) ?? .sfRounded
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Font")
+                    .font(.inter(44, .heavy)).foregroundStyle(LineupPresentationStyle.text)
+                    .padding(.horizontal, 18)
+                Text("Choose the typography style used across Lineup.")
+                    .font(.inter(22)).foregroundStyle(TVSettingsPalette.secondary)
+                    .padding(.horizontal, 18).padding(.bottom, 18)
+
+                ForEach(LineupFontChoice.allCases) { choice in
+                    let selected = choice == activeChoice
+                    TVSelectable(scale: 1, drawsFocusChrome: false, action: {
+                        fontRaw = choice.rawValue
+                    }) {
+                        TVFontSettingsRow(choice: choice, selected: selected)
+                    }
+                }
+            }
+            .frame(maxWidth: 1100)
+            .padding(.horizontal, 80).padding(.vertical, 60)
+            .frame(maxWidth: .infinity)
+        }
+        .background(LineupPresentationStyle.ground)
+    }
+}
+
+private struct TVFontSettingsRow: View {
+    @Environment(\.lineupTVSelectableFocused) private var focused
+    let choice: LineupFontChoice
+    let selected: Bool
+
+    var body: some View {
+        HStack(spacing: 20) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(choice.title)
+                    .font(choice.font(size: 28, weight: .bold, digits: false))
+                    .foregroundStyle(TVSettingsPalette.text)
+                Text(choice.subtitle)
+                    .font(choice.font(size: 19, weight: .regular, digits: false))
+                    .foregroundStyle(TVSettingsPalette.secondary)
+                Text("SEA 24 – 17 DAL · Q3 04:12")
+                    .font(choice.font(size: 18, weight: .semibold, digits: true))
+                    .foregroundStyle(selected ? LineupStyle.highlight : TVSettingsPalette.secondary)
+            }
+            Spacer(minLength: 20)
+            if selected {
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.system(size: 28, weight: .bold))
+                    .foregroundStyle(LineupStyle.highlight)
+            }
+        }
+        .padding(.horizontal, 22).padding(.vertical, 18)
+        .background(focused ? TVSettingsPalette.focus : .clear,
+                    in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .lineupFocusLayer(focused, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .animation(.easeOut(duration: 0.16), value: focused)
     }
 }
 

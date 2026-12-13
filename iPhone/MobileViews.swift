@@ -986,6 +986,7 @@ struct MobileAccountView: View {
     @State private var clearingPreferences = false
     @AppStorage(LineupAccent.storageKey) private var accentHex = LineupAccent.red.hex
     @AppStorage(LineupBackgroundTheme.storageKey) private var backgroundThemeRaw = LineupBackgroundTheme.dynamic.rawValue
+    @AppStorage(LineupFontChoice.storageKey) private var fontChoiceRaw = LineupFontChoice.sfRounded.rawValue
     @AppStorage(MobileNavigationStyle.glassKey) private var navigationGlass = false
     @AppStorage(MobilePlaybackPreference.storageKey) private var playbackEngine = MobilePlaybackPreference.aether.rawValue
     @AppStorage(AppSearchGenre.visibilityKey) private var showsSearchGenres = true
@@ -1558,6 +1559,23 @@ struct MobileAccountView: View {
                     }
                     .padding(.horizontal, 9).padding(.vertical, 4)
                     .background(Color.white.opacity(0.07), in: Capsule())
+                }
+            }
+            .buttonStyle(.plain)
+
+            cardDivider
+            let activeFont = LineupFontChoice(rawValue: fontChoiceRaw) ?? .sfRounded
+            NavigationLink {
+                MobileFontSettingsView()
+            } label: {
+                cardRow(title: "Font", symbol: "textformat",
+                        tint: Color(red: 0.96, green: 0.62, blue: 0.24), showsChevron: true) {
+                    Text(activeFont.title)
+                        .font(.inter(12.5, .semibold))
+                        .foregroundStyle(Color.white.opacity(0.66))
+                        .lineLimit(1)
+                        .padding(.horizontal, 9).padding(.vertical, 4)
+                        .background(Color.white.opacity(0.07), in: Capsule())
                 }
             }
             .buttonStyle(.plain)
