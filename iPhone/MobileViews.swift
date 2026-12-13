@@ -47,11 +47,19 @@ struct MainView: View {
         // own identity on the active profile, which this sits outside of.
         TabView(selection: $tab) {
             ForEach(MobileNavigationOrder.tabs(in: savedTabOrder)) { destination in
-                tabContent(destination)
-                    .lineupAccentScope(accent)
-                    .mobileNativeTabBar(liquidGlass: navigationGlass, fullscreen: inlinePlayerFullscreen)
-                    .tabItem { Label { Text(destination.title) } icon: { destination.icon(selected: tab == destination.rawValue) } }
-                    .tag(destination.rawValue)
+                Group {
+                    if destination == .settings {
+                        // Settings hosts the Theme picker; never reset its NavigationStack
+                        // identity when the user switches themes.
+                        tabContent(destination)
+                    } else {
+                        tabContent(destination)
+                            .lineupAccentScope(accent)
+                    }
+                }
+                .mobileNativeTabBar(liquidGlass: navigationGlass, fullscreen: inlinePlayerFullscreen)
+                .tabItem { Label { Text(destination.title) } icon: { destination.icon(selected: tab == destination.rawValue) } }
+                .tag(destination.rawValue)
             }
         }
         // Both navigation styles share this TabView and its selection. The

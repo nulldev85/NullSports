@@ -16,20 +16,33 @@ struct MobileThemeSettingsView: View {
         LineupAccent.accent(forHex: accentHex)
     }
 
+    /// The theme currently being previewed in the horizontal carousel.
+    private var previewAccent: LineupAccent {
+        if presets.indices.contains(selectedIndex) {
+            return presets[selectedIndex]
+        }
+        return activeAccent
+    }
+
+    private var isPreviewApplied: Bool {
+        previewAccent.hex == activeAccent.hex
+    }
+
     private var backgroundMode: LineupBackgroundTheme {
         LineupBackgroundTheme(rawValue: backgroundRaw) ?? .dynamic
     }
 
     var body: some View {
-        let accent = activeAccent
+        let accent = previewAccent
         ZStack {
             themeBackdrop(accent: accent)
                 .ignoresSafeArea()
 
             VStack(spacing: 0) {
-                Spacer(minLength: 24)
+                Spacer(minLength: 20)
 
-                // Swipeable Lineup logo carousel
+                // Swipeable Lineup logo carousel — swiping previews freely without
+                // overwriting your active theme until you tap Apply.
                 TabView(selection: $selectedIndex) {
                     ForEach(Array(presets.enumerated()), id: \.element.id) { index, preset in
                         ThemeIconShowcase(accent: preset)
@@ -37,26 +50,20 @@ struct MobileThemeSettingsView: View {
                     }
                 }
                 .tabViewStyle(.page(indexDisplayMode: .never))
-                .frame(height: 224)
-                .onChange(of: selectedIndex) { _, newIndex in
-                    guard presets.indices.contains(newIndex) else { return }
-                    let chosen = presets[newIndex]
-                    if accentHex != chosen.hex {
-                        accentHex = chosen.hex
-                        CloudSettingsSync.shared.localSettingsChanged()
-                        UISelectionFeedbackGenerator().selectionChanged()
-                    }
+                .frame(height: 216)
+                .onChange(of: selectedIndex) { _, _ in
+                    UISelectionFeedbackGenerator().selectionChanged()
                 }
 
                 // Custom page indicator dots
                 HStack(spacing: 8) {
                     ForEach(presets.indices, id: \.self) { idx in
                         Circle()
-                            .fill(idx == selectedIndex && accent.isPreset
+                            .fill(idx == selectedIndex
                                   ? Color.white
                                   : Color.white.opacity(0.24))
                             .frame(width: 6.5, height: 6.5)
-                            .scaleEffect(idx == selectedIndex && accent.isPreset ? 1.12 : 1.0)
+                            .scaleEffect(idx == selectedIndex ? 1.12 : 1.0)
                             .animation(.easeOut(duration: 0.2), value: selectedIndex)
                             .onTapGesture {
                                 withAnimation(.spring(response: 0.34, dampingFraction: 0.84)) {
@@ -67,7 +74,7 @@ struct MobileThemeSettingsView: View {
                 }
                 .padding(.top, 10)
 
-                // Active theme name & subtitle
+                // Previewed theme name & subtitle
                 VStack(spacing: 8) {
                     Text(accent.name)
                         .font(.inter(30, .bold))
@@ -77,9 +84,35 @@ struct MobileThemeSettingsView: View {
                         .font(.inter(14.5, .medium))
                         .foregroundStyle(Color.white.opacity(0.58))
                 }
-                .padding(.top, 20)
+                .padding(.top, 18)
 
-                Spacer(minLength: 28)
+                // Explicit Apply button so swiping previews safely and applying switches
+                // all tabs (including Library) to this theme cleanly.
+                Button {
+                    applyTheme(accent)
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: isPreviewApplied ? "checkmark.circle.fill" : "paintbrush.fill")
+                            .font(.system(size: 15, weight: .bold))
+                        Text(isPreviewApplied ? "Active Theme" : "Apply \(accent.name)")
+                            .font(.inter(15, .bold))
+                    }
+                    .foregroundStyle(isPreviewApplied ? Color.white.opacity(0.86) : accent.onAccent)
+                    .padding(.horizontal, 24)
+                    .frame(height: 42)
+                    .background(
+                        isPreviewApplied ? Color.white.opacity(0.14) : accent.themePillFill,
+                        in: Capsule()
+                    )
+                    .overlay(
+                        Capsule().strokeBorder(Color.white.opacity(isPreviewApplied ? 0.20 : 0.14), lineWidth: 1)
+                    )
+                }
+                .buttonStyle(.plain)
+                .disabled(isPreviewApplied)
+                .padding(.top, 16)
+
+                Spacer(minLength: 20)
 
                 // Subtle divider matching reference
                 Rectangle()
@@ -101,7 +134,7 @@ struct MobileThemeSettingsView: View {
                         HStack(spacing: 6) {
                             Image(systemName: "paintpalette")
                                 .font(.system(size: 12.5, weight: .semibold))
-                            Text(accent.isPreset ? "Custom Theme…" : "Custom Theme (#\(accent.hex))")
+                            Text(activeAccent.isPreset ? "Custom Theme…" : "Custom Theme (#\(activeAccent.hex))")
                                 .font(.inter(13, .semibold))
                         }
                         .foregroundStyle(Color.white.opacity(0.74))
@@ -126,6 +159,7 @@ struct MobileThemeSettingsView: View {
                 .padding(.bottom, 28)
             }
         }
+        .animation(.easeInOut(duration: 0.28), value: selectedIndex)
         .animation(.easeInOut(duration: 0.28), value: accentHex)
         .animation(.easeInOut(duration: 0.24), value: backgroundRaw)
         .navigationTitle("Theme")
@@ -139,12 +173,27 @@ struct MobileThemeSettingsView: View {
         .lineupSheet(isPresented: $showingCustomPicker) {
             MobileAccentPicker(hex: accentHex) { chosen in
                 accentHex = chosen
+                if backgroundMode == .dynamic {
+                    backgroundRaw = LineupBackgroundTheme.tinted.rawValue
+                }
                 CloudSettingsSync.shared.localSettingsChanged()
                 if let idx = presets.firstIndex(where: { $0.hex == chosen }) {
                     selectedIndex = idx
                 }
             }
         }
+    }
+
+    private func applyTheme(_ chosen: LineupAccent) {
+        accentHex = chosen.hex
+        // Selecting a solid color theme switches away from Dynamic artwork mode
+        // so Library immediately reflects the chosen theme color too (while Black
+        // stays Black if the user explicitly chose Black).
+        if backgroundMode == .dynamic {
+            backgroundRaw = LineupBackgroundTheme.tinted.rawValue
+        }
+        CloudSettingsSync.shared.localSettingsChanged()
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
     }
 
     @ViewBuilder

@@ -44,7 +44,7 @@ struct MobileLibraryTintFill: View {
         case .tinted:
             Rectangle().fill(LineupAccent.accent(forHex: accentHex).tintedGround)
         case .dynamic:
-            Rectangle().fill(tint?.shown ?? LineupStyle.background)
+            Rectangle().fill(tint?.shown ?? LineupAccent.accent(forHex: accentHex).dynamicGuideGround)
         }
     }
 }
