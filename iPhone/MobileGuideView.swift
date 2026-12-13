@@ -278,7 +278,14 @@ struct MobileGuideView: View {
         NavigationStack {
             guideObservations
         }
-        .mobileTabHome(.guide) { restoreDefaultCategoryOnEntry() }
+        .mobileTabHome(.guide) {
+            guard !fillsScreen else { return }
+            showsChannels = false
+            showsSearch = false
+            optionsOpen = false
+            managingCategories = false
+            query = ""
+        }
         .task(id: channelRequest) { await updateChannels() }
     }
 

@@ -160,7 +160,7 @@ struct LineupAccent: Identifiable, Equatable, Sendable {
 
     /// Active segment pill color on the Theme screen's Background selector.
     var themePillFill: Color {
-        if isNeutral {
+        if hsb.saturation < 0.14 {
             return color
         }
         return Color(hue: hsb.hue, saturation: min(0.86, max(0.60, hsb.saturation * 0.92)), brightness: 0.68)

@@ -50,8 +50,8 @@ struct MobileGuideCategoryList: View {
     @AppStorage("Lineup.guide.closedProviders.v1") private var closedProviders = ""
     private var closed: Set<String> { Set(closedProviders.split(separator: ",").map(String.init)) }
 
-    private static let cardFill = Color(red: 0.088, green: 0.092, blue: 0.112)
-    private static let cardBorder = Color.white.opacity(0.075)
+    private static let cardFill = Color.white.opacity(0.065)
+    private static let cardBorder = Color.white.opacity(0.10)
     private static let quickColumns = [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
 
     var body: some View {
@@ -78,7 +78,7 @@ struct MobileGuideCategoryList: View {
             .padding(.top, showMasthead ? 4 : 10)
             .padding(.bottom, 28)
         }
-        .background(Color.black.ignoresSafeArea())
+        .background { MobileThemeBackdrop().ignoresSafeArea() }
         .refreshable { refresh() }
     }
 
