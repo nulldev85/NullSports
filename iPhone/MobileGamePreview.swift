@@ -134,7 +134,7 @@ struct MobileGamePreview: View {
 
             if current.isEvent {
                 VStack(spacing: 10) {
-                    LeagueLogo(league: current.isNFLRedZone ? .nfl : current.league, size: 68)
+                    MobileLeagueLogo(league: current.isNFLRedZone ? .nfl : current.league, size: 68)
                     Text(current.matchupLine).font(.inter(26, .heavy)).multilineTextAlignment(.center)
                     centerStage
                 }
