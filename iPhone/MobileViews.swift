@@ -76,16 +76,18 @@ struct MainView: View {
         }
         .overlay(alignment: .top) {
             if christmasEnabled && !inlinePlayerFullscreen {
-                LineupChristmasLightsString(bulbCount: 13, swagDepth: 5.5, bulbScale: 0.88)
+                LineupChristmasLightsString(bulbCount: 13, swagDepth: 4.5, bulbScale: 0.80)
                     .padding(.horizontal, 6)
-                    .padding(.top, 2)
+                    .padding(.top, 42)
+                    .ignoresSafeArea(.container, edges: .top)
             }
         }
         .overlay(alignment: .bottom) {
             if christmasEnabled && !inlinePlayerFullscreen {
-                LineupChristmasLightsString(bulbCount: 11, swagDepth: 4.5, bulbScale: 0.80)
-                    .padding(.horizontal, 28)
-                    .padding(.bottom, navigationGlass ? 54 : 58)
+                LineupChristmasLightsString(bulbCount: 11, swagDepth: 2.8, bulbScale: 0.70)
+                    .padding(.horizontal, 44)
+                    .padding(.bottom, navigationGlass ? 66 : 68)
+                    .ignoresSafeArea(.container, edges: .bottom)
             }
         }
         // A title chosen in the player's More Like This opens in the Library.
