@@ -56,6 +56,8 @@ struct MediaLibraryHero: View {
     @State private var isVisible = false
     /// Each title's ratings once found, so a slide shown again has its chips.
     @State private var ratings: [String: MediaRatings] = [:]
+    /// Whether each title has playable results in the user's connected IPTV playlist(s).
+    @State private var playlistStatus: [String: MediaLibrary.PlaylistAvailability] = [:]
     #if !os(tvOS)
     /// Each title's textless key art once looked for: its URL, or nil when
     /// it has none and keeps its backdrop.
@@ -189,6 +191,13 @@ struct MediaLibraryHero: View {
                 let item = items[offset]
                 await media.resolveMetadata(for: item)
                 guard !Task.isCancelled else { return }
+                if media.hasPlaylistVOD, playlistStatus[item.libraryKey] == nil {
+                    let status = await media.playlistAvailability(for: media.displayItem(item))
+                    guard !Task.isCancelled else { return }
+                    if status != .hidden {
+                        playlistStatus[item.libraryKey] = status
+                    }
+                }
                 guard ratings[item.libraryKey] == nil else { continue }
                 let found = await media.ratings(for: item)
                 guard !Task.isCancelled else { return }
@@ -291,6 +300,11 @@ struct MediaLibraryHero: View {
                             .frame(width: readableWidth, alignment: .center)
                     }
 
+                    if media.hasPlaylistVOD {
+                        playlistAvailabilityBadge(for: item)
+                            .padding(.top, 2)
+                    }
+
                     #if os(tvOS)
                     MediaHeroButton(title: item.hasDetailPage ? "Details" : "Play",
                                     symbol: item.hasDetailPage ? "info.circle.fill" : "play.fill") {
@@ -332,6 +346,39 @@ struct MediaLibraryHero: View {
          item.genres?.prefix(3).joined(separator: ", "),
          item.formattedRuntime]
             .compactMap { $0 }.filter { !$0.isEmpty }
+    }
+
+    @ViewBuilder
+    private func playlistAvailabilityBadge(for item: MediaItem) -> some View {
+        let status = playlistStatus[item.libraryKey] ?? media.knownPlaylistAvailability(for: item)
+        Group {
+            switch status {
+            case .available:
+                HStack(spacing: 6) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: availabilityIconSize, weight: .semibold))
+                        .foregroundStyle(Color(red: 0.25, green: 0.82, blue: 0.44))
+                    Text("Available in Playlist")
+                        .font(.inter(availabilityFontSize, .medium))
+                        .foregroundStyle(.white.opacity(0.78))
+                }
+                .transition(.opacity)
+            case .unavailable:
+                HStack(spacing: 6) {
+                    Image(systemName: "info.circle.fill")
+                        .font(.system(size: availabilityIconSize, weight: .semibold))
+                        .foregroundStyle(Color(red: 0.96, green: 0.63, blue: 0.14))
+                    Text("Not in Playlist")
+                        .font(.inter(availabilityFontSize, .medium))
+                        .foregroundStyle(.white.opacity(0.78))
+                }
+                .transition(.opacity)
+            case .hidden, .none:
+                Color.clear.frame(height: availabilityRowHeight)
+            }
+        }
+        .frame(height: availabilityRowHeight)
+        .animation(.easeInOut(duration: 0.2), value: status)
     }
 
     #if !os(tvOS)
@@ -468,6 +515,9 @@ struct MediaLibraryHero: View {
     private var overviewLines: Int { 2 }
     private var copyWidth: CGFloat { 720 }
     private var buttonMaxWidth: CGFloat { 190 }
+    private var availabilityFontSize: CGFloat { 15 }
+    private var availabilityIconSize: CGFloat { 16 }
+    private var availabilityRowHeight: CGFloat { 24 }
     #else
     private var artWidth: Int { 1100 }
     private var heroHorizontalPadding: CGFloat { 22 }
@@ -481,6 +531,9 @@ struct MediaLibraryHero: View {
     private var overviewLines: Int { 2 }
     private var copyWidth: CGFloat { 390 }
     private var buttonMaxWidth: CGFloat { 145 }
+    private var availabilityFontSize: CGFloat { 12.5 }
+    private var availabilityIconSize: CGFloat { 13.5 }
+    private var availabilityRowHeight: CGFloat { 20 }
     #endif
 
     private var pageIndicator: some View {

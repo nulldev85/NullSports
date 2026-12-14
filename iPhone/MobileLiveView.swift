@@ -1097,16 +1097,18 @@ struct MobileLiveView: View {
     /// player's frame changes, so the controller, decoder, PiP layer and network
     /// connection all remain the same objects throughout the transition.
     private func slateList(_ slate: Slate) -> some View {
-        let featured = previewStream == nil
-            ? MobileFeaturedGamePicker.pick(
+        let selectedDayUpcoming = slate.days.first { Calendar.current.isDate($0.day, inSameDayAs: selectedDate) }?.games ?? []
+        let featuredGames = previewStream == nil
+            ? MobileFeaturedGamePicker.followedGames(
                 from: slate.live,
-                upcoming: slate.days.first?.games ?? [],
+                upcoming: selectedDayUpcoming,
                 isFollowing: { library.isFollowing($0) }
             )
-            : nil
-        let remainingLive = featured.map { hero in slate.live.filter { $0.id != hero.id } } ?? slate.live
+            : []
+        let singleFeaturedID = featuredGames.count == 1 ? featuredGames[0].id : nil
+        let remainingLive = singleFeaturedID.map { id in slate.live.filter { $0.id != id } } ?? slate.live
         let remainingDays: [(day: Date, games: [SportsGame])] = slate.days.compactMap { day, dayGames in
-            let filtered = featured.map { hero in dayGames.filter { $0.id != hero.id } } ?? dayGames
+            let filtered = singleFeaturedID.map { id in dayGames.filter { $0.id != id } } ?? dayGames
             return filtered.isEmpty ? nil : (day, filtered)
         }
         return ScrollView {
@@ -1118,11 +1120,13 @@ struct MobileLiveView: View {
                         .font(.inter(.caption)).foregroundStyle(LineupStyle.lightPurple.opacity(0.65))
                         .padding(16)
                 }
-                if let featured {
-                    featuredHero(featured)
-                        .padding(.horizontal, Self.inset)
-                        .padding(.top, 4)
-                        .padding(.bottom, 16)
+                if !featuredGames.isEmpty {
+                    MobileFeaturedGameCarousel(games: featuredGames, isActive: isActive && previewStream == nil) { game in
+                        featuredHero(game)
+                    }
+                    .padding(.horizontal, Self.inset)
+                    .padding(.top, 4)
+                    .padding(.bottom, 16)
                 }
                 if !slate.mine.isEmpty {
                     let onNow = slate.mine.filter(\.isLive).count

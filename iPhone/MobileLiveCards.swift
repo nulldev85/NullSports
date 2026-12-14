@@ -305,6 +305,21 @@ enum MobileFeaturedGamePicker {
         }
     }
 
+    /// Returns ONLY games involving teams the user follows, ordered with live
+    /// games first (crunch time → live) followed by upcoming games on the
+    /// selected day (soonest first). Never returns unfollowed games.
+    static func followedGames(from live: [SportsGame], upcoming: [SportsGame] = [],
+                              isFollowing: (SportsGame) -> Bool) -> [SportsGame] {
+        let followedLive = live
+            .filter(isFollowing)
+            .sorted { rank($0, followed: true) > rank($1, followed: true) }
+        var seen = Set(followedLive.map(\.id))
+        let followedUpcoming = upcoming
+            .filter { isFollowing($0) && seen.insert($0.id).inserted }
+            .sorted { upcomingRank($0, followed: true) > upcomingRank($1, followed: true) }
+        return followedLive + followedUpcoming
+    }
+
     private static func rank(_ game: SportsGame, followed: Bool) -> (Int, Int, Int, Int, Int) {
         let ot = GameAlertRules.isOvertime(game) ? 1 : 0
         let close = GameAlertRules.isCloseLate(game) ? 1 : 0
@@ -329,6 +344,108 @@ enum MobileFeaturedGamePicker {
         let hasNetwork = game.leadNetwork != nil ? 1 : 0
         let soonness = -game.start.timeIntervalSince1970
         return (myTeam, rankedBoost, hasNetwork, soonness)
+    }
+}
+
+/// Rotates cleanly between a user's followed-team games at the top of the
+/// Sports tab. A single followed game renders directly; two or more rotate
+/// automatically every six seconds and respond to horizontal swipes or taps on
+/// the page dots without interfering with vertical list scrolling.
+struct MobileFeaturedGameCarousel<Card: View>: View {
+    let games: [SportsGame]
+    let isActive: Bool
+    @ViewBuilder let card: (SportsGame) -> Card
+
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    @State private var index = 0
+    @State private var isDragging = false
+
+    private struct RotationKey: Equatable {
+        let ids: [String]
+        let index: Int
+        let rotates: Bool
+    }
+
+    private var safeIndex: Int {
+        guard !games.isEmpty else { return 0 }
+        return min(max(index, 0), games.count - 1)
+    }
+
+    private var rotates: Bool {
+        games.count > 1 && isActive && scenePhase == .active && !isDragging && !reduceMotion && !voiceOver
+    }
+
+    var body: some View {
+        if let current = games.indices.contains(safeIndex) ? games[safeIndex] : games.first {
+            VStack(spacing: 10) {
+                ZStack {
+                    card(current)
+                        .id(current.id)
+                        .transition(.opacity)
+                }
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.35), value: current.id)
+                .simultaneousGesture(
+                    DragGesture(minimumDistance: 24)
+                        .onChanged { value in
+                            if abs(value.translation.width) > abs(value.translation.height) * 1.25 {
+                                isDragging = true
+                            }
+                        }
+                        .onEnded { value in
+                            defer { isDragging = false }
+                            guard games.count > 1 else { return }
+                            let dx = value.translation.width
+                            let dy = value.translation.height
+                            guard abs(dx) > 36, abs(dx) > abs(dy) * 1.3 else { return }
+                            step(dx < 0 ? 1 : -1)
+                        }
+                )
+
+                if games.count > 1 {
+                    HStack(spacing: 5) {
+                        ForEach(games.indices, id: \.self) { page in
+                            Button {
+                                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.28)) {
+                                    index = page
+                                }
+                            } label: {
+                                Capsule()
+                                    .fill(page == safeIndex ? LineupStyle.highlight : Color.white.opacity(0.28))
+                                    .frame(width: page == safeIndex ? 18 : 5, height: 5)
+                                    .padding(.vertical, 4)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Featured game \(page + 1) of \(games.count)")
+                        }
+                    }
+                    .animation(.easeOut(duration: 0.2), value: safeIndex)
+                }
+            }
+            .onChange(of: games.map(\.id)) { _, ids in
+                if ids.isEmpty {
+                    index = 0
+                } else if index >= ids.count {
+                    index = 0
+                }
+            }
+            .task(id: RotationKey(ids: games.map(\.id), index: safeIndex, rotates: rotates)) {
+                guard rotates else { return }
+                do { try await Task.sleep(for: .seconds(6)) } catch { return }
+                guard !Task.isCancelled else { return }
+                step(1)
+            }
+        }
+    }
+
+    private func step(_ delta: Int) {
+        guard games.count > 1 else { return }
+        let target = (safeIndex + delta + games.count) % games.count
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.35)) {
+            index = target
+        }
     }
 }
 

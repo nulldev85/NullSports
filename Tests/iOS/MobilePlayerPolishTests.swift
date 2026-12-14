@@ -334,6 +334,22 @@ final class MobilePlayerPolishTests: XCTestCase {
             MobileFeaturedGamePicker.pick(from: [nbaBlowout, nbaTightEarly], isFollowing: { _ in false })?.id,
             "early"
         )
+
+        XCTAssertTrue(
+            MobileFeaturedGamePicker.followedGames(
+                from: [nbaBlowout, nbaClose, nbaOT],
+                upcoming: [nbaTightEarly],
+                isFollowing: { _ in false }
+            ).isEmpty
+        )
+        XCTAssertEqual(
+            MobileFeaturedGamePicker.followedGames(
+                from: [nbaBlowout, nbaClose, nbaOT],
+                upcoming: [nbaTightEarly],
+                isFollowing: { $0.id == "blowout" || $0.id == "close" || $0.id == "early" }
+            ).map(\.id),
+            ["close", "blowout", "early"]
+        )
     }
 }
 

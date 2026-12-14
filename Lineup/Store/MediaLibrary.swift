@@ -4897,6 +4897,75 @@ final class MediaLibrary {
         return providers.map { ($0.id, $0.name) }
     }
 
+    /// Whether a Library title has playable VOD results in the user's connected
+    /// IPTV playlist(s). `.hidden` is returned when no IPTV VOD provider is
+    /// signed in or its catalog could not be verified, so the UI never falsely
+    /// reports a title as missing.
+    enum PlaylistAvailability: Equatable, Sendable {
+        case available
+        case unavailable
+        case hidden
+    }
+
+    /// Whether at least one IPTV VOD provider is currently signed in and shown.
+    var hasPlaylistVOD: Bool { !providerVOD.shown.isEmpty }
+
+    /// Fast synchronous lookup using already-loaded IPTV VOD indexes.
+    /// Returns `nil` when at least one provider catalog still needs to load
+    /// before a negative result can be trusted.
+    func knownPlaylistAvailability(for item: MediaItem) -> PlaylistAvailability? {
+        let shown = providerVOD.shown
+        guard !shown.isEmpty else { return .hidden }
+        if ProviderItem(id: item.id) != nil, providerVOD.profile(item.serverID) != nil {
+            return .available
+        }
+        let resolved = displayItem(item)
+        var allLoaded = true
+        for profile in shown {
+            guard let ready = providerVOD.ready(profile.id) else {
+                allLoaded = false
+                continue
+            }
+            if Self.matchesProviderCatalog(resolved, catalog: ready.catalog, index: ready.index) {
+                return .available
+            }
+        }
+        return allLoaded ? .unavailable : nil
+    }
+
+    /// Reliable async check against every shown IPTV VOD provider's cached
+    /// catalog (same TMDB + normalized title/year matcher used for playback).
+    func playlistAvailability(for item: MediaItem) async -> PlaylistAvailability {
+        let resolved = displayItem(item)
+        if let known = knownPlaylistAvailability(for: resolved) {
+            return known
+        }
+        let catalogs = await providerVOD.catalogs()
+        guard !catalogs.isEmpty else { return .hidden }
+        for entry in catalogs {
+            if Self.matchesProviderCatalog(resolved, catalog: entry.catalog, index: entry.index) {
+                return .available
+            }
+        }
+        return .unavailable
+    }
+
+    private static func matchesProviderCatalog(_ item: MediaItem, catalog: ProviderVOD.Catalog,
+                                               index: ProviderVOD.Index) -> Bool {
+        if item.isSeries {
+            return !index.shows(for: item, in: catalog).isEmpty
+        }
+        if item.type == "Episode" {
+            guard let showName = item.seriesName, !showName.isEmpty else { return false }
+            let show = MediaItem(id: item.seriesID ?? "", name: showName, type: "Series",
+                                 overview: nil, productionYear: item.productionYear,
+                                 primaryImageAspectRatio: nil, childCount: nil,
+                                 serverID: item.serverID)
+            return !index.shows(for: show, in: catalog).isEmpty
+        }
+        return !index.films(for: item, in: catalog).isEmpty
+    }
+
     /// One provider's streams for a title.
     func providerSources(for item: MediaItem, provider id: UUID) async throws -> [MediaPlaybackSource] {
         guard let provider = providerVOD.provider(id) else {
