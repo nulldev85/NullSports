@@ -181,9 +181,9 @@ struct LineupSnowfallOverlay: View {
     }
 }
 
-/// Realistic draped Christmas string lights with scalloped dark wire, bulb
-/// sockets, glowing teardrop glass bulbs, specular filament highlights, and
-/// gentle warm breathing halos — rendered on a single lightweight `Canvas`.
+/// Realistic draped C9 Christmas string lights with graceful scalloped wire,
+/// tilted tapered glass bulbs with sockets & specular glass highlights, and a
+/// warm alternating twinkle glow — rendered on a single lightweight `Canvas`.
 struct LineupChristmasLightsString: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var bulbCount: Int = 11
@@ -192,82 +192,97 @@ struct LineupChristmasLightsString: View {
     var paused: Bool = false
 
     private static let bulbColors: [Color] = [
-        Color(red: 1.00, green: 0.22, blue: 0.27), // Ruby red
-        Color(red: 1.00, green: 0.76, blue: 0.20), // Warm gold
-        Color(red: 0.18, green: 0.88, blue: 0.44), // Emerald green
-        Color(red: 0.25, green: 0.72, blue: 1.00), // Ice blue
-        Color(red: 1.00, green: 0.92, blue: 0.72)  // Warm incandescent white
+        Color(red: 1.00, green: 0.18, blue: 0.24), // Holiday red
+        Color(red: 0.14, green: 0.88, blue: 0.38), // Emerald green
+        Color(red: 1.00, green: 0.82, blue: 0.18), // Golden yellow
+        Color(red: 0.16, green: 0.66, blue: 1.00), // Cobalt blue
+        Color(red: 1.00, green: 0.96, blue: 0.86)  // Warm incandescent white
     ]
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 20.0, paused: reduceMotion || paused)) { timeline in
+        TimelineView(.animation(minimumInterval: 1.0 / 24.0, paused: reduceMotion || paused)) { timeline in
             let t = reduceMotion ? 0.0 : timeline.date.timeIntervalSinceReferenceDate
             Canvas(opaque: false, rendersAsynchronously: true) { context, size in
                 let width = size.width
                 guard width > 24, bulbCount >= 2 else { return }
 
-                let topY: CGFloat = 2
+                let topY: CGFloat = 2.5
                 let count = max(2, bulbCount)
-                let spans = max(1, count / 3)
+                // Broad, graceful arches (2–3 swags across the screen width)
+                let spans = max(2, min(3, count / 4))
                 let spanWidth = width / CGFloat(spans)
 
-                // 1. Draw the scalloped dark pine wire
+                // 1. Draw the graceful scalloped dark wire
                 var wire = Path()
                 wire.move(to: CGPoint(x: 0, y: topY))
                 for s in 0..<spans {
                     let x0 = CGFloat(s) * spanWidth
                     let x1 = x0 + spanWidth
-                    let ctrl = CGPoint(x: (x0 + x1) * 0.5, y: topY + swagDepth * 2.0)
+                    let ctrl = CGPoint(x: (x0 + x1) * 0.5, y: topY + swagDepth * 2.1)
                     wire.addQuadCurve(to: CGPoint(x: x1, y: topY), control: ctrl)
                 }
                 context.stroke(
                     wire,
-                    with: .color(Color(red: 0.08, green: 0.16, blue: 0.11).opacity(0.92)),
-                    style: StrokeStyle(lineWidth: 1.6 * bulbScale, lineCap: .round)
+                    with: .color(Color(red: 0.12, green: 0.15, blue: 0.13).opacity(0.95)),
+                    style: StrokeStyle(lineWidth: 1.75 * bulbScale, lineCap: .round)
                 )
 
-                // Helper to evaluate point on the scalloped quad curve at x
-                func wireY(at x: CGFloat) -> CGFloat {
+                func wirePointAndSlope(at x: CGFloat) -> (y: CGFloat, angle: CGFloat) {
                     let s = min(spans - 1, max(0, Int(x / spanWidth)))
                     let localT = max(0, min(1, (x - CGFloat(s) * spanWidth) / spanWidth))
-                    // Quadratic Bezier y(t) = (1-t)^2*y0 + 2(1-t)t*yc + t^2*y1
-                    let yc = topY + swagDepth * 2.0
+                    let yc = topY + swagDepth * 2.1
                     let oneMinus = 1 - localT
-                    return oneMinus * oneMinus * topY + 2 * oneMinus * localT * yc + localT * localT * topY
+                    let y = oneMinus * oneMinus * topY + 2 * oneMinus * localT * yc + localT * localT * topY
+                    // Derivative dy/dx for natural bulb tilt along the swag
+                    let dydt = 2 * (1 - 2 * localT) * (yc - topY)
+                    let slope = dydt / max(spanWidth, 1)
+                    return (y, atan(slope) * 0.65)
                 }
 
-                // 2. Draw sockets, warm glow halos, teardrop bulbs & bright filaments
-                let inset: CGFloat = 14 * bulbScale
+                // 2. Draw alternating twinkling C9 teardrop bulbs
+                let inset: CGFloat = 12 * bulbScale
                 let usable = max(1, width - inset * 2)
                 for i in 0..<count {
                     let frac = count == 1 ? 0.5 : CGFloat(i) / CGFloat(count - 1)
                     let x = inset + usable * frac
-                    let y = wireY(at: x)
+                    let (y, slopeAngle) = wirePointAndSlope(at: x)
                     let color = Self.bulbColors[i % Self.bulbColors.count]
-                    // Gentle staggered twinkle per bulb (0.72 ... 1.0)
-                    let phase = Double(i) * 1.15
-                    let pulse = reduceMotion ? 0.92 : (0.76 + 0.24 * (0.5 + 0.5 * sin(t * 2.1 + phase)))
 
-                    let socketW: CGFloat = 3.6 * bulbScale
-                    let socketH: CGFloat = 3.2 * bulbScale
-                    let bulbW: CGFloat = 5.6 * bulbScale
-                    let bulbH: CGFloat = 8.4 * bulbScale
-                    let bulbCenter = CGPoint(x: x, y: y + socketH + bulbH * 0.52)
+                    // Alternating warm twinkle wave: even/odd groups crossfade smoothly
+                    // between bright lit bulbs (with lush halo) and soft dim glass bulbs.
+                    let groupPhase: Double = (i % 2 == 0) ? 0.0 : .pi
+                    let wave = 0.5 + 0.5 * sin(t * 2.4 + groupPhase + Double(i) * 0.32)
+                    let intensity: Double = reduceMotion ? 0.92 : (0.28 + 0.72 * pow(wave, 1.35))
 
-                    // Outer soft radial light halo
-                    let haloRadius: CGFloat = 16.0 * bulbScale * CGFloat(0.88 + 0.16 * pulse)
+                    // Slight hand-strung tilt following the wire + subtle alternating angle
+                    let handTilt: CGFloat = (i % 2 == 0 ? 0.14 : -0.14)
+                    let tilt = slopeAngle + handTilt
+
+                    let socketW: CGFloat = 4.6 * bulbScale
+                    let socketH: CGFloat = 4.2 * bulbScale
+                    let bulbW: CGFloat = 7.2 * bulbScale
+                    let bulbH: CGFloat = 11.4 * bulbScale
+
+                    var bulbCtx = context
+                    bulbCtx.translateBy(x: x, y: y)
+                    bulbCtx.rotate(by: Angle(radians: Double(tilt)))
+
+                    let bulbCenter = CGPoint(x: 0, y: socketH + bulbH * 0.46)
+
+                    // Outer soft glowing bloom halo (expands dramatically when lit)
+                    let haloRadius: CGFloat = (13.0 + 11.0 * CGFloat(intensity)) * bulbScale
                     let haloRect = CGRect(
                         x: bulbCenter.x - haloRadius,
                         y: bulbCenter.y - haloRadius,
                         width: haloRadius * 2,
                         height: haloRadius * 2
                     )
-                    context.fill(
+                    bulbCtx.fill(
                         Path(ellipseIn: haloRect),
                         with: .radialGradient(
                             Gradient(colors: [
-                                color.opacity(0.55 * pulse),
-                                color.opacity(0.18 * pulse),
+                                color.opacity(0.68 * intensity),
+                                color.opacity(0.24 * intensity),
                                 color.opacity(0.0)
                             ]),
                             center: bulbCenter,
@@ -276,42 +291,67 @@ struct LineupChristmasLightsString: View {
                         )
                     )
 
-                    // Dark bulb socket
-                    let socketRect = CGRect(x: x - socketW * 0.5, y: y - 0.5, width: socketW, height: socketH)
-                    context.fill(
-                        Path(roundedRect: socketRect, cornerRadius: 1 * bulbScale),
-                        with: .color(Color(red: 0.12, green: 0.18, blue: 0.14))
+                    // Bulb collar / socket gripping the wire
+                    let socketRect = CGRect(x: -socketW * 0.5, y: -0.6, width: socketW, height: socketH)
+                    bulbCtx.fill(
+                        Path(roundedRect: socketRect, cornerRadius: 1.3 * bulbScale),
+                        with: .color(Color(red: 0.16, green: 0.21, blue: 0.17))
                     )
 
-                    // Glass bulb body
-                    let bulbRect = CGRect(
-                        x: bulbCenter.x - bulbW * 0.5,
-                        y: bulbCenter.y - bulbH * 0.5,
-                        width: bulbW,
-                        height: bulbH
+                    // Tapered C9 teardrop bulb path (narrower at socket, rounded glowing belly, pointed tip)
+                    var bulbPath = Path()
+                    let topBulbY = socketH - 0.5
+                    let botBulbY = socketH + bulbH
+                    let halfW = bulbW * 0.5
+                    bulbPath.move(to: CGPoint(x: -halfW * 0.52, y: topBulbY))
+                    bulbPath.addCurve(
+                        to: CGPoint(x: 0, y: botBulbY),
+                        control1: CGPoint(x: -halfW * 1.15, y: topBulbY + bulbH * 0.42),
+                        control2: CGPoint(x: -halfW * 0.85, y: botBulbY - bulbH * 0.12)
                     )
-                    context.fill(
-                        Path(ellipseIn: bulbRect),
-                        with: .color(color.opacity(0.95 * pulse))
+                    bulbPath.addCurve(
+                        to: CGPoint(x: halfW * 0.52, y: topBulbY),
+                        control1: CGPoint(x: halfW * 0.85, y: botBulbY - bulbH * 0.12),
+                        control2: CGPoint(x: halfW * 1.15, y: topBulbY + bulbH * 0.42)
+                    )
+                    bulbPath.closeSubpath()
+
+                    bulbCtx.fill(
+                        bulbPath,
+                        with: .color(color.opacity(0.45 + 0.55 * intensity))
                     )
 
-                    // Hot filament core highlight
-                    let coreW = bulbW * 0.44
-                    let coreH = bulbH * 0.48
-                    let coreRect = CGRect(
-                        x: bulbCenter.x - coreW * 0.5,
-                        y: bulbCenter.y - coreH * 0.55,
-                        width: coreW,
-                        height: coreH
+                    // Hot inner core when lit
+                    if intensity > 0.42 {
+                        let coreW = bulbW * 0.44
+                        let coreH = bulbH * 0.46
+                        let coreRect = CGRect(
+                            x: -coreW * 0.5,
+                            y: topBulbY + bulbH * 0.22,
+                            width: coreW,
+                            height: coreH
+                        )
+                        bulbCtx.fill(
+                            Path(ellipseIn: coreRect),
+                            with: .color(Color.white.opacity(0.82 * ((intensity - 0.35) / 0.65)))
+                        )
+                    }
+
+                    // Crisp specular glass reflection glint on left edge of bulb
+                    let glintRect = CGRect(
+                        x: -halfW * 0.58,
+                        y: topBulbY + bulbH * 0.22,
+                        width: 1.5 * bulbScale,
+                        height: 3.6 * bulbScale
                     )
-                    context.fill(
-                        Path(ellipseIn: coreRect),
-                        with: .color(Color.white.opacity(0.85 * pulse))
+                    bulbCtx.fill(
+                        Path(ellipseIn: glintRect),
+                        with: .color(Color.white.opacity(0.55))
                     )
                 }
             }
         }
-        .frame(height: (swagDepth + 24) * bulbScale)
+        .frame(height: (swagDepth + 28) * bulbScale)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
