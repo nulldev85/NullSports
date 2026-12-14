@@ -21,6 +21,8 @@ struct MainView: View {
     @AppStorage(LineupAccent.storageKey) private var accent = LineupAccent.red.hex
     @AppStorage(MobileNavigationStyle.glassKey) private var navigationGlass = false
     @AppStorage(MobileNavigationOrder.storageKey) private var savedTabOrder = MobileNavigationOrder.defaultValue
+    @AppStorage(LineupHolidayTheme.enabledKey) private var christmasEnabled = false
+    @AppStorage(LineupHolidayTheme.snowfallKey) private var christmasSnowfall = true
 
     private static let configureNavigationBarOnce: Void = {
         let navAppearance = UINavigationBarAppearance()
@@ -67,6 +69,11 @@ struct MainView: View {
         .tint(.white)
         .mobileNavigationChrome(selection: $tab, liquidGlass: navigationGlass,
                                 fullscreen: inlinePlayerFullscreen)
+        .overlay {
+            if christmasEnabled && christmasSnowfall {
+                LineupSnowfallOverlay(paused: inlinePlayerFullscreen, flakeCount: 34)
+            }
+        }
         // A title chosen in the player's More Like This opens in the Library.
         .onReceive(NotificationCenter.default.publisher(for: .lineupOpenLibraryTitle)) { _ in
             tab = MobileNavigationTab.library.rawValue
@@ -995,6 +1002,7 @@ struct MobileAccountView: View {
     @AppStorage(LineupAccent.storageKey) private var accentHex = LineupAccent.red.hex
     @AppStorage(LineupBackgroundTheme.storageKey) private var backgroundThemeRaw = LineupBackgroundTheme.dynamic.rawValue
     @AppStorage(LineupFontChoice.storageKey) private var fontChoiceRaw = LineupFontChoice.sfRounded.rawValue
+    @AppStorage(LineupHolidayTheme.enabledKey) private var christmasEnabled = false
     @AppStorage(MobileNavigationStyle.glassKey) private var navigationGlass = false
     @AppStorage(MobilePlaybackPreference.storageKey) private var playbackEngine = MobilePlaybackPreference.aether.rawValue
     @AppStorage(AppSearchGenre.visibilityKey) private var showsSearchGenres = true
@@ -1529,7 +1537,9 @@ struct MobileAccountView: View {
     private var appearanceSection: some View {
         let accent = LineupAccent.accent(forHex: accentHex)
         let bgMode = LineupBackgroundTheme(rawValue: backgroundThemeRaw) ?? .dynamic
-        let themeLabel = bgMode == .tinted ? accent.name : "\(accent.name) · \(bgMode.label(for: accent))"
+        let themeLabel = christmasEnabled
+            ? "Christmas"
+            : (bgMode == .tinted ? accent.name : "\(accent.name) · \(bgMode.label(for: accent))")
         let footerText = MobileNavigationStyle.supportsGlass
             ? "Off uses Lineup’s rectangular navigation bar. On uses Apple’s Liquid Glass."
             : "Lineup’s rectangular navigation bar is enabled. Liquid Glass requires iOS 26 or later."

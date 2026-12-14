@@ -193,21 +193,26 @@ enum LineupBackgroundTheme: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
-/// Shared background canvas honoring Black, <Accent>, and Dynamic theme modes.
+/// Shared background canvas honoring Black, <Accent>, Dynamic, and opt-in Christmas theme.
 struct LineupThemeBackdrop: View {
     @AppStorage(LineupBackgroundTheme.storageKey) private var backgroundRaw = LineupBackgroundTheme.dynamic.rawValue
     @AppStorage(LineupAccent.storageKey) private var accentHex = LineupAccent.red.hex
+    @AppStorage(LineupHolidayTheme.enabledKey) private var christmasEnabled = false
 
     var body: some View {
         let mode = LineupBackgroundTheme(rawValue: backgroundRaw) ?? .dynamic
         let accent = LineupAccent.accent(forHex: accentHex)
-        switch mode {
-        case .black:
-            Color.black
-        case .tinted:
-            accent.tintedGround
-        case .dynamic:
-            accent.dynamicGuideGround
+        if christmasEnabled && mode != .black {
+            LineupChristmasBackdrop()
+        } else {
+            switch mode {
+            case .black:
+                Color.black
+            case .tinted:
+                accent.tintedGround
+            case .dynamic:
+                accent.dynamicGuideGround
+            }
         }
     }
 }
