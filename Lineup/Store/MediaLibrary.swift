@@ -4929,7 +4929,9 @@ final class MediaLibrary {
             defaults.removeObject(forKey: hideUnavailablePlaylistTitlesKey)
         }
         trendingShelvesMemo = nil
+        #if os(iOS)
         mixedHeroRevision &+= 1
+        #endif
         if defaults === UserDefaults.standard { CloudSettingsSync.shared.localSettingsChanged() }
     }
 
@@ -4943,7 +4945,9 @@ final class MediaLibrary {
         guard !loaded.isEmpty else { return }
         playlistCatalogRevision &+= 1
         trendingShelvesMemo = nil
+        #if os(iOS)
         mixedHeroRevision &+= 1
+        #endif
     }
 
     /// Returns `false` only when "Hide Titles Not in Playlist" is enabled, at
