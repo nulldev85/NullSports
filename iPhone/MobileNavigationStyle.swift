@@ -98,7 +98,6 @@ struct MobileLineupNavigationBar: View {
     let activate: (MobileNavigationTab) -> Void
     @AppStorage(MobileNavigationOrder.storageKey) private var savedOrder = MobileNavigationOrder.defaultValue
     @AppStorage(LineupFontChoice.storageKey) private var fontChoiceRaw = LineupFontChoice.sfRounded.rawValue
-    @AppStorage(LineupHolidayTheme.enabledKey) private var christmasEnabled = false
     @ScaledMetric(relativeTo: .caption2) private var labelSize: CGFloat = 10
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var compactBloomSettled = false
@@ -145,13 +144,6 @@ struct MobileLineupNavigationBar: View {
         .padding(MobileLineupNavigationLayout.padding)
         .clipShape(Capsule())
         .modifier(MobileNavigationSurface(liquidGlass: liquidGlass))
-        .overlay(alignment: .top) {
-            if christmasEnabled && !compact {
-                LineupChristmasLightsString(bulbCount: 11, swagDepth: 4.5, bulbScale: 0.82)
-                    .padding(.horizontal, 14)
-                    .offset(y: -3)
-            }
-        }
         .scaleEffect(x: needsGlassBloom ? 1.30 : 1, y: needsGlassBloom ? 0.94 : 1, anchor: .leading)
         .background(MobileLineupNavigationBoundary(navigation: navigation).allowsHitTesting(false))
         .frame(maxWidth: .infinity, alignment: .leading)

@@ -74,6 +74,20 @@ struct MainView: View {
                 LineupSnowfallOverlay(paused: inlinePlayerFullscreen, flakeCount: 34)
             }
         }
+        .overlay(alignment: .top) {
+            if christmasEnabled && !inlinePlayerFullscreen {
+                LineupChristmasLightsString(bulbCount: 13, swagDepth: 5.5, bulbScale: 0.88)
+                    .padding(.horizontal, 6)
+                    .padding(.top, 2)
+            }
+        }
+        .overlay(alignment: .bottom) {
+            if christmasEnabled && !inlinePlayerFullscreen {
+                LineupChristmasLightsString(bulbCount: 11, swagDepth: 4.5, bulbScale: 0.80)
+                    .padding(.horizontal, 28)
+                    .padding(.bottom, navigationGlass ? 54 : 58)
+            }
+        }
         // A title chosen in the player's More Like This opens in the Library.
         .onReceive(NotificationCenter.default.publisher(for: .lineupOpenLibraryTitle)) { _ in
             tab = MobileNavigationTab.library.rawValue
