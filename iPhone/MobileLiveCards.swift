@@ -360,7 +360,9 @@ struct MobileFeaturedGameCarousel<Card: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @State private var index = 0
+    @State private var direction = 1
     @State private var isDragging = false
+    @State private var dragOffset: CGFloat = 0
 
     private struct RotationKey: Equatable {
         let ids: [String]
@@ -377,29 +379,62 @@ struct MobileFeaturedGameCarousel<Card: View>: View {
         games.count > 1 && isActive && scenePhase == .active && !isDragging && !reduceMotion && !voiceOver
     }
 
+    private var glideAnimation: Animation? {
+        reduceMotion ? nil : .timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.7)
+    }
+
+    private var cardTransition: AnyTransition {
+        if reduceMotion { return .opacity }
+        let insertionEdge: Edge = direction >= 0 ? .trailing : .leading
+        let removalEdge: Edge = direction >= 0 ? .leading : .trailing
+        return .asymmetric(
+            insertion: .move(edge: insertionEdge).combined(with: .opacity),
+            removal: .move(edge: removalEdge).combined(with: .opacity)
+        )
+    }
+
     var body: some View {
         if let current = games.indices.contains(safeIndex) ? games[safeIndex] : games.first {
             VStack(spacing: 10) {
                 ZStack {
                     card(current)
                         .id(current.id)
-                        .transition(.opacity)
+                        .offset(x: dragOffset)
+                        .transition(cardTransition)
                 }
-                .animation(reduceMotion ? nil : .easeInOut(duration: 0.35), value: current.id)
+                .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+                .animation(glideAnimation, value: current.id)
                 .simultaneousGesture(
-                    DragGesture(minimumDistance: 24)
+                    DragGesture(minimumDistance: 20)
                         .onChanged { value in
-                            if abs(value.translation.width) > abs(value.translation.height) * 1.25 {
+                            let dx = value.translation.width
+                            let dy = value.translation.height
+                            if isDragging || abs(dx) > abs(dy) * 1.25 {
                                 isDragging = true
+                                dragOffset = max(-72, min(72, dx * 0.42))
                             }
                         }
                         .onEnded { value in
-                            defer { isDragging = false }
-                            guard games.count > 1 else { return }
+                            let wasDragging = isDragging
+                            isDragging = false
+                            guard games.count > 1 else {
+                                dragOffset = 0
+                                return
+                            }
                             let dx = value.translation.width
                             let dy = value.translation.height
-                            guard abs(dx) > 36, abs(dx) > abs(dy) * 1.3 else { return }
-                            step(dx < 0 ? 1 : -1)
+                            if wasDragging, abs(dx) > 36, abs(dx) > abs(dy) * 1.2 {
+                                let delta = dx < 0 ? 1 : -1
+                                direction = delta
+                                withAnimation(glideAnimation) {
+                                    dragOffset = 0
+                                    index = (safeIndex + delta + games.count) % games.count
+                                }
+                            } else {
+                                withAnimation(reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.85)) {
+                                    dragOffset = 0
+                                }
+                            }
                         }
                 )
 
@@ -407,7 +442,9 @@ struct MobileFeaturedGameCarousel<Card: View>: View {
                     HStack(spacing: 5) {
                         ForEach(games.indices, id: \.self) { page in
                             Button {
-                                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.28)) {
+                                guard page != safeIndex else { return }
+                                direction = page > safeIndex ? 1 : -1
+                                withAnimation(glideAnimation) {
                                     index = page
                                 }
                             } label: {
@@ -421,7 +458,7 @@ struct MobileFeaturedGameCarousel<Card: View>: View {
                             .accessibilityLabel("Featured game \(page + 1) of \(games.count)")
                         }
                     }
-                    .animation(.easeOut(duration: 0.2), value: safeIndex)
+                    .animation(.easeOut(duration: 0.28), value: safeIndex)
                 }
             }
             .onChange(of: games.map(\.id)) { _, ids in
@@ -442,8 +479,9 @@ struct MobileFeaturedGameCarousel<Card: View>: View {
 
     private func step(_ delta: Int) {
         guard games.count > 1 else { return }
+        direction = delta >= 0 ? 1 : -1
         let target = (safeIndex + delta + games.count) % games.count
-        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.35)) {
+        withAnimation(glideAnimation) {
             index = target
         }
     }
