@@ -411,6 +411,11 @@ final class MediaLibrary {
     private let streamingHiddenKey = "Lineup.streamingServices.hidden"
     private let trendingHiddenKey = "Lineup.trendingRows.hidden"
     private let collectionsRowHiddenKey = "Lineup.collectionsRow.hidden"
+    private let hideUnavailablePlaylistTitlesKey = "Lineup.hideUnavailablePlaylistTitles.v1"
+    private(set) var hideUnavailablePlaylistTitles: Bool = false
+    /// Incremented when IPTV VOD catalogs finish loading so playlist-filtered
+    /// shelves and hero items re-evaluate automatically.
+    private(set) var playlistCatalogRevision: Int = 0
     private let shelfOrderKey = "Lineup.libraryShelfOrder.v1"
     private let shelfNamesKey = "Lineup.libraryShelfNames.v1"
     private let heroCatalogKey = "Lineup.mediaHeroCatalog.v1"
@@ -636,6 +641,7 @@ final class MediaLibrary {
         }
         showsStreamingServices = !defaults.bool(forKey: streamingHiddenKey)
         showsCollectionsRow = !defaults.bool(forKey: collectionsRowHiddenKey)
+        hideUnavailablePlaylistTitles = defaults.bool(forKey: hideUnavailablePlaylistTitlesKey)
         hiddenTrendingRows = Set(defaults.stringArray(forKey: trendingHiddenKey) ?? [])
         shelfOrder = defaults.stringArray(forKey: shelfOrderKey) ?? []
         shelfNames = defaults.dictionary(forKey: shelfNamesKey) as? [String: String] ?? [:]
@@ -696,7 +702,10 @@ final class MediaLibrary {
     /// Every shelf: each server's, servers in the order they were added, then
     /// the MDBList shelves that draw on all of them.
     private var sourceCatalogs: [MediaCatalog] {
-        profiles.flatMap { servers[$0.id]?.catalogs ?? [] } + mdbListShelves + providerShelves
+        let raw = profiles.flatMap { servers[$0.id]?.catalogs ?? [] } + mdbListShelves + providerShelves
+        guard hideUnavailablePlaylistTitles, hasPlaylistVOD else { return raw }
+        _ = playlistCatalogRevision
+        return raw.map(filteredForPlaylist)
     }
 
     #if os(iOS)
@@ -930,7 +939,7 @@ final class MediaLibrary {
         let sources = sourceCatalogs
         if let list = heroListCatalog, list.id == selectedHeroCatalogID, !list.items.isEmpty,
            !sources.contains(where: { $0.id == list.id && !$0.items.isEmpty }) {
-            return list
+            return filteredForPlaylist(list)
         }
         // The hero draws ten titles. Return its source unchanged so rendering
         // a slide/Settings choice never remaps a 30,000-title shelf first.
@@ -4910,6 +4919,51 @@ final class MediaLibrary {
     /// Whether at least one IPTV VOD provider is currently signed in and shown.
     var hasPlaylistVOD: Bool { !providerVOD.shown.isEmpty }
 
+    func setHideUnavailablePlaylistTitles(_ hide: Bool) {
+        guard hideUnavailablePlaylistTitles != hide else { return }
+        hideUnavailablePlaylistTitles = hide
+        if hide {
+            defaults.set(true, forKey: hideUnavailablePlaylistTitlesKey)
+            Task { await warmPlaylistAvailabilityCatalogs() }
+        } else {
+            defaults.removeObject(forKey: hideUnavailablePlaylistTitlesKey)
+        }
+        trendingShelvesMemo = nil
+        mixedHeroRevision &+= 1
+        if defaults === UserDefaults.standard { CloudSettingsSync.shared.localSettingsChanged() }
+    }
+
+    /// Ensures connected IPTV VOD catalogs are loaded into memory so playlist
+    /// availability checks and filtering have authoritative results.
+    func warmPlaylistAvailabilityCatalogs() async {
+        guard hasPlaylistVOD else { return }
+        let needsLoad = providerVOD.shown.contains { providerVOD.ready($0.id) == nil }
+        guard needsLoad else { return }
+        let loaded = await providerVOD.catalogs()
+        guard !loaded.isEmpty else { return }
+        playlistCatalogRevision &+= 1
+        trendingShelvesMemo = nil
+        mixedHeroRevision &+= 1
+    }
+
+    /// Returns `false` only when "Hide Titles Not in Playlist" is enabled, at
+    /// least one IPTV VOD playlist is connected and loaded, and this movie/show
+    /// has no match in any connected playlist.
+    func shouldShowInLibrary(_ item: MediaItem) -> Bool {
+        guard hideUnavailablePlaylistTitles, hasPlaylistVOD else { return true }
+        guard item.type == "Movie" || item.isSeries || item.type == "Episode" else { return true }
+        _ = playlistCatalogRevision
+        return knownPlaylistAvailability(for: item) != .unavailable
+    }
+
+    private func filteredForPlaylist(_ catalog: MediaCatalog) -> MediaCatalog {
+        guard hideUnavailablePlaylistTitles, hasPlaylistVOD else { return catalog }
+        _ = playlistCatalogRevision
+        let kept = catalog.items.filter { shouldShowInLibrary($0) }
+        guard kept.count != catalog.items.count else { return catalog }
+        return MediaCatalog(root: catalog.root, items: kept)
+    }
+
     /// Fast synchronous lookup using already-loaded IPTV VOD indexes.
     /// Returns `nil` when at least one provider catalog still needs to load
     /// before a negative result can be trusted.
@@ -5800,6 +5854,7 @@ final class MediaLibrary {
         isMDBListConnected = MDBListKeychainStore.apiKey() != nil
         showsStreamingServices = !defaults.bool(forKey: streamingHiddenKey)
         showsCollectionsRow = !defaults.bool(forKey: collectionsRowHiddenKey)
+        hideUnavailablePlaylistTitles = defaults.bool(forKey: hideUnavailablePlaylistTitlesKey)
         hiddenTrendingRows = Set(defaults.stringArray(forKey: trendingHiddenKey) ?? [])
         shelfOrder = defaults.stringArray(forKey: shelfOrderKey) ?? []
         shelfNames = defaults.dictionary(forKey: shelfNamesKey) as? [String: String] ?? [:]
@@ -5891,7 +5946,10 @@ extension MediaLibrary {
     /// The trending rows the Library shows, in their order, each with the
     /// titles the connected sources can play.
     var trendingShelves: [MediaCatalog] {
-        let key = streamingMemoKey + "|" + hiddenTrendingRows.sorted().joined(separator: ",")
+        let playlistKey = (hideUnavailablePlaylistTitles && hasPlaylistVOD)
+            ? "1:\(playlistCatalogRevision)"
+            : "0"
+        let key = streamingMemoKey + "|" + hiddenTrendingRows.sorted().joined(separator: ",") + "|" + playlistKey
         if let memo = trendingShelvesMemo, memo.key == key { return memo.shelves }
         let sources = recordSources
         let charts = showsCatalogRows
@@ -5899,6 +5957,9 @@ extension MediaLibrary {
             guard !hiddenTrendingRows.contains(row.id) else { return nil }
             var items = (trendingTitles[row.id] ?? []).filter { item in item.serverID.map { sources.contains($0) } ?? false }
             if items.isEmpty, charts { items = catalogTrending[row.id] ?? [] }
+            if hideUnavailablePlaylistTitles, hasPlaylistVOD {
+                items = items.filter { shouldShowInLibrary($0) }
+            }
             return items.isEmpty ? nil : MediaCatalog(root: row.root, items: items)
         }
         trendingShelvesMemo = (key, shelves)

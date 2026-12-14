@@ -498,6 +498,16 @@ struct AccountView: View {
             TVSettingsLink(symbol: "text.book.closed", title: "Metadata",
                            detail: "Choose the sources for movie, show and episode information.",
                            value: media.metadataSource.title) { LibraryMetadataSettingsView().environment(media) }
+            if media.hasPlaylistVOD || media.hideUnavailablePlaylistTitles {
+                TVSettingsAction(symbol: "line.3.horizontal.decrease.circle",
+                                 title: "Hide Titles Not in Playlist",
+                                 detail: media.hideUnavailablePlaylistTitles
+                                     ? "Library only shows movies and shows available in your connected playlist."
+                                     : "Library shows all catalog titles, including ones not in your playlist.",
+                                 value: media.hideUnavailablePlaylistTitles ? "On" : "Off") {
+                    media.setHideUnavailablePlaylistTitles(!media.hideUnavailablePlaylistTitles)
+                }
+            }
             TVSettingsAction(symbol: "folder", title: "Collections", detail: "Group titles your own way.",
                              value: media.personalCollections.count.formatted()) { showingCollections = true }
             TVSettingsAction(symbol: "plus.rectangle.on.rectangle", title: "Add Shelf",

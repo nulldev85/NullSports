@@ -65,7 +65,9 @@ struct MediaLibraryHero: View {
     #endif
 
     private var items: [MediaItem] {
-        MediaHeroCatalogSelection.featuredItems(in: catalog).map { media.displayItem($0) }
+        MediaHeroCatalogSelection.featuredItems(in: catalog)
+            .map { media.displayItem($0) }
+            .filter { media.shouldShowInLibrary($0) }
     }
 
     var body: some View {
@@ -185,6 +187,10 @@ struct MediaLibraryHero: View {
         // The title on screen, then the one after it, so the next slide
         // arrives with its chips already found.
         .task(id: items.indices.contains(index) ? media.metadataRequestKey(for: items[index]) : "") {
+            if media.hideUnavailablePlaylistTitles {
+                await media.warmPlaylistAvailabilityCatalogs()
+                guard !Task.isCancelled else { return }
+            }
             guard !items.isEmpty else { return }
             let current = min(index, items.count - 1)
             for offset in [current, (current + 1) % items.count] {
