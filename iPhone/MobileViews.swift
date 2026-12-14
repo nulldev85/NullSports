@@ -78,7 +78,7 @@ struct MainView: View {
             if christmasEnabled && !inlinePlayerFullscreen {
                 LineupChristmasLightsString(bulbCount: 13, swagDepth: 4.5, bulbScale: 0.80)
                     .padding(.horizontal, 6)
-                    .padding(.top, 42)
+                    .padding(.top, 50)
                     .ignoresSafeArea(.container, edges: .top)
             }
         }
