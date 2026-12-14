@@ -833,7 +833,7 @@ final class MobileTabBarStyle {
                 Self.applyTabFont(to: scrollEdge)
                 bar.scrollEdgeAppearance = scrollEdge
             } else {
-                bar.scrollEdgeAppearance = appearance
+                bar.scrollEdgeAppearance = nil
             }
         } else {
             let appearance = nativeAppearance?.copy() as? UITabBarAppearance ?? UITabBarAppearance()
