@@ -798,6 +798,13 @@ struct MobileLiveView: View {
         }
         .padding(.horizontal, 20).padding(.bottom, 14)
         .frame(height: Self.mastheadHeight, alignment: .bottom)
+        .overlay(alignment: .top) {
+            if christmasEnabled {
+                LineupChristmasLightsString(bulbCount: 13, swagDepth: 5, bulbScale: 0.85)
+                    .padding(.horizontal, 10)
+                    .offset(y: -4)
+            }
+        }
     }
 
     /// Horizontal one-tap Sport & League filter rail, keeping the exact 48pt

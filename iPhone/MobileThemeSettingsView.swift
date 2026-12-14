@@ -276,6 +276,13 @@ struct MobileThemeSettingsView: View {
                     lineWidth: 1
                 )
         )
+        .overlay(alignment: .top) {
+            if christmasEnabled {
+                LineupChristmasLightsString(bulbCount: 10, swagDepth: 4.5, bulbScale: 0.78)
+                    .padding(.horizontal, 12)
+                    .offset(y: -3)
+            }
+        }
     }
 
     @ViewBuilder

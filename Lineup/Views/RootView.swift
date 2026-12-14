@@ -258,6 +258,13 @@ private struct TVTabStrip: View {
             .padding(.horizontal, 10).padding(.vertical, 6)
             .background(Color.white.opacity(0.055), in: Capsule())
             .overlay(Capsule().strokeBorder(christmasEnabled ? LineupHolidayTheme.gold.opacity(0.28) : Color.white.opacity(0.09), lineWidth: 1))
+            .overlay(alignment: .bottom) {
+                if christmasEnabled {
+                    LineupChristmasLightsString(bulbCount: 14, swagDepth: 6, bulbScale: 1.08)
+                        .padding(.horizontal, 26)
+                        .offset(y: 26)
+                }
+            }
         }
         .frame(maxWidth: .infinity)
         .overlay(alignment: .leading) {

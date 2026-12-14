@@ -180,3 +180,139 @@ struct LineupSnowfallOverlay: View {
         }
     }
 }
+
+/// Realistic draped Christmas string lights with scalloped dark wire, bulb
+/// sockets, glowing teardrop glass bulbs, specular filament highlights, and
+/// gentle warm breathing halos — rendered on a single lightweight `Canvas`.
+struct LineupChristmasLightsString: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    var bulbCount: Int = 11
+    var swagDepth: CGFloat = 6
+    var bulbScale: CGFloat = 1.0
+    var paused: Bool = false
+
+    private static let bulbColors: [Color] = [
+        Color(red: 1.00, green: 0.22, blue: 0.27), // Ruby red
+        Color(red: 1.00, green: 0.76, blue: 0.20), // Warm gold
+        Color(red: 0.18, green: 0.88, blue: 0.44), // Emerald green
+        Color(red: 0.25, green: 0.72, blue: 1.00), // Ice blue
+        Color(red: 1.00, green: 0.92, blue: 0.72)  // Warm incandescent white
+    ]
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 20.0, paused: reduceMotion || paused)) { timeline in
+            let t = reduceMotion ? 0.0 : timeline.date.timeIntervalSinceReferenceDate
+            Canvas(opaque: false, rendersAsynchronously: true) { context, size in
+                let width = size.width
+                guard width > 24, bulbCount >= 2 else { return }
+
+                let topY: CGFloat = 2
+                let count = max(2, bulbCount)
+                let spans = max(1, count / 3)
+                let spanWidth = width / CGFloat(spans)
+
+                // 1. Draw the scalloped dark pine wire
+                var wire = Path()
+                wire.move(to: CGPoint(x: 0, y: topY))
+                for s in 0..<spans {
+                    let x0 = CGFloat(s) * spanWidth
+                    let x1 = x0 + spanWidth
+                    let ctrl = CGPoint(x: (x0 + x1) * 0.5, y: topY + swagDepth * 2.0)
+                    wire.addQuadCurve(to: CGPoint(x: x1, y: topY), control: ctrl)
+                }
+                context.stroke(
+                    wire,
+                    with: .color(Color(red: 0.08, green: 0.16, blue: 0.11).opacity(0.92)),
+                    style: StrokeStyle(lineWidth: 1.6 * bulbScale, lineCap: .round)
+                )
+
+                // Helper to evaluate point on the scalloped quad curve at x
+                func wireY(at x: CGFloat) -> CGFloat {
+                    let s = min(spans - 1, max(0, Int(x / spanWidth)))
+                    let localT = max(0, min(1, (x - CGFloat(s) * spanWidth) / spanWidth))
+                    // Quadratic Bezier y(t) = (1-t)^2*y0 + 2(1-t)t*yc + t^2*y1
+                    let yc = topY + swagDepth * 2.0
+                    let oneMinus = 1 - localT
+                    return oneMinus * oneMinus * topY + 2 * oneMinus * localT * yc + localT * localT * topY
+                }
+
+                // 2. Draw sockets, warm glow halos, teardrop bulbs & bright filaments
+                let inset: CGFloat = 14 * bulbScale
+                let usable = max(1, width - inset * 2)
+                for i in 0..<count {
+                    let frac = count == 1 ? 0.5 : CGFloat(i) / CGFloat(count - 1)
+                    let x = inset + usable * frac
+                    let y = wireY(at: x)
+                    let color = Self.bulbColors[i % Self.bulbColors.count]
+                    // Gentle staggered twinkle per bulb (0.72 ... 1.0)
+                    let phase = Double(i) * 1.15
+                    let pulse = reduceMotion ? 0.92 : (0.76 + 0.24 * (0.5 + 0.5 * sin(t * 2.1 + phase)))
+
+                    let socketW: CGFloat = 3.6 * bulbScale
+                    let socketH: CGFloat = 3.2 * bulbScale
+                    let bulbW: CGFloat = 5.6 * bulbScale
+                    let bulbH: CGFloat = 8.4 * bulbScale
+                    let bulbCenter = CGPoint(x: x, y: y + socketH + bulbH * 0.52)
+
+                    // Outer soft radial light halo
+                    let haloRadius: CGFloat = 16.0 * bulbScale * CGFloat(0.88 + 0.16 * pulse)
+                    let haloRect = CGRect(
+                        x: bulbCenter.x - haloRadius,
+                        y: bulbCenter.y - haloRadius,
+                        width: haloRadius * 2,
+                        height: haloRadius * 2
+                    )
+                    context.fill(
+                        Path(ellipseIn: haloRect),
+                        with: .radialGradient(
+                            Gradient(colors: [
+                                color.opacity(0.55 * pulse),
+                                color.opacity(0.18 * pulse),
+                                color.opacity(0.0)
+                            ]),
+                            center: bulbCenter,
+                            startRadius: 1,
+                            endRadius: haloRadius
+                        )
+                    )
+
+                    // Dark bulb socket
+                    let socketRect = CGRect(x: x - socketW * 0.5, y: y - 0.5, width: socketW, height: socketH)
+                    context.fill(
+                        Path(roundedRect: socketRect, cornerRadius: 1 * bulbScale),
+                        with: .color(Color(red: 0.12, green: 0.18, blue: 0.14))
+                    )
+
+                    // Glass bulb body
+                    let bulbRect = CGRect(
+                        x: bulbCenter.x - bulbW * 0.5,
+                        y: bulbCenter.y - bulbH * 0.5,
+                        width: bulbW,
+                        height: bulbH
+                    )
+                    context.fill(
+                        Path(ellipseIn: bulbRect),
+                        with: .color(color.opacity(0.95 * pulse))
+                    )
+
+                    // Hot filament core highlight
+                    let coreW = bulbW * 0.44
+                    let coreH = bulbH * 0.48
+                    let coreRect = CGRect(
+                        x: bulbCenter.x - coreW * 0.5,
+                        y: bulbCenter.y - coreH * 0.55,
+                        width: coreW,
+                        height: coreH
+                    )
+                    context.fill(
+                        Path(ellipseIn: coreRect),
+                        with: .color(Color.white.opacity(0.85 * pulse))
+                    )
+                }
+            }
+        }
+        .frame(height: (swagDepth + 24) * bulbScale)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
