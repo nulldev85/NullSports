@@ -235,7 +235,9 @@ jobs:
   test-duo:
     if: ${{ github.event_name != 'workflow_dispatch' || inputs.fast_ipa != true }}
     runs-on: xcode-27
-    timeout-minutes: 30
+    # It builds the whole app before its test, which on a slow runner alone
+    # takes most of half an hour; the same allowance as `test`.
+    timeout-minutes: 50
     steps:
       - name: Checkout source
         uses: actions/checkout@v5
