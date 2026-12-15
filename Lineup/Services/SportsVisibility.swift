@@ -42,6 +42,7 @@ enum SportsCategory: String, CaseIterable, Identifiable, Sendable {
     case baseball
     case mma
     case tennis
+    case cricket
 
     var id: String { rawValue }
 
@@ -55,6 +56,7 @@ enum SportsCategory: String, CaseIterable, Identifiable, Sendable {
         case .baseball: "Baseball"
         case .mma: "MMA"
         case .tennis: "Tennis"
+        case .cricket: "Cricket"
         }
     }
 
@@ -68,6 +70,7 @@ enum SportsCategory: String, CaseIterable, Identifiable, Sendable {
         case .baseball: "baseball.fill"
         case .mma: "figure.boxing"
         case .tennis: "tennis.racket"
+        case .cricket: "figure.cricket"
         }
     }
 
@@ -81,6 +84,7 @@ enum SportsCategory: String, CaseIterable, Identifiable, Sendable {
         case .baseball: [.mlb]
         case .mma: [.ufc]
         case .tennis: [.atp, .wta]
+        case .cricket: [.cricket]
         }
     }
 }
@@ -122,6 +126,7 @@ enum SportsShelfOrder {
         case nascar
         case atp
         case wta
+        case cricket
         case otherLeagues
 
         var id: String { rawValue }
@@ -142,6 +147,7 @@ enum SportsShelfOrder {
             case .nascar: "NASCAR"
             case .atp: "ATP Tennis"
             case .wta: "WTA Tennis"
+            case .cricket: "Cricket"
             case .otherLeagues: "Other Leagues"
             }
         }
@@ -169,6 +175,7 @@ enum SportsShelfOrder {
             case .nascar: .nascar
             case .atp: .atp
             case .wta: .wta
+            case .cricket: .cricket
             case .liveNow, .followed, .otherLeagues: nil
             }
         }
@@ -187,6 +194,7 @@ enum SportsShelfOrder {
             case .nascar: .nascar
             case .atp: .atp
             case .wta: .wta
+            case .cricket: .cricket
             }
         }
     }

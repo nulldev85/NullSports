@@ -178,7 +178,7 @@ struct MediaDetailScreen: View {
         }
         .navigationDestination(item: $pushed) { item in MediaBrowseDestination(item: item) }
         .task(id: subject.libraryKey) {
-            guard media.hasPlaylistVOD else {
+            guard media.hasCheckableSources else {
                 playlistAvailability = nil
                 return
             }
@@ -208,7 +208,7 @@ struct MediaDetailScreen: View {
         .onDisappear { tabBar?.pageDisappeared(tabBarPageID) }
         .navigationDestination(item: $pushed) { item in MediaBrowseDestination(item: item) }
         .task(id: subject.libraryKey) {
-            guard media.hasPlaylistVOD else {
+            guard media.hasCheckableSources else {
                 playlistAvailability = nil
                 return
             }
@@ -320,7 +320,7 @@ struct MediaDetailScreen: View {
                     metaLine.frame(maxWidth: .infinity, alignment: .center).multilineTextAlignment(.center)
                     if isCatalogOnly { catalogActions } else { actions }
                     overview
-                    if media.hasPlaylistVOD {
+                    if media.hasCheckableSources {
                         playlistAvailabilityBadge
                             .frame(maxWidth: .infinity, alignment: .center)
                     }
@@ -372,7 +372,7 @@ struct MediaDetailScreen: View {
                             .padding(.horizontal, horizontalPadding)
                             .lineupFocusRegion()
                     }
-                    if media.hasPlaylistVOD {
+                    if media.hasCheckableSources {
                         playlistAvailabilityBadge
                             .padding(.horizontal, horizontalPadding)
                     }
@@ -742,12 +742,12 @@ struct MediaDetailScreen: View {
         let fontSize: CGFloat = 12.5
         #endif
         switch status {
-        case .available:
+        case .available(let source):
             HStack(spacing: 6) {
                 Image(systemName: "checkmark.circle.fill")
                     .font(.system(size: iconSize, weight: .semibold))
                     .foregroundStyle(Color(red: 0.25, green: 0.82, blue: 0.44))
-                Text("Available in Playlist")
+                Text(source.map { "Available in \($0)" } ?? "Available in Playlist")
                     .font(.inter(fontSize, .medium))
                     .foregroundStyle(.white.opacity(0.80))
             }
@@ -757,7 +757,7 @@ struct MediaDetailScreen: View {
                 Image(systemName: "info.circle.fill")
                     .font(.system(size: iconSize, weight: .semibold))
                     .foregroundStyle(Color(red: 0.96, green: 0.63, blue: 0.14))
-                Text("Not in Playlist")
+                Text(media.unavailableSourceLabel)
                     .font(.inter(fontSize, .medium))
                     .foregroundStyle(.white.opacity(0.80))
             }

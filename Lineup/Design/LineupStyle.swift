@@ -555,6 +555,7 @@ enum LineupStyle {
         case .soccer: return leagues.football
         case .f1: return leagues.combat
         case .nascar: return leagues.college
+        case .cricket: return Color(red: 0.14, green: 0.68, blue: 0.38)
         }
     }
 }

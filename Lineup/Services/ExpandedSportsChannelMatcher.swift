@@ -54,6 +54,37 @@ enum ExpandedSportsChannelMatcher {
         return confirms ? 300 : nil
     }
 
+    static func cricket(_ game: SportsGame) -> ProfessionalChannelMatcher.PreparedGame {
+        func aliases(_ name: String, _ abbreviation: String) -> [String] {
+            let normalized = ProfessionalChannelMatcher.normalize(name)
+            let code = ProfessionalChannelMatcher.normalize(abbreviation)
+            let unsafe: Set<String> = ["united", "city", "stars", "kings", "royals", "giants", "warriors", "blues", "reds", "region"]
+            return Array(Set([normalized, code.count >= 3 ? code : ""]
+                .filter { !$0.isEmpty && !unsafe.contains($0) })).map(ProfessionalChannelMatcher.pad)
+        }
+        return .init(away: aliases(game.awayTeam, game.awayAbbreviation),
+                     home: aliases(game.homeTeam, game.homeAbbreviation), start: game.start, isLive: game.isLive)
+    }
+
+    static func cricketScore(channel: ProfessionalChannelMatcher.PreparedChannel,
+                             prepared: ProfessionalChannelMatcher.PreparedGame, game: SportsGame, now: Date) -> Int? {
+        guard channel.eligible, !prepared.away.isEmpty, !prepared.home.isEmpty else { return nil }
+        let shared = Set(prepared.away).intersection(prepared.home)
+        let away = prepared.away.filter { !shared.contains($0) }, home = prepared.home.filter { !shared.contains($0) }
+        func identifies(_ text: String) -> Bool {
+            away.contains(where: text.contains) && home.contains(where: text.contains)
+        }
+        let point = game.isLive ? now : game.start
+        let current = channel.listings.filter { $0.start <= point && point < $0.end }
+        let confirms = current.contains {
+            !archive($0.text, at: game.start) && identifies($0.text)
+        }
+        let generic: Set<String> = ["", "live", "cricket", "live cricket", "no program information", "no guide information", "tba"]
+        let silent = current.allSatisfy { generic.contains($0.title) && $0.detail.isEmpty }
+        if !archive(channel.padded, at: game.start), identifies(channel.padded) && (confirms || silent) { return 400 }
+        return confirms ? 300 : nil
+    }
+
     static func racingScore(channel: ProfessionalChannelMatcher.PreparedChannel, game: SportsGame, now: Date) -> Int? {
         guard channel.eligible, let race = game.race else { return nil }
         let name = ProfessionalChannelMatcher.normalize(game.eventName ?? "")

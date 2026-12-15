@@ -73,6 +73,7 @@ extension SportsLeague {
         switch self {
         case .f1: "https://a.espncdn.com/i/teamlogos/leagues/500/f1.png"
         case .nascar: "https://rf.nascar.com/static/images/NASCAR-logo-300.png"
+        case .cricket: "https://a.espncdn.com/combiner/i?img=/redesign/assets/img/icons/ESPN-icon-cricket.png"
         default: nil
         }
     }

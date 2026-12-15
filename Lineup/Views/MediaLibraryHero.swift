@@ -197,7 +197,7 @@ struct MediaLibraryHero: View {
                 let item = items[offset]
                 await media.resolveMetadata(for: item)
                 guard !Task.isCancelled else { return }
-                if media.hasPlaylistVOD, playlistStatus[item.libraryKey] == nil {
+                if media.hasCheckableSources, playlistStatus[item.libraryKey] == nil {
                     let status = await media.playlistAvailability(for: media.displayItem(item))
                     guard !Task.isCancelled else { return }
                     if status != .hidden {
@@ -306,7 +306,7 @@ struct MediaLibraryHero: View {
                             .frame(width: readableWidth, alignment: .center)
                     }
 
-                    if media.hasPlaylistVOD {
+                    if media.hasCheckableSources {
                         playlistAvailabilityBadge(for: item)
                             .padding(.top, 2)
                     }
@@ -359,12 +359,12 @@ struct MediaLibraryHero: View {
         let status = playlistStatus[item.libraryKey] ?? media.knownPlaylistAvailability(for: item)
         Group {
             switch status {
-            case .available:
+            case .available(let source):
                 HStack(spacing: 6) {
                     Image(systemName: "checkmark.circle.fill")
                         .font(.system(size: availabilityIconSize, weight: .semibold))
                         .foregroundStyle(Color(red: 0.25, green: 0.82, blue: 0.44))
-                    Text("Available in Playlist")
+                    Text(source.map { "Available in \($0)" } ?? "Available in Playlist")
                         .font(.inter(availabilityFontSize, .medium))
                         .foregroundStyle(.white.opacity(0.78))
                 }
@@ -374,7 +374,7 @@ struct MediaLibraryHero: View {
                     Image(systemName: "info.circle.fill")
                         .font(.system(size: availabilityIconSize, weight: .semibold))
                         .foregroundStyle(Color(red: 0.96, green: 0.63, blue: 0.14))
-                    Text("Not in Playlist")
+                    Text(media.unavailableSourceLabel)
                         .font(.inter(availabilityFontSize, .medium))
                         .foregroundStyle(.white.opacity(0.78))
                 }

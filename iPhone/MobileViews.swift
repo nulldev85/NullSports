@@ -1474,9 +1474,10 @@ struct MobileAccountView: View {
                 .buttonStyle(.plain)
             }
 
-            if media.hasPlaylistVOD || media.hideUnavailablePlaylistTitles {
+            if media.hasCheckableSources || media.hideUnavailablePlaylistTitles {
                 cardDivider
-                cardToggleRow("Hide Titles Not in Playlist", symbol: "line.3.horizontal.decrease.circle.fill",
+                cardToggleRow(media.hasIndexedMediaServers ? "Hide Unavailable Titles" : "Hide Titles Not in Playlist",
+                              symbol: "line.3.horizontal.decrease.circle.fill",
                               tint: Color(red: 0.25, green: 0.82, blue: 0.44),
                               isOn: Binding(
                                   get: { media.hideUnavailablePlaylistTitles },

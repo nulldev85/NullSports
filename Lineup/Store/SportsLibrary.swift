@@ -2540,6 +2540,7 @@ final class SportsLibrary {
 
     nonisolated private static func prepared(_ game: SportsGame) -> ProfessionalChannelMatcher.PreparedGame {
         if game.league == .soccer { return ExpandedSportsChannelMatcher.soccer(game) }
+        if game.league == .cricket { return ExpandedSportsChannelMatcher.cricket(game) }
         return ProfessionalChannelMatcher.prepare(
             .init(away: game.awayTeam, home: game.homeTeam,
                   awayAbbreviation: game.awayAbbreviation, homeAbbreviation: game.homeAbbreviation,
@@ -2561,6 +2562,9 @@ final class SportsLibrary {
         }
         if game.league == .soccer {
             return ExpandedSportsChannelMatcher.soccerScore(channel: channel, prepared: preparedGame, game: game, now: now)
+        }
+        if game.league == .cricket {
+            return ExpandedSportsChannelMatcher.cricketScore(channel: channel, prepared: preparedGame, game: game, now: now)
         }
         if game.league.isRacing {
             return ExpandedSportsChannelMatcher.racingScore(channel: channel, game: game, now: now)

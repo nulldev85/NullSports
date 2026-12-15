@@ -206,6 +206,7 @@ func sportsSymbol(_ league: SportsLeague) -> String {
     case .atp, .wta: "tennisball.fill"
     case .soccer: "soccerball"
     case .f1, .nascar: "flag.checkered"
+    case .cricket: "figure.cricket"
     }
 }
 

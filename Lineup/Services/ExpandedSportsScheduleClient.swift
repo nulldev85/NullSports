@@ -183,7 +183,7 @@ actor ExpandedSportsScheduleClient {
         let lookback = start.addingTimeInterval(-12 * 60 * 60)
         let dates = Self.feedDates(from: lookback, to: end)
         return await withTaskGroup(of: (SportsLeague, Result<[SportsGame], Error>).self) { group in
-            for league in [SportsLeague.soccer, .f1, .nascar, .ncaab] {
+            for league in [SportsLeague.soccer, .f1, .nascar, .ncaab, .cricket] {
                 group.addTask {
                     do {
                         let sportEnd = league.isRacing ? max(end, racingTo ?? end) : end
@@ -208,6 +208,8 @@ actor ExpandedSportsScheduleClient {
                                 for try await slate in days { combined += slate }
                                 return combined
                             }
+                        } else if league == .cricket {
+                            games = try await self.cricket()
                         } else {
                             // A weekend is keyed by its first practice. Asking
                             // only for Sunday can miss its race; load the whole
@@ -218,7 +220,8 @@ actor ExpandedSportsScheduleClient {
                             games = try await self.feed(path: "racing/\(path)", day: query, league: league).games
                         }
                         let unique = Dictionary(grouping: games.filter {
-                            $0.start < sportEnd && ($0.start >= start || ($0.state == "in" && $0.start >= lookback))
+                            if league == .cricket && $0.state == "in" { return true }
+                            return $0.start < sportEnd && ($0.start >= start || ($0.state == "in" && $0.start >= lookback))
                         }, by: \.id)
                             .values.compactMap(\.first).sorted { $0.start == $1.start ? $0.id < $1.id : $0.start < $1.start }
                         return (league, .success(unique))
@@ -281,6 +284,125 @@ actor ExpandedSportsScheduleClient {
             }
         }
         return result
+    }
+
+    /// Fetches all active international & domestic cricket series/matches in one
+    /// request from ESPN's unified cricket scoreboard header feed.
+    private func cricket() async throws -> [SportsGame] {
+        guard let url = URL(string: "https://site.web.api.espn.com/apis/v2/scoreboard/header?sport=cricket&region=us&lang=en&contentorigin=espn") else {
+            throw ExpandedSportsError.invalidResponse
+        }
+        if let saved = cache[url], now() < saved.until { return saved.feed.games }
+        if let work = pending[url] { return try await work.value.games }
+        let transport = self.transport
+        let work = Task<Feed, Error> {
+            let data = try await transport(url)
+            let games = try Self.cricketGames(data: data)
+            return Feed(games: games, count: games.count)
+        }
+        pending[url] = work
+        defer { pending[url] = nil }
+        let result = try await work.value
+        let time = now()
+        let hasLive = result.games.contains { $0.state == "in" }
+        let ttl: TimeInterval = hasLive ? 45 : 300
+        cache[url] = Cached(feed: result, until: time.addingTimeInterval(ttl))
+        cache = cache.filter { $0.value.until > time.addingTimeInterval(-86_400) }
+        return result.games
+    }
+
+    static func cricketGames(data: Data) throws -> [SportsGame] {
+        guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let sports = root["sports"] as? [[String: Any]],
+              let cricketSport = sports.first,
+              let leagues = cricketSport["leagues"] as? [[String: Any]] else {
+            throw ExpandedSportsError.invalidResponse
+        }
+        var games: [SportsGame] = []
+        for leagueObj in leagues {
+            let leagueName = text(leagueObj["shortName"]).isEmpty ? text(leagueObj["name"]) : text(leagueObj["shortName"])
+            let events = leagueObj["events"] as? [[String: Any]] ?? []
+            for event in events {
+                let eventID = text(event["id"])
+                guard !eventID.isEmpty,
+                      let start = SportsScheduleClient.parseDate(text(event["date"])),
+                      let sides = event["competitors"] as? [[String: Any]],
+                      sides.count >= 2 else { continue }
+                let away = sides.first(where: { text($0["homeAway"]) == "away" }) ?? sides[0]
+                let home = sides.first(where: { text($0["homeAway"]) == "home" }) ?? sides[1]
+                let awayName = text(away["displayName"]).isEmpty ? text(away["name"]) : text(away["displayName"])
+                let homeName = text(home["displayName"]).isEmpty ? text(home["name"]) : text(home["displayName"])
+                guard !awayName.isEmpty, !homeName.isEmpty,
+                      awayName.uppercased() != "TBD", homeName.uppercased() != "TBD" else { continue }
+
+                let fullStatus = event["fullStatus"] as? [String: Any] ?? [:]
+                let statusType = fullStatus["type"] as? [String: Any] ?? [:]
+                let rawState = text(statusType["state"]).isEmpty ? text(event["status"]) : text(statusType["state"])
+                let state: String
+                switch rawState.lowercased() {
+                case "in", "live": state = "in"
+                case "post", "final", "result": state = "post"
+                case "pre", "scheduled": state = "pre"
+                default: state = "unavailable"
+                }
+
+                let eventType = text(event["eventType"])
+                let statusSummary = text(fullStatus["summary"]).isEmpty ? text(statusType["shortDetail"]) : text(fullStatus["summary"])
+                let statusLabel: String
+                if state == "in" {
+                    statusLabel = statusSummary.isEmpty ? (eventType.isEmpty ? "Live" : "Live · \(eventType)") : statusSummary
+                } else if state == "post" {
+                    statusLabel = statusSummary.isEmpty ? "Final" : statusSummary
+                } else {
+                    statusLabel = [leagueName, eventType].filter { !$0.isEmpty }.joined(separator: " · ")
+                }
+
+                let awayScore = compactCricketScore(text(away["score"]))
+                let homeScore = compactCricketScore(text(home["score"]))
+                let awayColor = optionalText(away["color"])?.replacingOccurrences(of: "#", with: "")
+                let homeColor = optionalText(home["color"])?.replacingOccurrences(of: "#", with: "")
+
+                var game = SportsGame(
+                    id: "cricket-\(eventID)",
+                    league: .cricket,
+                    start: start,
+                    awayTeam: awayName,
+                    homeTeam: homeName,
+                    awayAbbreviation: text(away["abbreviation"]).isEmpty ? String(awayName.prefix(3)).uppercased() : text(away["abbreviation"]),
+                    homeAbbreviation: text(home["abbreviation"]).isEmpty ? String(homeName.prefix(3)).uppercased() : text(home["abbreviation"]),
+                    awayLogo: text(away["logo"]),
+                    homeLogo: text(home["logo"]),
+                    awayScore: awayScore,
+                    homeScore: homeScore,
+                    awayColor: awayColor,
+                    homeColor: homeColor,
+                    awayRecord: optionalText(away["record"]),
+                    homeRecord: optionalText(home["record"]),
+                    venue: optionalText(event["location"]),
+                    location: optionalText(leagueName),
+                    status: statusLabel,
+                    state: state,
+                    broadcast: "",
+                    eventName: nil
+                )
+                game.awayTeamID = text(away["id"])
+                game.homeTeamID = text(home["id"])
+                games.append(game)
+            }
+        }
+        return games
+    }
+
+    /// Trims verbose multi-innings parenthetical notes (e.g. "115 & 217 (46.3 ov, target 340)")
+    /// down to the concise headline score ("217" or "155/7") so cards stay crisp.
+    private static func compactCricketScore(_ raw: String) -> String {
+        guard !raw.isEmpty else { return "" }
+        let noParens = raw.components(separatedBy: "(").first?.trimmingCharacters(in: .whitespacesAndNewlines) ?? raw
+        if let latestInnings = noParens.components(separatedBy: "&").last?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !latestInnings.isEmpty {
+            return latestInnings
+        }
+        return noParens
     }
 
     private func feed(path: String, day: String, league: SportsLeague,

@@ -563,10 +563,16 @@ struct XtreamEnvelope: Codable {
 }
 
 enum SportsLeague: String, Codable, CaseIterable, Identifiable, Sendable {
-    case nfl, nba, nhl, mlb, ncaaf, ncaab, ufc, atp, wta, soccer, f1, nascar
+    case nfl, nba, nhl, mlb, ncaaf, ncaab, ufc, atp, wta, soccer, f1, nascar, cricket
 
     var id: String { rawValue }
-    var shortName: String { self == .soccer ? "Soccer" : rawValue.uppercased() }
+    var shortName: String {
+        switch self {
+        case .soccer: "Soccer"
+        case .cricket: "Cricket"
+        default: rawValue.uppercased()
+        }
+    }
     /// The men's tour and the women's: one sport, two tabs, each under its
     /// own tour's mark the way every other league is under its own.
     var isTennis: Bool { self == .atp || self == .wta }
@@ -575,7 +581,7 @@ enum SportsLeague: String, Codable, CaseIterable, Identifiable, Sendable {
     /// policy, which reads the networks and guide listings rather than a
     /// professional league's team names.
     var isCollege: Bool { self == .ncaaf || self == .ncaab }
-    var requiresConfirmedLiveState: Bool { isTennis || isRacing || self == .soccer }
+    var requiresConfirmedLiveState: Bool { isTennis || isRacing || self == .soccer || self == .cricket }
     var fullName: String {
         switch self {
         case .nfl: "Football"
@@ -590,6 +596,7 @@ enum SportsLeague: String, Codable, CaseIterable, Identifiable, Sendable {
         case .soccer: "Soccer"
         case .f1: "Formula 1"
         case .nascar: "NASCAR Cup Series"
+        case .cricket: "Cricket"
         }
     }
     /// The theme owns the set. These were five literals mixed against one
@@ -638,6 +645,8 @@ enum SportsLeague: String, Codable, CaseIterable, Identifiable, Sendable {
             return text.has(Self.f1Words, Self.f1Phrases)
         case .nascar:
             return text.has(Self.nascarWords, Self.nascarPhrases)
+        case .cricket:
+            return text.has(Self.cricketWords, Self.cricketPhrases)
         default:
             return text.words.contains(rawValue)
                 || text.has(Self.teamWords[self] ?? [], Self.teamPhrases[self] ?? [])
@@ -675,6 +684,8 @@ enum SportsLeague: String, Codable, CaseIterable, Identifiable, Sendable {
     private static let f1Phrases = phrases(f1Terms)
     private static let nascarWords = words(nascarTerms)
     private static let nascarPhrases = phrases(nascarTerms)
+    private static let cricketWords = words(cricketTerms)
+    private static let cricketPhrases = phrases(cricketTerms)
     private static let teamWords: [SportsLeague: Set<String>] = teamTerms.mapValues { words($0) }
     private static let teamPhrases: [SportsLeague: [SportsPhrase]] = teamTerms.mapValues { phrases($0) }
 
@@ -691,6 +702,7 @@ enum SportsLeague: String, Codable, CaseIterable, Identifiable, Sendable {
     private static let soccerTerms = ["soccer", "premier league", "epl", "la liga", "laliga", "bundesliga", "serie a", "ligue 1", "mls", "nwsl", "champions league", "europa league", "world cup", "copa america", "gold cup", "nations league", "afcon", "asian cup", "football", "futbol", "futebol", "bein", "tnt sports", "sky sports", "dazn", "espn", "usa network", "usa net", "peacock", "paramount", "univision", "telemundo", "universo", "apple tv"]
     private static let f1Terms = ["f1", "formula 1", "formula one", "grand prix", "sky sports", "espn", "tsn", "rds", "f1 tv", "apple tv"]
     private static let nascarTerms = ["nascar", "cup series", "motor racing", "fs1", "fs2", "fox sports", "nbc", "usa network", "usa net", "tnt sports", "tru tv", "trutv", "prime video"]
+    private static let cricketTerms = ["cricket", "willow", "willow tv", "sky sports cricket", "fox cricket", "star sports", "sony ten", "ten sports", "supersport cricket", "astro cricket", "ptv sports", "a sports", "tnt sports", "ipl", "bbl", "big bash", "psl", "cpl", "sa20", "the hundred", "ashes", "icc", "t20", "t20i", "odi", "test match"]
 
     // Stored, not computed. As a computed property every one of these arrays
     // was built again on every call, and the call happens once per league per

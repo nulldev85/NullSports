@@ -498,12 +498,12 @@ struct AccountView: View {
             TVSettingsLink(symbol: "text.book.closed", title: "Metadata",
                            detail: "Choose the sources for movie, show and episode information.",
                            value: media.metadataSource.title) { LibraryMetadataSettingsView().environment(media) }
-            if media.hasPlaylistVOD || media.hideUnavailablePlaylistTitles {
+            if media.hasCheckableSources || media.hideUnavailablePlaylistTitles {
                 TVSettingsAction(symbol: "line.3.horizontal.decrease.circle",
-                                 title: "Hide Titles Not in Playlist",
+                                 title: media.hasIndexedMediaServers ? "Hide Unavailable Titles" : "Hide Titles Not in Playlist",
                                  detail: media.hideUnavailablePlaylistTitles
-                                     ? "Library only shows movies and shows available in your connected playlist."
-                                     : "Library shows all catalog titles, including ones not in your playlist.",
+                                     ? "Library only shows movies and shows available in your connected sources."
+                                     : "Library shows all catalog titles, including ones not in your connected sources.",
                                  value: media.hideUnavailablePlaylistTitles ? "On" : "Off") {
                     media.setHideUnavailablePlaylistTitles(!media.hideUnavailablePlaylistTitles)
                 }

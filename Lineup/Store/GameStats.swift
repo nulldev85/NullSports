@@ -52,6 +52,7 @@ extension SportsGame {
             let parts = raw.split(separator: "-").map(String.init)
             guard raw != id, parts.count == 2 else { return nil }
             return .race(path: league == .f1 ? "f1" : "nascar-premier", event: parts[0], session: parts[1])
+        case .cricket: return nil
         }
     }
 }

@@ -16,6 +16,9 @@ struct SportsMark: View {
                 }
             } else if league == .soccer {
                 Image(systemName: "soccerball").resizable().scaledToFit().foregroundStyle(LineupStyle.text)
+            } else if league == .cricket {
+                Image(systemName: "figure.cricket").resizable().scaledToFit()
+                    .foregroundStyle(Color(red: 0.16, green: 0.80, blue: 0.44))
             } else {
                 if league == .nascar {
                     Image("League-nascar").resizable().scaledToFit().padding(3)
