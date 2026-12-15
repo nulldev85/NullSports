@@ -376,6 +376,7 @@ struct MainView: View {
                 libraryUnderTabs: libraryUnderTabs,
                 guideUnderTabs: guideUnderTabs,
                 accent: accent,
+                fontChoiceRaw: fontChoiceRaw,
                 activeProfileID: library.activeProfile?.id,
                 selectedTabBinding: $selectedTab
             )
@@ -584,6 +585,7 @@ private struct TVTabPagesHost: View {
     let libraryUnderTabs: Bool
     let guideUnderTabs: Bool
     let accent: String
+    let fontChoiceRaw: String
     let activeProfileID: UUID?
     @Binding var selectedTabBinding: Int
 
