@@ -356,6 +356,7 @@ struct MediaLibraryHero: View {
 
     @ViewBuilder
     private func playlistAvailabilityBadge(for item: MediaItem) -> some View {
+        let _ = media.playlistCatalogRevision
         let status = playlistStatus[item.libraryKey] ?? media.knownPlaylistAvailability(for: item)
         Group {
             switch status {

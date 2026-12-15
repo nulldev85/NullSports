@@ -733,6 +733,7 @@ struct MediaDetailScreen: View {
 
     @ViewBuilder
     private var playlistAvailabilityBadge: some View {
+        let _ = media.playlistCatalogRevision
         let status = playlistAvailability ?? media.knownPlaylistAvailability(for: subject)
         #if os(tvOS)
         let iconSize: CGFloat = 17

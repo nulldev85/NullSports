@@ -58,9 +58,25 @@ enum ExpandedSportsChannelMatcher {
         func aliases(_ name: String, _ abbreviation: String) -> [String] {
             let normalized = ProfessionalChannelMatcher.normalize(name)
             let code = ProfessionalChannelMatcher.normalize(abbreviation)
-            let unsafe: Set<String> = ["united", "city", "stars", "kings", "royals", "giants", "warriors", "blues", "reds", "region"]
-            return Array(Set([normalized, code.count >= 3 ? code : ""]
-                .filter { !$0.isEmpty && !unsafe.contains($0) })).map(ProfessionalChannelMatcher.pad)
+            let unsafe: Set<String> = [
+                "united", "city", "stars", "kings", "royals", "giants", "warriors",
+                "blues", "reds", "region", "cricket", "club", "xi", "men", "women",
+                "a", "u19", "under", "north", "south", "east", "west", "central"
+            ]
+            var terms: [String] = [normalized]
+            if code.count >= 3 { terms.append(code) }
+            // Include distinctive mascot/franchise words (e.g. "thunder", "strikers",
+            // "scorchers", "sixers", "renegades", "hurricanes", "knight riders").
+            let words = normalized.split(separator: " ").map(String.init)
+            if let last = words.last, last.count >= 4, !unsafe.contains(last) {
+                terms.append(last)
+            }
+            if words.count >= 2 {
+                let firstTwo = words.prefix(2).joined(separator: " ")
+                if !unsafe.contains(firstTwo) { terms.append(firstTwo) }
+            }
+            return Array(Set(terms.filter { !$0.isEmpty && !unsafe.contains($0) }))
+                .map(ProfessionalChannelMatcher.pad)
         }
         return .init(away: aliases(game.awayTeam, game.awayAbbreviation),
                      home: aliases(game.homeTeam, game.homeAbbreviation), start: game.start, isLive: game.isLive)
@@ -68,21 +84,85 @@ enum ExpandedSportsChannelMatcher {
 
     static func cricketScore(channel: ProfessionalChannelMatcher.PreparedChannel,
                              prepared: ProfessionalChannelMatcher.PreparedGame, game: SportsGame, now: Date) -> Int? {
-        guard channel.eligible, !prepared.away.isEmpty, !prepared.home.isEmpty else { return nil }
+        guard channel.eligible else { return nil }
+        guard ![" replay ", " classic ", " highlights ", " radio ", " audio "]
+            .contains(where: { channel.padded.contains($0) }) else { return nil }
+
         let shared = Set(prepared.away).intersection(prepared.home)
-        let away = prepared.away.filter { !shared.contains($0) }, home = prepared.home.filter { !shared.contains($0) }
-        func identifies(_ text: String) -> Bool {
-            away.contains(where: text.contains) && home.contains(where: text.contains)
+        let away = prepared.away.filter { !shared.contains($0) }
+        let home = prepared.home.filter { !shared.contains($0) }
+
+        func identifiesBoth(_ text: String) -> Bool {
+            !away.isEmpty && !home.isEmpty
+                && away.contains(where: text.contains)
+                && home.contains(where: text.contains)
         }
+        func identifiesOne(_ text: String) -> Bool {
+            away.contains(where: text.contains) || home.contains(where: text.contains)
+        }
+
+        // Series / competition name from ESPN (stored in `game.location`), e.g.
+        // "Big Bash League", "BBL", "IPL", "The Ashes", "PSL", "SA20", "Quaid-e-Azam".
+        let rawSeries = ProfessionalChannelMatcher.normalize(game.location ?? "")
+        var seriesTokens: [String] = []
+        if rawSeries.count >= 3 {
+            seriesTokens.append(ProfessionalChannelMatcher.pad(rawSeries))
+            let trimmed = rawSeries
+                .replacingOccurrences(of: " 2025 26", with: "")
+                .replacingOccurrences(of: " 2026 27", with: "")
+                .replacingOccurrences(of: " 2026", with: "")
+                .trimmingCharacters(in: .whitespaces)
+            if trimmed.count >= 3, trimmed != rawSeries {
+                seriesTokens.append(ProfessionalChannelMatcher.pad(trimmed))
+            }
+            if rawSeries.contains("big bash") { seriesTokens.append(" bbl ") }
+            if rawSeries.contains("indian premier") { seriesTokens.append(" ipl ") }
+            if rawSeries.contains("pakistan super") { seriesTokens.append(" psl ") }
+            if rawSeries.contains("caribbean premier") { seriesTokens.append(" cpl ") }
+        }
+        func identifiesSeries(_ text: String) -> Bool {
+            !seriesTokens.isEmpty && seriesTokens.contains(where: text.contains)
+        }
+
+        let dedicatedCricketNetworks = [
+            " willow ", " sky sports cricket ", " sky cricket ", " fox cricket ",
+            " supersport cricket ", " astro cricket ", " criclife ", " cricket gold ",
+            " star sports ", " ten sports ", " sony ten ", " ptv sports ", " a sports ",
+            " tnt sports ", " geo super ", " cricket "
+        ]
+        let isDedicatedCricket = dedicatedCricketNetworks.contains(where: { channel.padded.contains($0) })
+
         let point = game.isLive ? now : game.start
         let current = channel.listings.filter { $0.start <= point && point < $0.end }
-        let confirms = current.contains {
-            !archive($0.text, at: game.start) && identifies($0.text)
+        let generic: Set<String> = [
+            "", "live", "cricket", "live cricket", "cricket live",
+            "no program information", "no guide information", "tba"
+        ]
+        let silentOrGeneric = current.isEmpty || current.allSatisfy {
+            generic.contains($0.title) && $0.detail.isEmpty
         }
-        let generic: Set<String> = ["", "live", "cricket", "live cricket", "no program information", "no guide information", "tba"]
-        let silent = current.allSatisfy { generic.contains($0.title) && $0.detail.isEmpty }
-        if !archive(channel.padded, at: game.start), identifies(channel.padded) && (confirms || silent) { return 400 }
-        return confirms ? 300 : nil
+
+        let listingBoth = current.contains { !archive($0.text, at: game.start) && identifiesBoth($0.text) }
+        if !archive(channel.padded, at: game.start), identifiesBoth(channel.padded) && (listingBoth || silentOrGeneric) {
+            return 400
+        }
+        if listingBoth { return 320 }
+
+        let listingSeriesOrTeam = current.contains {
+            !archive($0.text, at: game.start) && (identifiesSeries($0.text) || (isDedicatedCricket && identifiesOne($0.text)))
+        }
+        if listingSeriesOrTeam || (isDedicatedCricket && identifiesSeries(channel.padded)) {
+            return 260
+        }
+
+        // Dedicated 24/7 cricket channels (Willow TV, Sky Sports Cricket, Fox Cricket,
+        // Star Sports, SuperSport Cricket, etc.) with generic/silent EPG stay available
+        // so live and upcoming cricket matches always surface playable channels.
+        let listingMentionsCricket = current.contains { $0.text.contains(" cricket ") || $0.text.contains(" t20 ") || $0.text.contains(" odi ") || $0.text.contains(" test ") }
+        if isDedicatedCricket && (silentOrGeneric || listingMentionsCricket) {
+            return 180
+        }
+        return nil
     }
 
     static func racingScore(channel: ProfessionalChannelMatcher.PreparedChannel, game: SportsGame, now: Date) -> Int? {

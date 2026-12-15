@@ -5056,9 +5056,9 @@ final class MediaLibrary {
         }
 
         // 3. Only report a negative result once EVERY connected indexed source
-        //    is loaded and no dynamic on-demand addon (AIOStreams) is connected.
+        //    has finished loading.
         if allVODLoaded && invLoaded {
-            let result: PlaylistAvailability = hasAIOStreams ? .hidden : .unavailable
+            let result: PlaylistAvailability = .unavailable
             playlistAvailabilityMemo.results[cacheKey] = result
             return result
         }
@@ -5067,7 +5067,7 @@ final class MediaLibrary {
 
     /// Reliable async check against every connected IPTV VOD provider AND every
     /// connected Jellyfin / Emby / Silo server. Never reports `.unavailable` if
-    /// any server is unreachable or still loading, or if AIOStreams is connected.
+    /// any indexed server is unreachable or still loading.
     func playlistAvailability(for item: MediaItem) async -> PlaylistAvailability {
         let resolved = displayItem(item)
         if let known = knownPlaylistAvailability(for: resolved) {
@@ -5099,7 +5099,7 @@ final class MediaLibrary {
         }
         guard vodOK && serversOK else { return .hidden }
         playlistCatalogRevision &+= 1
-        return hasAIOStreams ? .hidden : .unavailable
+        return .unavailable
     }
 
     private func matchInLoadedServerInventory(_ item: MediaItem) -> String? {
