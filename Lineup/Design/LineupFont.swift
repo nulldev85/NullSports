@@ -36,8 +36,8 @@ enum LineupFontChoice: String, CaseIterable, Identifiable, Sendable {
 
     var fontDesign: Font.Design {
         switch self {
-        case .sfRounded, .graffitiPaired: .rounded
-        case .sfPro, .ibmPlexPaired: .default
+        case .sfRounded: .rounded
+        case .sfPro, .ibmPlexPaired, .graffitiPaired: .default
         case .ibmPlexMono: .monospaced
         }
     }
@@ -69,7 +69,11 @@ enum LineupFontChoice: String, CaseIterable, Identifiable, Sendable {
             return Font.custom(name, fixedSize: size)
         case .graffitiPaired:
             if !digits && Self.usesGraffitiDisplay(size: size, weight: weight) {
-                return Font.custom(Self.graffitiPostScriptName, fixedSize: size * Self.graffitiOpticalScale)
+                let scaled = size * Self.graffitiOpticalScale
+                if let ui = Self.graffitiUIFont(size: scaled) {
+                    return Font(ui)
+                }
+                return Font.custom(LineupFonts.graffitiFontName, fixedSize: scaled)
             }
             let f = Font.system(size: size, weight: weight, design: .rounded)
             return digits ? f.monospacedDigit() : f
@@ -94,9 +98,11 @@ enum LineupFontChoice: String, CaseIterable, Identifiable, Sendable {
             return Font.custom(name, size: Self.pointSize(for: style), relativeTo: style)
         case .graffitiPaired:
             if !digits && Self.usesGraffitiDisplay(style: style) {
-                return Font.custom(Self.graffitiPostScriptName,
-                                   size: Self.pointSize(for: style) * Self.graffitiOpticalScale,
-                                   relativeTo: style)
+                let scaled = Self.pointSize(for: style) * Self.graffitiOpticalScale
+                if let ui = Self.graffitiUIFont(size: scaled) {
+                    return Font(ui)
+                }
+                return Font.custom(LineupFonts.graffitiFontName, size: scaled, relativeTo: style)
             }
             let f = Font.system(style, design: .rounded, weight: resolvedWeight)
             return digits ? f.monospacedDigit() : f
@@ -117,7 +123,7 @@ enum LineupFontChoice: String, CaseIterable, Identifiable, Sendable {
             return UIFont(name: Self.monoPostScriptName(for: weight), size: size)
                 ?? UIFont.monospacedSystemFont(ofSize: size, weight: weight)
         case .graffitiPaired:
-            if size >= 15, let graffiti = UIFont(name: Self.graffitiPostScriptName, size: size * Self.graffitiOpticalScale) {
+            if size >= 15, let graffiti = Self.graffitiUIFont(size: size * Self.graffitiOpticalScale) {
                 return graffiti
             }
             let base = UIFont.systemFont(ofSize: size, weight: weight)
@@ -125,8 +131,14 @@ enum LineupFontChoice: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    private static let graffitiPostScriptName = "SedgwickAveDisplay-Regular"
-    private static let graffitiOpticalScale: CGFloat = 1.12
+    private static let graffitiOpticalScale: CGFloat = 1.15
+
+    private static func graffitiUIFont(size: CGFloat) -> UIFont? {
+        LineupFonts.registerBundledFonts()
+        return UIFont(name: LineupFonts.graffitiFontName, size: size)
+            ?? UIFont(name: "SedgwickAveDisplay-Regular", size: size)
+            ?? UIFont(name: "Sedgwick Ave Display", size: size)
+    }
 
     /// Uses street-art display lettering for titles, headers, team names, and
     /// prominent labels while keeping smaller body copy and scores crisp.
@@ -200,10 +212,11 @@ enum LineupFontChoice: String, CaseIterable, Identifiable, Sendable {
 
 enum LineupFonts {
     private static var didRegister = false
+    private(set) static var graffitiFontName = "SedgwickAveDisplay-Regular"
 
-    /// Registers bundled IBM Plex Mono & Sans TTF files with CoreText at app
-    /// startup so `Font.custom(...)` and `UIFont(name:size:)` work seamlessly
-    /// on both iOS and tvOS without Info.plist duplication.
+    /// Registers bundled TTF files with CoreText at app startup (in addition to
+    /// `UIAppFonts` in Info.plist) and records the exact PostScript name for
+    /// Sedgwick Ave Display directly from its CoreText font descriptor.
     static func registerBundledFonts() {
         guard !didRegister else { return }
         didRegister = true
@@ -212,6 +225,13 @@ enum LineupFonts {
         let allURLs = Array(Set(rootURLs + subURLs))
         for url in allURLs {
             CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
+            if url.lastPathComponent.lowercased().contains("sedgwick"),
+               let descriptors = CTFontManagerCreateFontDescriptorsFromURL(url as CFURL) as? [CTFontDescriptor],
+               let first = descriptors.first,
+               let psName = CTFontDescriptorCopyAttribute(first, kCTFontNameAttribute) as? String,
+               !psName.isEmpty {
+                graffitiFontName = psName
+            }
         }
     }
 
