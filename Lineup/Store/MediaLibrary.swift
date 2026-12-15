@@ -5165,9 +5165,71 @@ final class MediaLibrary {
         if !matched.isEmpty {
             onUpdate(.available(sources: matched, isCheckingMore: false))
         } else if vodOK && serversOK {
-            onUpdate(.unavailable)
+            onUpdate(hasAIOStreams ? .hidden : .unavailable)
         } else {
             onUpdate(.hidden)
+        }
+    }
+
+    /// Authoritative live availability check for a Movie/Show detail page:
+    /// queries every connected Media Server (Silo, Jellyfin, Emby, AIOStreams)
+    /// and IPTV VOD provider in parallel using the exact same stream-lookup path
+    /// as Play, streaming each matching source into the UI as soon as it answers.
+    func observeLiveSourceAvailability(
+        for item: MediaItem,
+        sampleEpisode: MediaItem? = nil,
+        onUpdate: @MainActor (PlaylistAvailability) -> Void
+    ) async {
+        let resolved = displayItem(item)
+        let servers = profiles
+        let vods = providerVOD.shown
+        guard !servers.isEmpty || !vods.isEmpty else {
+            onUpdate(.hidden)
+            return
+        }
+
+        // For a Series without a loaded episode yet, fall back to the fast
+        // indexed check (and re-run live once the first episode loads).
+        if resolved.isSeries && sampleEpisode == nil {
+            await observePlaylistAvailability(for: resolved, onUpdate: onUpdate)
+            return
+        }
+
+        let target = sampleEpisode ?? resolved
+        var matched: [String] = []
+        func appendSource(_ name: String) {
+            let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            let label = trimmed.isEmpty ? "Playlist" : trimmed
+            if !matched.contains(label) { matched.append(label) }
+        }
+
+        let totalChecks = servers.count + vods.count
+        var remaining = totalChecks
+        onUpdate(.checking)
+
+        await withTaskGroup(of: (String, Bool).self) { group in
+            for server in servers {
+                group.addTask {
+                    let streams = (try? await self.playbackSources(for: target, on: server)) ?? []
+                    return (server.name, !streams.isEmpty)
+                }
+            }
+            for provider in vods {
+                group.addTask {
+                    let streams = (try? await self.providerSources(for: target, provider: provider.id)) ?? []
+                    return (provider.name, !streams.isEmpty)
+                }
+            }
+            for await (name, found) in group {
+                guard !Task.isCancelled else { return }
+                remaining -= 1
+                if found { appendSource(name) }
+                if remaining > 0 {
+                    onUpdate(matched.isEmpty ? .checking : .available(sources: matched, isCheckingMore: true))
+                } else {
+                    onUpdate(matched.isEmpty ? .unavailable : .available(sources: matched, isCheckingMore: false))
+                }
+            }
         }
     }
 

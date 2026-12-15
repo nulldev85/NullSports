@@ -177,12 +177,15 @@ struct MediaDetailScreen: View {
             NavigationStack { SeerrTitleView(id: route.id, kind: route.kind, initialTitle: route.title).environment(media) }
         }
         .navigationDestination(item: $pushed) { item in MediaBrowseDestination(item: item) }
-        .task(id: subject.libraryKey) {
-            guard media.hasCheckableSources else {
+        .task(id: "\(subject.libraryKey)|\(episodes.first?.libraryKey ?? "")") {
+            guard media.hasAnySource else {
                 playlistAvailability = nil
                 return
             }
-            await media.observePlaylistAvailability(for: subject) { status in
+            await media.observeLiveSourceAvailability(
+                for: subject,
+                sampleEpisode: subject.isSeries ? episodes.first : nil
+            ) { status in
                 guard !Task.isCancelled else { return }
                 playlistAvailability = status == .hidden ? nil : status
             }
@@ -205,12 +208,15 @@ struct MediaDetailScreen: View {
         .onAppear { tabBar?.pageAppeared(tabBarPageID) }
         .onDisappear { tabBar?.pageDisappeared(tabBarPageID) }
         .navigationDestination(item: $pushed) { item in MediaBrowseDestination(item: item) }
-        .task(id: subject.libraryKey) {
-            guard media.hasCheckableSources else {
+        .task(id: "\(subject.libraryKey)|\(episodes.first?.libraryKey ?? "")") {
+            guard media.hasAnySource else {
                 playlistAvailability = nil
                 return
             }
-            await media.observePlaylistAvailability(for: subject) { status in
+            await media.observeLiveSourceAvailability(
+                for: subject,
+                sampleEpisode: subject.isSeries ? episodes.first : nil
+            ) { status in
                 guard !Task.isCancelled else { return }
                 playlistAvailability = status == .hidden ? nil : status
             }
@@ -316,7 +322,7 @@ struct MediaDetailScreen: View {
                     metaLine.frame(maxWidth: .infinity, alignment: .center).multilineTextAlignment(.center)
                     if isCatalogOnly { catalogActions } else { actions }
                     overview
-                    if media.hasCheckableSources {
+                    if media.hasAnySource {
                         playlistAvailabilityBadge
                             .frame(maxWidth: .infinity, alignment: .center)
                     }
@@ -368,7 +374,7 @@ struct MediaDetailScreen: View {
                             .padding(.horizontal, horizontalPadding)
                             .lineupFocusRegion()
                     }
-                    if media.hasCheckableSources {
+                    if media.hasAnySource {
                         playlistAvailabilityBadge
                             .padding(.horizontal, horizontalPadding)
                     }
@@ -729,8 +735,7 @@ struct MediaDetailScreen: View {
 
     @ViewBuilder
     private var playlistAvailabilityBadge: some View {
-        let _ = media.playlistCatalogRevision
-        let status = playlistAvailability ?? media.knownPlaylistAvailability(for: subject)
+        let status = playlistAvailability
         #if os(tvOS)
         let iconSize: CGFloat = 17
         let fontSize: CGFloat = 16
