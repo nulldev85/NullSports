@@ -33,6 +33,7 @@ struct MediaDetailScreen: View {
     @State private var favorite = false
     private var watched: Bool { media.isWatched(subject) }
     @State private var expandedOverview = false
+    @State private var playlistAvailability: MediaLibrary.PlaylistAvailability?
     @State private var loading = true
     @State private var error: String?
     @State private var chosen: MediaItem?
@@ -176,6 +177,18 @@ struct MediaDetailScreen: View {
             NavigationStack { SeerrTitleView(id: route.id, kind: route.kind, initialTitle: route.title).environment(media) }
         }
         .navigationDestination(item: $pushed) { item in MediaBrowseDestination(item: item) }
+        .task(id: subject.libraryKey) {
+            guard media.hasPlaylistVOD else {
+                playlistAvailability = nil
+                return
+            }
+            if let known = media.knownPlaylistAvailability(for: subject) {
+                playlistAvailability = known
+            }
+            let resolved = await media.playlistAvailability(for: subject)
+            guard !Task.isCancelled else { return }
+            playlistAvailability = resolved == .hidden ? nil : resolved
+        }
         .navigationDestination(item: $siloPerson) { route in MobileSiloPersonScreen(route: route) }
         .lineupSheet(isPresented: $addingServer) {
             MediaServerSetupView().environment(media).preferredColorScheme(.dark)
@@ -194,6 +207,18 @@ struct MediaDetailScreen: View {
         .onAppear { tabBar?.pageAppeared(tabBarPageID) }
         .onDisappear { tabBar?.pageDisappeared(tabBarPageID) }
         .navigationDestination(item: $pushed) { item in MediaBrowseDestination(item: item) }
+        .task(id: subject.libraryKey) {
+            guard media.hasPlaylistVOD else {
+                playlistAvailability = nil
+                return
+            }
+            if let known = media.knownPlaylistAvailability(for: subject) {
+                playlistAvailability = known
+            }
+            let resolved = await media.playlistAvailability(for: subject)
+            guard !Task.isCancelled else { return }
+            playlistAvailability = resolved == .hidden ? nil : resolved
+        }
         .navigationDestination(item: $siloPerson) { TVSiloPersonScreen(route: $0) }
         .navigationDestination(item: $siloBoxSet) { TVSiloBoxSetScreen(route: $0) }
         .onDisappear(perform: stopTheme)
@@ -295,6 +320,10 @@ struct MediaDetailScreen: View {
                     metaLine.frame(maxWidth: .infinity, alignment: .center).multilineTextAlignment(.center)
                     if isCatalogOnly { catalogActions } else { actions }
                     overview
+                    if media.hasPlaylistVOD {
+                        playlistAvailabilityBadge
+                            .frame(maxWidth: .infinity, alignment: .center)
+                    }
                     LibraryMetadataCredit(item: subject).frame(maxWidth: .infinity, alignment: .center)
                 }
                 .padding(.horizontal, horizontalPadding)
@@ -342,6 +371,10 @@ struct MediaDetailScreen: View {
                             .tvHoldMenu(subject.name, symbol: "film") { media.tvCardChoices(for: subject) }
                             .padding(.horizontal, horizontalPadding)
                             .lineupFocusRegion()
+                    }
+                    if media.hasPlaylistVOD {
+                        playlistAvailabilityBadge
+                            .padding(.horizontal, horizontalPadding)
                     }
                     episodesSection
                     tvSiloBoxSetSection
@@ -695,6 +728,42 @@ struct MediaDetailScreen: View {
                 .onTapGesture {
                     withAnimation(.easeInOut(duration: 0.2)) { expandedOverview.toggle() }
                 }
+        }
+    }
+
+    @ViewBuilder
+    private var playlistAvailabilityBadge: some View {
+        let status = playlistAvailability ?? media.knownPlaylistAvailability(for: subject)
+        #if os(tvOS)
+        let iconSize: CGFloat = 17
+        let fontSize: CGFloat = 16
+        #else
+        let iconSize: CGFloat = 13.5
+        let fontSize: CGFloat = 12.5
+        #endif
+        switch status {
+        case .available:
+            HStack(spacing: 6) {
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.system(size: iconSize, weight: .semibold))
+                    .foregroundStyle(Color(red: 0.25, green: 0.82, blue: 0.44))
+                Text("Available in Playlist")
+                    .font(.inter(fontSize, .medium))
+                    .foregroundStyle(.white.opacity(0.80))
+            }
+            .transition(.opacity)
+        case .unavailable:
+            HStack(spacing: 6) {
+                Image(systemName: "info.circle.fill")
+                    .font(.system(size: iconSize, weight: .semibold))
+                    .foregroundStyle(Color(red: 0.96, green: 0.63, blue: 0.14))
+                Text("Not in Playlist")
+                    .font(.inter(fontSize, .medium))
+                    .foregroundStyle(.white.opacity(0.80))
+            }
+            .transition(.opacity)
+        case .hidden, .none:
+            EmptyView()
         }
     }
 
