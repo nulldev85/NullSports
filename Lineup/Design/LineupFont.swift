@@ -131,11 +131,11 @@ enum LineupFontChoice: String, CaseIterable, Identifiable, Sendable {
     /// Uses street-art display lettering for titles, headers, team names, and
     /// prominent labels while keeping smaller body copy and scores crisp.
     private static func usesGraffitiDisplay(size: CGFloat, weight: Font.Weight) -> Bool {
-        if size >= 19 { return true }
-        if size >= 16 && (weight == .semibold || weight == .bold || weight == .heavy || weight == .black) {
+        if size >= 18 { return true }
+        if size >= 13.5 && (weight == .semibold || weight == .bold || weight == .heavy || weight == .black) {
             return true
         }
-        if size >= 13.5 && (weight == .heavy || weight == .black) {
+        if size >= 12 && (weight == .bold || weight == .heavy || weight == .black) {
             return true
         }
         return false

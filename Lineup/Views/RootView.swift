@@ -326,6 +326,7 @@ struct MainView: View {
     /// The accent chosen on the phone, which iCloud brings here: the tabs
     /// are drawn again in it when it changes, as the phone's are.
     @AppStorage(LineupAccent.storageKey) private var accent = LineupAccent.red.hex
+    @AppStorage(LineupFontChoice.storageKey) private var fontChoiceRaw = LineupFontChoice.sfRounded.rawValue
     @AppStorage(LineupHolidayTheme.enabledKey) private var christmasEnabled = false
     @AppStorage(LineupHolidayTheme.snowfallKey) private var christmasSnowfall = true
 
@@ -608,7 +609,7 @@ private struct TVTabPagesHost: View {
         case 0:
             LiveView(isActive: selectedTab == 0)
                 .environment(\.tvPlaybackPlace, .sports)
-                .lineupAccentScope(accent)
+                .lineupAccentScope("\(accent)|\(fontChoiceRaw)")
                 .padding(.top, sportsUnderTabs ? -stripHeight : 0)
                 .environment(\.tvTabStripInset, sportsUnderTabs ? stripHeight : 0)
                 .tvBackToTabs()
@@ -616,14 +617,14 @@ private struct TVTabPagesHost: View {
             GuideView(isActive: selectedTab == 1)
                 .id(activeProfileID)
                 .environment(\.tvPlaybackPlace, .guide)
-                .lineupAccentScope(accent)
+                .lineupAccentScope("\(accent)|\(fontChoiceRaw)")
                 .padding(.top, guideUnderTabs ? -stripHeight : 0)
                 .environment(\.tvTabStripInset, guideUnderTabs ? stripHeight : 0)
         case 2:
             MediaServersView()
                 .environment(\.tvTabIsActive, selectedTab == 2)
                 .environment(\.tvPlaybackPlace, .library)
-                .lineupAccentScope(accent)
+                .lineupAccentScope("\(accent)|\(fontChoiceRaw)")
                 // Up under the tab bar while its shelves' artwork fills the
                 // screen, told how far down to start its own content.
                 .padding(.top, libraryUnderTabs ? -stripHeight : 0)
@@ -633,7 +634,7 @@ private struct TVTabPagesHost: View {
             // each result saying which of the other tabs it lives in.
             AppSearchView()
                 .environment(\.tvPlaybackPlace, .search)
-                .lineupAccentScope(accent)
+                .lineupAccentScope("\(accent)|\(fontChoiceRaw)")
         default:
             // Not rebuilt for a new accent: the accent is chosen here, and
             // rebuilding would throw the remote off the swatch it is on.

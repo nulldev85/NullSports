@@ -19,6 +19,7 @@ struct MainView: View {
     @State private var playing: XtreamStream?
     @State private var inlinePlayerFullscreen = false
     @AppStorage(LineupAccent.storageKey) private var accent = LineupAccent.red.hex
+    @AppStorage(LineupFontChoice.storageKey) private var fontChoiceRaw = LineupFontChoice.sfRounded.rawValue
     @AppStorage(MobileNavigationStyle.glassKey) private var navigationGlass = false
     @AppStorage(MobileNavigationOrder.storageKey) private var savedTabOrder = MobileNavigationOrder.defaultValue
     @AppStorage(LineupHolidayTheme.enabledKey) private var christmasEnabled = false
@@ -56,7 +57,7 @@ struct MainView: View {
                         tabContent(destination)
                     } else {
                         tabContent(destination)
-                            .lineupAccentScope(accent)
+                            .lineupAccentScope("\(accent)|\(fontChoiceRaw)")
                     }
                 }
                 .mobileNativeTabBar(liquidGlass: navigationGlass, fullscreen: inlinePlayerFullscreen)
