@@ -14,7 +14,7 @@ enum LineupHolidayTheme {
     static let crimsonHex = "DC2433"
 
     static var isEnabled: Bool {
-        UserDefaults.standard.bool(forKey: enabledKey)
+        LineupAppearanceCache.shared.christmasEnabled
     }
 
     static var snowfallEnabled: Bool {
@@ -64,6 +64,7 @@ enum LineupHolidayTheme {
                 defaults.set(prevBg, forKey: LineupBackgroundTheme.storageKey)
             }
         }
+        LineupAppearanceCache.shared.invalidate()
         CloudSettingsSync.shared.localSettingsChanged()
     }
 }
@@ -101,19 +102,21 @@ struct LineupChristmasSparkle: View {
 /// itself when Reduce Motion is enabled.
 struct LineupSnowfallOverlay: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
     var paused: Bool = false
     var flakeCount: Int = 38
 
     private struct Flake {
+        let depthLayer: Int
         let xFraction: Double
         let yPhase: Double
         let speed: Double
         let radius: CGFloat
-        let opacity: Double
         let driftAmp: Double
         let driftFreq: Double
     }
 
+    private static let layerOpacities: [Double] = [0.24, 0.40, 0.56]
     private let flakes: [Flake]
 
     init(paused: Bool = false, flakeCount: Int = 38) {
@@ -129,16 +132,16 @@ struct LineupSnowfallOverlay: View {
             return Double((seed >> 33) & 0xFFFF) / Double(0xFFFF)
         }
         for i in 0..<flakeCount {
-            let depth = Double(i % 3) // 0 = far, 1 = mid, 2 = near
-            let radius: CGFloat = depth == 0 ? 1.5 : (depth == 1 ? 2.4 : 3.5)
-            let speed = depth == 0 ? 0.022 : (depth == 1 ? 0.036 : 0.052)
-            let opacity = depth == 0 ? 0.24 : (depth == 1 ? 0.40 : 0.56)
+            let layer = i % 3 // 0 = far, 1 = mid, 2 = near
+            let depth = Double(layer)
+            let radius: CGFloat = layer == 0 ? 1.5 : (layer == 1 ? 2.4 : 3.5)
+            let speed = layer == 0 ? 0.022 : (layer == 1 ? 0.036 : 0.052)
             generated.append(Flake(
+                depthLayer: layer,
                 xFraction: nextUnit(),
                 yPhase: nextUnit(),
                 speed: speed * (0.85 + nextUnit() * 0.30),
                 radius: radius * CGFloat(0.85 + nextUnit() * 0.30),
-                opacity: opacity * (0.8 + nextUnit() * 0.2),
                 driftAmp: (8 + depth * 6) * (0.7 + nextUnit() * 0.6),
                 driftFreq: 0.45 + nextUnit() * 0.55
             ))
@@ -147,13 +150,17 @@ struct LineupSnowfallOverlay: View {
     }
 
     var body: some View {
-        if !reduceMotion && !paused {
-            TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: paused)) { timeline in
+        let isPaused = paused || scenePhase != .active
+        if !reduceMotion && !isPaused {
+            TimelineView(.animation(minimumInterval: 1.0 / 24.0, paused: isPaused)) { timeline in
                 let t = timeline.date.timeIntervalSinceReferenceDate
                 Canvas(opaque: false, rendersAsynchronously: true) { context, size in
                     guard size.width > 0, size.height > 0 else { return }
                     let height = Double(size.height)
                     let width = Double(size.width)
+                    // Batch all flakes into 3 Paths (one per depth/opacity layer)
+                    // so GPU issues 3 draw calls per frame instead of 38.
+                    var layerPaths = [Path(), Path(), Path()]
                     for flake in flakes {
                         let yNorm = (flake.yPhase + t * flake.speed).truncatingRemainder(dividingBy: 1.0)
                         let y = yNorm * (height + 24) - 12
@@ -167,10 +174,10 @@ struct LineupSnowfallOverlay: View {
                             width: Double(flake.radius * 2),
                             height: Double(flake.radius * 2)
                         )
-                        context.fill(
-                            Path(ellipseIn: rect),
-                            with: .color(Color.white.opacity(flake.opacity))
-                        )
+                        layerPaths[flake.depthLayer].addEllipse(in: rect)
+                    }
+                    for layer in 0..<3 {
+                        context.fill(layerPaths[layer], with: .color(Color.white.opacity(Self.layerOpacities[layer])))
                     }
                 }
             }
@@ -186,6 +193,7 @@ struct LineupSnowfallOverlay: View {
 /// warm alternating twinkle glow — rendered on a single lightweight `Canvas`.
 struct LineupChristmasLightsString: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
     var bulbCount: Int = 11
     var swagDepth: CGFloat = 6
     var bulbScale: CGFloat = 1.0
@@ -200,7 +208,8 @@ struct LineupChristmasLightsString: View {
     ]
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 24.0, paused: reduceMotion || paused)) { timeline in
+        let isPaused = reduceMotion || paused || scenePhase != .active
+        TimelineView(.animation(minimumInterval: 1.0 / 15.0, paused: isPaused)) { timeline in
             let t = reduceMotion ? 0.0 : timeline.date.timeIntervalSinceReferenceDate
             Canvas(opaque: false, rendersAsynchronously: true) { context, size in
                 let width = size.width
@@ -239,6 +248,35 @@ struct LineupChristmasLightsString: View {
                     return (y, atan(slope) * 0.65)
                 }
 
+                // Precompute shared bulb geometry once per frame instead of per bulb.
+                let socketW: CGFloat = 4.6 * bulbScale
+                let socketH: CGFloat = 4.2 * bulbScale
+                let bulbW: CGFloat = 7.2 * bulbScale
+                let bulbH: CGFloat = 11.4 * bulbScale
+                let bulbCenter = CGPoint(x: 0, y: socketH + bulbH * 0.46)
+                let socketPath = Path(roundedRect: CGRect(x: -socketW * 0.5, y: -0.6, width: socketW, height: socketH),
+                                      cornerRadius: 1.3 * bulbScale)
+                let topBulbY = socketH - 0.5
+                let botBulbY = socketH + bulbH
+                let halfW = bulbW * 0.5
+                var bulbPath = Path()
+                bulbPath.move(to: CGPoint(x: -halfW * 0.52, y: topBulbY))
+                bulbPath.addCurve(
+                    to: CGPoint(x: 0, y: botBulbY),
+                    control1: CGPoint(x: -halfW * 1.15, y: topBulbY + bulbH * 0.42),
+                    control2: CGPoint(x: -halfW * 0.85, y: botBulbY - bulbH * 0.12)
+                )
+                bulbPath.addCurve(
+                    to: CGPoint(x: halfW * 0.52, y: topBulbY),
+                    control1: CGPoint(x: halfW * 0.85, y: botBulbY - bulbH * 0.12),
+                    control2: CGPoint(x: halfW * 1.15, y: topBulbY + bulbH * 0.42)
+                )
+                bulbPath.closeSubpath()
+                let coreW = bulbW * 0.44
+                let coreH = bulbH * 0.46
+                let corePath = Path(ellipseIn: CGRect(x: -coreW * 0.5, y: topBulbY + bulbH * 0.22, width: coreW, height: coreH))
+                let glintPath = Path(ellipseIn: CGRect(x: -halfW * 0.58, y: topBulbY + bulbH * 0.22, width: 1.5 * bulbScale, height: 3.6 * bulbScale))
+
                 // 2. Draw alternating twinkling C9 teardrop bulbs
                 let inset: CGFloat = 12 * bulbScale
                 let usable = max(1, width - inset * 2)
@@ -258,16 +296,9 @@ struct LineupChristmasLightsString: View {
                     let handTilt: CGFloat = (i % 2 == 0 ? 0.14 : -0.14)
                     let tilt = slopeAngle + handTilt
 
-                    let socketW: CGFloat = 4.6 * bulbScale
-                    let socketH: CGFloat = 4.2 * bulbScale
-                    let bulbW: CGFloat = 7.2 * bulbScale
-                    let bulbH: CGFloat = 11.4 * bulbScale
-
                     var bulbCtx = context
                     bulbCtx.translateBy(x: x, y: y)
                     bulbCtx.rotate(by: Angle(radians: Double(tilt)))
-
-                    let bulbCenter = CGPoint(x: 0, y: socketH + bulbH * 0.46)
 
                     // Outer soft glowing bloom halo (expands dramatically when lit)
                     let haloRadius: CGFloat = (13.0 + 11.0 * CGFloat(intensity)) * bulbScale
@@ -291,63 +322,17 @@ struct LineupChristmasLightsString: View {
                         )
                     )
 
-                    // Bulb collar / socket gripping the wire
-                    let socketRect = CGRect(x: -socketW * 0.5, y: -0.6, width: socketW, height: socketH)
-                    bulbCtx.fill(
-                        Path(roundedRect: socketRect, cornerRadius: 1.3 * bulbScale),
-                        with: .color(Color(red: 0.16, green: 0.21, blue: 0.17))
-                    )
+                    bulbCtx.fill(socketPath, with: .color(Color(red: 0.16, green: 0.21, blue: 0.17)))
+                    bulbCtx.fill(bulbPath, with: .color(color.opacity(0.45 + 0.55 * intensity)))
 
-                    // Tapered C9 teardrop bulb path (narrower at socket, rounded glowing belly, pointed tip)
-                    var bulbPath = Path()
-                    let topBulbY = socketH - 0.5
-                    let botBulbY = socketH + bulbH
-                    let halfW = bulbW * 0.5
-                    bulbPath.move(to: CGPoint(x: -halfW * 0.52, y: topBulbY))
-                    bulbPath.addCurve(
-                        to: CGPoint(x: 0, y: botBulbY),
-                        control1: CGPoint(x: -halfW * 1.15, y: topBulbY + bulbH * 0.42),
-                        control2: CGPoint(x: -halfW * 0.85, y: botBulbY - bulbH * 0.12)
-                    )
-                    bulbPath.addCurve(
-                        to: CGPoint(x: halfW * 0.52, y: topBulbY),
-                        control1: CGPoint(x: halfW * 0.85, y: botBulbY - bulbH * 0.12),
-                        control2: CGPoint(x: halfW * 1.15, y: topBulbY + bulbH * 0.42)
-                    )
-                    bulbPath.closeSubpath()
-
-                    bulbCtx.fill(
-                        bulbPath,
-                        with: .color(color.opacity(0.45 + 0.55 * intensity))
-                    )
-
-                    // Hot inner core when lit
                     if intensity > 0.42 {
-                        let coreW = bulbW * 0.44
-                        let coreH = bulbH * 0.46
-                        let coreRect = CGRect(
-                            x: -coreW * 0.5,
-                            y: topBulbY + bulbH * 0.22,
-                            width: coreW,
-                            height: coreH
-                        )
                         bulbCtx.fill(
-                            Path(ellipseIn: coreRect),
+                            corePath,
                             with: .color(Color.white.opacity(0.82 * ((intensity - 0.35) / 0.65)))
                         )
                     }
 
-                    // Crisp specular glass reflection glint on left edge of bulb
-                    let glintRect = CGRect(
-                        x: -halfW * 0.58,
-                        y: topBulbY + bulbH * 0.22,
-                        width: 1.5 * bulbScale,
-                        height: 3.6 * bulbScale
-                    )
-                    bulbCtx.fill(
-                        Path(ellipseIn: glintRect),
-                        with: .color(Color.white.opacity(0.55))
-                    )
+                    bulbCtx.fill(glintPath, with: .color(Color.white.opacity(0.55)))
                 }
             }
         }

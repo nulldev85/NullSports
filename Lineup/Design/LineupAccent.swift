@@ -45,7 +45,7 @@ struct LineupAccent: Identifiable, Equatable, Sendable {
 
     /// The accent stored on this device, Red until one is chosen.
     static var current: LineupAccent {
-        accent(forHex: UserDefaults.standard.string(forKey: storageKey))
+        LineupAppearanceCache.shared.accent
     }
 
     /// A preset by its colour, or a colour of the viewer's own.
@@ -120,50 +120,147 @@ struct LineupAccent: Identifiable, Equatable, Sendable {
 
     /// Deep, rich accent-tinted page canvas matching across every theme.
     var tintedGround: Color {
-        if isNeutral {
-            return Color(hue: hsb.hue, saturation: hsb.saturation * 0.45, brightness: hsb.brightness > 0.9 ? 0.22 : 0.19)
+        let c = hsb
+        if c.saturation < 0.08 {
+            return Color(hue: c.hue, saturation: c.saturation * 0.45, brightness: c.brightness > 0.9 ? 0.22 : 0.19)
         }
-        return Color(hue: hsb.hue, saturation: min(0.74, max(0.50, hsb.saturation * 0.80)), brightness: 0.22)
+        return Color(hue: c.hue, saturation: min(0.74, max(0.50, c.saturation * 0.80)), brightness: 0.22)
     }
 
     /// Soft ambient charcoal-tinted ground used in Dynamic mode.
     var dynamicGuideGround: Color {
-        if isNeutral {
-            return Color(hue: hsb.hue, saturation: hsb.saturation * 0.30, brightness: 0.17)
+        let c = hsb
+        if c.saturation < 0.08 {
+            return Color(hue: c.hue, saturation: c.saturation * 0.30, brightness: 0.17)
         }
-        return Color(hue: hsb.hue, saturation: 0.16, brightness: 0.19)
+        return Color(hue: c.hue, saturation: 0.16, brightness: 0.19)
     }
 
     /// Center glow on the Theme preview screen.
     var themeGlowCenter: Color {
-        if isNeutral {
-            return Color(hue: hsb.hue, saturation: hsb.saturation * 0.35, brightness: hsb.brightness > 0.9 ? 0.32 : 0.27)
+        let c = hsb
+        if c.saturation < 0.08 {
+            return Color(hue: c.hue, saturation: c.saturation * 0.35, brightness: c.brightness > 0.9 ? 0.32 : 0.27)
         }
-        return Color(hue: hsb.hue, saturation: min(0.78, max(0.54, hsb.saturation * 0.84)), brightness: 0.34)
+        return Color(hue: c.hue, saturation: min(0.78, max(0.54, c.saturation * 0.84)), brightness: 0.34)
     }
 
     /// Outer edge tone on the Theme preview screen.
     var themeGlowEdge: Color {
-        if isNeutral {
-            return Color(hue: hsb.hue, saturation: hsb.saturation * 0.25, brightness: 0.14)
+        let c = hsb
+        if c.saturation < 0.08 {
+            return Color(hue: c.hue, saturation: c.saturation * 0.25, brightness: 0.14)
         }
-        return Color(hue: hsb.hue, saturation: min(0.72, max(0.48, hsb.saturation * 0.78)), brightness: 0.14)
+        return Color(hue: c.hue, saturation: min(0.72, max(0.48, c.saturation * 0.78)), brightness: 0.14)
     }
 
     /// Squircle icon tile backdrop on the Theme preview screen.
     var themeTileFill: Color {
-        if isNeutral {
-            return Color(hue: hsb.hue, saturation: hsb.saturation * 0.35, brightness: hsb.brightness > 0.9 ? 0.28 : 0.24)
+        let c = hsb
+        if c.saturation < 0.08 {
+            return Color(hue: c.hue, saturation: c.saturation * 0.35, brightness: c.brightness > 0.9 ? 0.28 : 0.24)
         }
-        return Color(hue: hsb.hue, saturation: min(0.74, max(0.50, hsb.saturation * 0.80)), brightness: 0.25)
+        return Color(hue: c.hue, saturation: min(0.74, max(0.50, c.saturation * 0.80)), brightness: 0.25)
     }
 
     /// Active segment pill color on the Theme screen's Background selector.
     var themePillFill: Color {
-        if hsb.saturation < 0.14 {
+        let c = hsb
+        if c.saturation < 0.14 {
             return color
         }
-        return Color(hue: hsb.hue, saturation: min(0.86, max(0.60, hsb.saturation * 0.92)), brightness: 0.68)
+        return Color(hue: c.hue, saturation: min(0.86, max(0.60, c.saturation * 0.92)), brightness: 0.68)
+    }
+}
+
+/// Thread-safe in-memory cache for hot-path appearance preferences (`LineupAccent`,
+/// `LineupBackgroundTheme`, `LineupFontChoice`, `LineupHolidayTheme`) so scrolling
+/// never hits `UserDefaults` / `CFPreferences` locks hundreds of times per frame.
+/// Automatically invalidated on `UserDefaults.didChangeNotification`.
+final class LineupAppearanceCache: @unchecked Sendable {
+    static let shared = LineupAppearanceCache()
+
+    private let lock = NSLock()
+    private var cachedAccent: LineupAccent?
+    private var cachedBackground: LineupBackgroundTheme?
+    private var cachedFont: LineupFontChoice?
+    private var cachedChristmas: Bool?
+
+    private init() {
+        NotificationCenter.default.addObserver(
+            forName: UserDefaults.didChangeNotification,
+            object: UserDefaults.standard,
+            queue: nil
+        ) { [weak self] _ in
+            self?.invalidate()
+        }
+    }
+
+    func invalidate() {
+        lock.lock()
+        cachedAccent = nil
+        cachedBackground = nil
+        cachedFont = nil
+        cachedChristmas = nil
+        lock.unlock()
+    }
+
+    var accent: LineupAccent {
+        lock.lock()
+        if let cached = cachedAccent {
+            lock.unlock()
+            return cached
+        }
+        lock.unlock()
+        let resolved = LineupAccent.accent(forHex: UserDefaults.standard.string(forKey: LineupAccent.storageKey))
+        lock.lock()
+        cachedAccent = resolved
+        lock.unlock()
+        return resolved
+    }
+
+    var background: LineupBackgroundTheme {
+        lock.lock()
+        if let cached = cachedBackground {
+            lock.unlock()
+            return cached
+        }
+        lock.unlock()
+        let resolved = UserDefaults.standard.string(forKey: LineupBackgroundTheme.storageKey)
+            .flatMap(LineupBackgroundTheme.init(rawValue:)) ?? .dynamic
+        lock.lock()
+        cachedBackground = resolved
+        lock.unlock()
+        return resolved
+    }
+
+    var font: LineupFontChoice {
+        lock.lock()
+        if let cached = cachedFont {
+            lock.unlock()
+            return cached
+        }
+        lock.unlock()
+        let resolved = UserDefaults.standard.string(forKey: LineupFontChoice.storageKey)
+            .flatMap(LineupFontChoice.init(rawValue:)) ?? .sfRounded
+        lock.lock()
+        cachedFont = resolved
+        lock.unlock()
+        return resolved
+    }
+
+    var christmasEnabled: Bool {
+        lock.lock()
+        if let cached = cachedChristmas {
+            lock.unlock()
+            return cached
+        }
+        lock.unlock()
+        let resolved = UserDefaults.standard.bool(forKey: LineupHolidayTheme.enabledKey)
+        lock.lock()
+        cachedChristmas = resolved
+        lock.unlock()
+        return resolved
     }
 }
 
@@ -177,11 +274,7 @@ enum LineupBackgroundTheme: String, CaseIterable, Identifiable, Sendable {
     var id: String { rawValue }
 
     static var current: LineupBackgroundTheme {
-        guard let raw = UserDefaults.standard.string(forKey: storageKey),
-              let value = LineupBackgroundTheme(rawValue: raw) else {
-            return .dynamic
-        }
-        return value
+        LineupAppearanceCache.shared.background
     }
 
     func label(for accent: LineupAccent) -> String {

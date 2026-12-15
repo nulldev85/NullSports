@@ -39,14 +39,10 @@ enum LineupFontChoice: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    /// Reads the active font choice directly from `UserDefaults` so any SwiftUI
-    /// view rebuilding after a font change immediately picks up the new typeface.
+    /// Reads the cached active font choice so every `.font(.inter(...))` call
+    /// avoids repeated `UserDefaults` lookups during scrolling.
     static var current: LineupFontChoice {
-        guard let raw = UserDefaults.standard.string(forKey: storageKey),
-              let choice = LineupFontChoice(rawValue: raw) else {
-            return .sfRounded
-        }
-        return choice
+        LineupAppearanceCache.shared.font
     }
 
     func font(size: CGFloat, weight: Font.Weight, digits: Bool) -> Font {

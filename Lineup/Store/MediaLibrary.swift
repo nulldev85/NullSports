@@ -416,6 +416,9 @@ final class MediaLibrary {
     /// Incremented when IPTV VOD catalogs finish loading so playlist-filtered
     /// shelves and hero items re-evaluate automatically.
     private(set) var playlistCatalogRevision: Int = 0
+    /// In-memory memo for `knownPlaylistAvailability` keyed by provider signature
+    /// + revision so filtering large Library shelves stays O(1) during scrolling.
+    @ObservationIgnored private var playlistAvailabilityMemo: (signature: String, results: [String: PlaylistAvailability]) = ("", [:])
     private let shelfOrderKey = "Lineup.libraryShelfOrder.v1"
     private let shelfNamesKey = "Lineup.libraryShelfNames.v1"
     private let heroCatalogKey = "Lineup.mediaHeroCatalog.v1"
@@ -4977,6 +4980,14 @@ final class MediaLibrary {
         if ProviderItem(id: item.id) != nil, providerVOD.profile(item.serverID) != nil {
             return .available
         }
+        let signature = "\(playlistCatalogRevision)|" + shown.map { "\($0.id.uuidString):\(providerVOD.ready($0.id) != nil ? 1 : 0)" }.joined(separator: ",")
+        if playlistAvailabilityMemo.signature != signature {
+            playlistAvailabilityMemo = (signature, [:])
+        }
+        let cacheKey = item.libraryKey
+        if let cached = playlistAvailabilityMemo.results[cacheKey] {
+            return cached
+        }
         let resolved = displayItem(item)
         var allLoaded = true
         for profile in shown {
@@ -4985,10 +4996,15 @@ final class MediaLibrary {
                 continue
             }
             if Self.matchesProviderCatalog(resolved, catalog: ready.catalog, index: ready.index) {
+                playlistAvailabilityMemo.results[cacheKey] = .available
                 return .available
             }
         }
-        return allLoaded ? .unavailable : nil
+        if allLoaded {
+            playlistAvailabilityMemo.results[cacheKey] = .unavailable
+            return .unavailable
+        }
+        return nil
     }
 
     /// Reliable async check against every shown IPTV VOD provider's cached
