@@ -1123,7 +1123,135 @@ struct AppSearchGenre: Identifiable, Hashable {
     }
 }
 
+/// Loads and caches 3 real, deduplicated TMDB movie posters per genre so every
+/// Search genre card displays authentic cinema artwork that reflects its genre.
+@MainActor
+@Observable
+private final class AppSearchGenreArtworkStore {
+    static let shared = AppSearchGenreArtworkStore()
+
+    private(set) var postersByGenre: [String: [URL]] = [:]
+    @ObservationIgnored private var isLoading = false
+    @ObservationIgnored private var lastLoadedAt: Date?
+
+    private struct DiskCache: Codable {
+        let savedAt: Date
+        let posters: [String: [String]]
+    }
+
+    private static var cacheURL: URL? {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("lineup-genre-posters-v1.json")
+    }
+
+    private static let cacheLifetime: TimeInterval = 12 * 60 * 60
+
+    private init() {
+        restoreFromDisk()
+    }
+
+    func posters(for genre: AppSearchGenre) -> [URL] {
+        postersByGenre[genre.title] ?? []
+    }
+
+    func loadIfNeeded(using media: MediaLibrary) async {
+        if let lastLoadedAt, Date().timeIntervalSince(lastLoadedAt) < Self.cacheLifetime,
+           postersByGenre.count >= AppSearchGenre.all.count {
+            return
+        }
+        guard !isLoading else { return }
+        isLoading = true
+        defer { isLoading = false }
+
+        guard let catalog = try? await media.tmdbBrowseGenres() else { return }
+        let genres = AppSearchGenre.all
+
+        // Fetch top popular movies for every genre with bounded concurrency (4 at a time).
+        var rawByGenre: [String: [URL]] = [:]
+        let batchSize = 4
+        for start in stride(from: 0, to: genres.count, by: batchSize) {
+            let batch = Array(genres[start..<min(start + batchSize, genres.count)])
+            await withTaskGroup(of: (String, [URL]).self) { group in
+                for genre in batch {
+                    guard let genreID = genre.tmdbID(for: .movie, in: catalog.movies) else { continue }
+                    group.addTask {
+                        let page = try? await media.tmdbDiscover(genreID: genreID, kind: .movie, page: 1)
+                        let urls = (page?.results ?? []).compactMap(\.officialPosterURL)
+                        return (genre.title, urls)
+                    }
+                }
+                for await (title, urls) in group {
+                    if !urls.isEmpty { rawByGenre[title] = urls }
+                }
+            }
+        }
+        guard !rawByGenre.isEmpty else { return }
+
+        // Assign 3 unique posters per genre (least-common genres first so niche
+        // genres like Western/War/History always get their signature titles, and
+        // no two cards duplicate the same movie poster).
+        let orderedForAssignment = genres.sorted {
+            (rawByGenre[$0.title]?.count ?? 0) < (rawByGenre[$1.title]?.count ?? 0)
+        }
+        var used: Set<URL> = []
+        var assigned = postersByGenre
+        for genre in orderedForAssignment {
+            guard let candidates = rawByGenre[genre.title], !candidates.isEmpty else { continue }
+            var picked: [URL] = []
+            for url in candidates where !used.contains(url) {
+                picked.append(url)
+                used.insert(url)
+                if picked.count == 3 { break }
+            }
+            if picked.count < 3 {
+                for url in candidates where !picked.contains(url) {
+                    picked.append(url)
+                    if picked.count == 3 { break }
+                }
+            }
+            if !picked.isEmpty {
+                assigned[genre.title] = picked
+            }
+        }
+
+        postersByGenre = assigned
+        lastLoadedAt = Date()
+        saveToDisk(assigned)
+    }
+
+    private func restoreFromDisk() {
+        guard let url = Self.cacheURL,
+              let data = try? Data(contentsOf: url),
+              let cached = try? JSONDecoder().decode(DiskCache.self, from: data) else { return }
+        var restored: [String: [URL]] = [:]
+        for (key, strings) in cached.posters {
+            let urls = strings.compactMap(URL.init(string:))
+            if !urls.isEmpty { restored[key] = urls }
+        }
+        guard !restored.isEmpty else { return }
+        postersByGenre = restored
+        if Date().timeIntervalSince(cached.savedAt) < Self.cacheLifetime {
+            lastLoadedAt = cached.savedAt
+        }
+    }
+
+    private func saveToDisk(_ map: [String: [URL]]) {
+        guard let url = Self.cacheURL else { return }
+        let payload = DiskCache(
+            savedAt: Date(),
+            posters: map.mapValues { $0.map(\.absoluteString) }
+        )
+        Task.detached(priority: .utility) {
+            if let data = try? JSONEncoder().encode(payload) {
+                try? data.write(to: url, options: .atomic)
+            }
+        }
+    }
+}
+
 private struct AppSearchGenreGrid: View {
+    @Environment(MediaLibrary.self) private var media
+    @State private var artwork = AppSearchGenreArtworkStore.shared
     var showsHeader: Bool = true
     let select: (AppSearchGenre) -> Void
     #if os(tvOS)
@@ -1171,14 +1299,15 @@ private struct AppSearchGenreGrid: View {
             #endif
             LazyVGrid(columns: columns, alignment: .center, spacing: spacing) {
                 ForEach(genres) { genre in
+                    let posters = artwork.posters(for: genre)
                     #if os(tvOS)
                     TVSelectable(drawsFocusChrome: false, action: { select(genre) }) {
-                        AppSearchGenreCard(genre: genre)
+                        AppSearchGenreCard(genre: genre, posters: posters)
                     }
                     .accessibilityLabel("Browse \(genre.title) movies and series")
                     #else
                     Button { select(genre) } label: {
-                        AppSearchGenreCard(genre: genre)
+                        AppSearchGenreCard(genre: genre, posters: posters)
                     }
                     .buttonStyle(MobileCardButtonStyle())
                     .accessibilityLabel("Browse \(genre.title) movies and series")
@@ -1192,11 +1321,15 @@ private struct AppSearchGenreGrid: View {
         #endif
         .padding(.bottom, 24)
         .lineupFocusRegion()
+        .task {
+            await artwork.loadIfNeeded(using: media)
+        }
     }
 }
 
 private struct AppSearchGenreCard: View {
     let genre: AppSearchGenre
+    let posters: [URL]
     #if os(tvOS)
     @Environment(\.lineupTVSelectableFocused) private var focused
     private let titleSize: CGFloat = 28
@@ -1204,12 +1337,16 @@ private struct AppSearchGenreCard: View {
     private let inset: CGFloat = 24
     private let topInset: CGFloat = 18
     private let bottom: CGFloat = 20
+    private let posterCorner: CGFloat = 10
+    private let posterDecodeWidth: CGFloat = 220
     #else
     private let titleSize: CGFloat = 17.5
     private let tagSize: CGFloat = 9.5
     private let inset: CGFloat = 14
     private let topInset: CGFloat = 11
     private let bottom: CGFloat = 12
+    private let posterCorner: CGFloat = 7
+    private let posterDecodeWidth: CGFloat = 130
     #endif
 
     var body: some View {
@@ -1218,72 +1355,72 @@ private struct AppSearchGenreCard: View {
             let w = proxy.size.width
             let h = proxy.size.height
             let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+            let heroH = h * 0.90
+            let heroW = heroH * (2.0 / 3.0)
+            let sideH = h * 0.78
+            let sideW = sideH * (2.0 / 3.0)
 
             ZStack(alignment: .bottomLeading) {
-                // 1. Rich cinema-graded diagonal studio base
+                // 1. Deep, refined cinema-tinted dark obsidian base
                 LinearGradient(
                     stops: [
                         .init(color: style.deep, location: 0.0),
-                        .init(color: style.mid.opacity(0.88), location: 0.62),
-                        .init(color: style.mid, location: 1.0)
+                        .init(color: style.mid.opacity(0.46), location: 0.65),
+                        .init(color: style.mid.opacity(0.62), location: 1.0)
                     ],
                     startPoint: .bottomLeading,
                     endPoint: .topTrailing
                 )
 
-                // 2. Asymmetric studio key-light bloom in the upper-right
+                // 2. Soft studio ambient glow behind the poster fan
                 RadialGradient(
                     colors: [
-                        style.glow.opacity(0.56),
-                        style.glow.opacity(0.18),
+                        style.glow.opacity(0.32),
+                        style.mid.opacity(0.14),
                         .clear
                     ],
-                    center: UnitPoint(x: 0.86, y: 0.14),
+                    center: UnitPoint(x: 0.76, y: 0.35),
                     startRadius: 2,
-                    endRadius: max(w, h) * 0.78
+                    endRadius: max(w, h) * 0.68
                 )
 
-                // 3. Subtle architectural lens arcs for depth (zero blur cost)
-                ZStack {
-                    Circle()
-                        .strokeBorder(Color.white.opacity(0.08), lineWidth: 1)
-                        .frame(width: h * 1.15, height: h * 1.15)
-                    Circle()
-                        .strokeBorder(style.glow.opacity(0.14), lineWidth: 1)
-                        .frame(width: h * 0.78, height: h * 0.78)
+                // 3. Real TMDB movie poster fan on the right half
+                if !posters.isEmpty {
+                    ZStack {
+                        if posters.count >= 2 {
+                            fanPoster(url: posters[1], width: sideW, height: sideH)
+                                .rotationEffect(.degrees(-13))
+                                .offset(x: -heroW * 0.44, y: h * 0.14)
+                                .opacity(0.84)
+                        }
+                        if posters.count >= 3 {
+                            fanPoster(url: posters[2], width: sideW, height: sideH)
+                                .rotationEffect(.degrees(14))
+                                .offset(x: heroW * 0.48, y: h * 0.16)
+                                .opacity(0.88)
+                        }
+                        fanPoster(url: posters[0], width: heroW, height: heroH)
+                            .rotationEffect(.degrees(2.5))
+                            .offset(x: 0, y: h * 0.10)
+                    }
+                    .position(x: w * 0.76, y: h * 0.56)
+                    .transition(.opacity)
                 }
-                .position(x: w * 0.84, y: h * 0.24)
 
-                // 4. Sculpted oversized vector emblem tucked into the upper-right
-                Image(systemName: style.symbol)
-                    .font(.system(size: h * 0.58, weight: .semibold))
-                    .foregroundStyle(
-                        LinearGradient(
-                            colors: [
-                                Color.white.opacity(0.92),
-                                style.glow.opacity(0.75),
-                                style.mid.opacity(0.22)
-                            ],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    )
-                    .shadow(color: style.deep.opacity(0.55), radius: 10, x: -3, y: 5)
-                    .rotationEffect(.degrees(-10))
-                    .position(x: w * 0.82, y: h * 0.36)
-
-                // 5. Soft bottom-left readability vignette
+                // 4. Smooth left-to-right dark readability scrim so the genre
+                //    title always pops cleanly over colorful movie posters
                 LinearGradient(
                     stops: [
-                        .init(color: .clear, location: 0.35),
-                        .init(color: Color.black.opacity(0.26), location: 0.72),
-                        .init(color: Color.black.opacity(0.62), location: 1.0)
+                        .init(color: Color.black.opacity(0.80), location: 0.0),
+                        .init(color: Color.black.opacity(0.54), location: 0.42),
+                        .init(color: Color.black.opacity(0.14), location: 0.74),
+                        .init(color: .clear, location: 1.0)
                     ],
-                    startPoint: .topTrailing,
-                    endPoint: .bottomLeading
+                    startPoint: .bottomLeading,
+                    endPoint: .topTrailing
                 )
 
-                // 6. Editorial typography: micro scope label top-left, bold title bottom-left
+                // 5. Crisp editorial typography on the left
                 VStack(alignment: .leading, spacing: 0) {
                     Text(genre.seriesGenre != nil ? "MOVIES · TV" : "MOVIES")
                         .font(.inter(tagSize, .bold))
@@ -1297,7 +1434,7 @@ private struct AppSearchGenreCard: View {
                         .font(.inter(titleSize, .bold))
                         .tracking(-0.2)
                         .foregroundStyle(.white)
-                        .shadow(color: .black.opacity(0.42), radius: 6, y: 2)
+                        .shadow(color: .black.opacity(0.55), radius: 8, y: 2)
                         .lineLimit(1)
                         .minimumScaleFactor(0.82)
                         .padding(.bottom, bottom)
@@ -1310,9 +1447,9 @@ private struct AppSearchGenreCard: View {
             .overlay(
                 shape.strokeBorder(
                     LinearGradient(
-                        colors: [style.glow.opacity(0.36), .white.opacity(0.10), .white.opacity(0.03)],
-                        startPoint: .topTrailing,
-                        endPoint: .bottomLeading
+                        colors: [.white.opacity(0.22), .white.opacity(0.08), .white.opacity(0.03)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
                     ),
                     lineWidth: 1.1
                 )
@@ -1322,9 +1459,9 @@ private struct AppSearchGenreCard: View {
             .overlay(
                 shape.strokeBorder(
                     LinearGradient(
-                        colors: [style.glow.opacity(0.38), .white.opacity(0.11), .white.opacity(0.04)],
-                        startPoint: .topTrailing,
-                        endPoint: .bottomLeading
+                        colors: [.white.opacity(0.22), .white.opacity(0.08), .white.opacity(0.04)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
                     ),
                     lineWidth: 1
                 )
@@ -1333,6 +1470,23 @@ private struct AppSearchGenreCard: View {
             .contentShape(shape)
         }
         .aspectRatio(1.68, contentMode: .fit)
+    }
+
+    private func fanPoster(url: URL, width: CGFloat, height: CGFloat) -> some View {
+        let shape = RoundedRectangle(cornerRadius: posterCorner, style: .continuous)
+        return LineupArtView(url: url, width: posterDecodeWidth) { image in
+            if let image {
+                image.resizable().scaledToFill()
+            } else {
+                Color.white.opacity(0.06)
+            }
+        }
+        .frame(width: width, height: height)
+        .clipShape(shape)
+        .overlay(
+            shape.strokeBorder(Color.white.opacity(0.22), lineWidth: 0.75)
+        )
+        .shadow(color: Color.black.opacity(0.58), radius: 8, x: -2, y: 4)
     }
 }
 
