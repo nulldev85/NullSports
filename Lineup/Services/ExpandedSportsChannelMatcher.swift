@@ -125,10 +125,12 @@ enum ExpandedSportsChannelMatcher {
         }
 
         let dedicatedCricketNetworks = [
-            " willow ", " sky sports cricket ", " sky cricket ", " fox cricket ",
+            " willow ", " sky sports cricket ", " sky cricket ",
+            " sky sport nz ", " sky sports nz ", " sky new zealand ", " sky nz ",
+            " fox cricket ", " fox sports australia ", " fox sports au ", " fox sports ",
             " supersport cricket ", " astro cricket ", " criclife ", " cricket gold ",
             " star sports ", " ten sports ", " sony ten ", " ptv sports ", " a sports ",
-            " tnt sports ", " geo super ", " cricket "
+            " tnt sports ", " tnt sport ", " geo super ", " cricket "
         ]
         let isDedicatedCricket = dedicatedCricketNetworks.contains(where: { channel.padded.contains($0) })
 
