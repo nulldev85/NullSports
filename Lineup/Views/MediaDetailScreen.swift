@@ -182,12 +182,10 @@ struct MediaDetailScreen: View {
                 playlistAvailability = nil
                 return
             }
-            if let known = media.knownPlaylistAvailability(for: subject) {
-                playlistAvailability = known
+            await media.observePlaylistAvailability(for: subject) { status in
+                guard !Task.isCancelled else { return }
+                playlistAvailability = status == .hidden ? nil : status
             }
-            let resolved = await media.playlistAvailability(for: subject)
-            guard !Task.isCancelled else { return }
-            playlistAvailability = resolved == .hidden ? nil : resolved
         }
         .navigationDestination(item: $siloPerson) { route in MobileSiloPersonScreen(route: route) }
         .lineupSheet(isPresented: $addingServer) {
@@ -212,12 +210,10 @@ struct MediaDetailScreen: View {
                 playlistAvailability = nil
                 return
             }
-            if let known = media.knownPlaylistAvailability(for: subject) {
-                playlistAvailability = known
+            await media.observePlaylistAvailability(for: subject) { status in
+                guard !Task.isCancelled else { return }
+                playlistAvailability = status == .hidden ? nil : status
             }
-            let resolved = await media.playlistAvailability(for: subject)
-            guard !Task.isCancelled else { return }
-            playlistAvailability = resolved == .hidden ? nil : resolved
         }
         .navigationDestination(item: $siloPerson) { TVSiloPersonScreen(route: $0) }
         .navigationDestination(item: $siloBoxSet) { TVSiloBoxSetScreen(route: $0) }
@@ -743,7 +739,15 @@ struct MediaDetailScreen: View {
         let fontSize: CGFloat = 12.5
         #endif
         switch status {
-        case .available:
+        case .checking:
+            HStack(spacing: 6) {
+                LineupBarsLoader(size: iconSize)
+                Text("Checking sources…")
+                    .font(.inter(fontSize, .medium))
+                    .foregroundStyle(.white.opacity(0.70))
+            }
+            .transition(.opacity)
+        case .available(_, let isCheckingMore):
             HStack(spacing: 6) {
                 Image(systemName: "checkmark.circle.fill")
                     .font(.system(size: iconSize, weight: .semibold))
@@ -752,6 +756,9 @@ struct MediaDetailScreen: View {
                     .font(.inter(fontSize, .medium))
                     .foregroundStyle(.white.opacity(0.80))
                     .lineLimit(1)
+                if isCheckingMore {
+                    LineupBarsLoader(size: iconSize)
+                }
             }
             .transition(.opacity)
         case .unavailable:

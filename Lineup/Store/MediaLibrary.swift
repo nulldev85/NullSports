@@ -4923,12 +4923,13 @@ final class MediaLibrary {
     /// still loading or failed to load, or an on-demand addon (AIOStreams) could
     /// still resolve streams — so the UI never misleads the user.
     enum PlaylistAvailability: Equatable, Sendable {
-        case available(sources: [String])
+        case checking
+        case available(sources: [String], isCheckingMore: Bool)
         case unavailable
         case hidden
 
         var availableLabel: String? {
-            guard case .available(let sources) = self else { return nil }
+            guard case .available(let sources, _) = self else { return nil }
             let clean = sources.filter { !$0.isEmpty }
             guard !clean.isEmpty else { return "Available in Playlist" }
             return "Available in " + clean.joined(separator: " · ")
@@ -5063,44 +5064,27 @@ final class MediaLibrary {
         }
 
         if allVODLoaded && invLoaded {
-            let result: PlaylistAvailability = matched.isEmpty ? .unavailable : .available(sources: matched)
+            let result: PlaylistAvailability = matched.isEmpty ? .unavailable : .available(sources: matched, isCheckingMore: false)
             playlistAvailabilityMemo.results[cacheKey] = result
             return result
         }
         if !matched.isEmpty {
-            return .available(sources: matched)
+            return .available(sources: matched, isCheckingMore: true)
         }
         return nil
     }
 
-    /// Reliable async check against every connected IPTV VOD provider AND every
-    /// connected Jellyfin / Emby / Silo server, returning all matching sources.
-    func playlistAvailability(for item: MediaItem) async -> PlaylistAvailability {
+    /// Streams progressive availability updates as each source group (Silo /
+    /// Jellyfin / Emby / IPTV VOD) finishes loading, so faster sources appear
+    /// immediately alongside the mini Lineup loader while slower ones finish.
+    func observePlaylistAvailability(
+        for item: MediaItem,
+        onUpdate: @MainActor (PlaylistAvailability) -> Void
+    ) async {
         let resolved = displayItem(item)
-        guard hasCheckableSources else { return .hidden }
-
-        var vodOK = !hasPlaylistVOD
-        var vodMatches: [String] = []
-        if hasPlaylistVOD {
-            let catalogs = await providerVOD.catalogs()
-            if !catalogs.isEmpty {
-                vodOK = true
-                for entry in catalogs {
-                    if Self.matchesProviderCatalog(resolved, catalog: entry.catalog, index: entry.index) {
-                        vodMatches.append(entry.profile.name)
-                    }
-                }
-            }
-        }
-
-        var serversOK = !hasIndexedMediaServers
-        var serverMatches: [String] = []
-        if hasIndexedMediaServers {
-            let inv = await combinedInventory()
-            if inv.failure == nil {
-                serversOK = true
-                serverMatches = matchAllInLoadedServerInventory(resolved)
-            }
+        guard hasCheckableSources else {
+            onUpdate(.hidden)
+            return
         }
 
         var matched: [String] = []
@@ -5109,22 +5093,92 @@ final class MediaLibrary {
             let label = trimmed.isEmpty ? "Playlist" : trimmed
             if !matched.contains(label) { matched.append(label) }
         }
-        if let sid = item.serverID,
+
+        if let sid = resolved.serverID,
            let server = profiles.first(where: { $0.id == sid && serverKinds[$0.id] != .aiostreams }) {
             appendSource(server.name)
         }
-        for name in serverMatches { appendSource(name) }
-        if ProviderItem(id: item.id) != nil, let own = providerVOD.profile(item.serverID) {
+        if ProviderItem(id: resolved.id) != nil, let own = providerVOD.profile(resolved.serverID) {
             appendSource(own.name)
         }
-        for name in vodMatches { appendSource(name) }
+
+        let currentSources = profiles.map(\.id)
+        let shown = providerVOD.shown
+        var vodDone = !hasPlaylistVOD || shown.allSatisfy { providerVOD.ready($0.id) != nil }
+        var serversDone = !hasIndexedMediaServers || inventoryMemo?.sources == currentSources
+
+        if vodDone {
+            for profile in shown {
+                if let ready = providerVOD.ready(profile.id),
+                   Self.matchesProviderCatalog(resolved, catalog: ready.catalog, index: ready.index) {
+                    appendSource(profile.name)
+                }
+            }
+        }
+        if serversDone && hasIndexedMediaServers {
+            for name in matchAllInLoadedServerInventory(resolved) {
+                appendSource(name)
+            }
+        }
+
+        if vodDone && serversDone {
+            onUpdate(matched.isEmpty ? .unavailable : .available(sources: matched, isCheckingMore: false))
+            return
+        }
+
+        // Emit immediate partial result (e.g. Silo) + mini loader while remaining sources load.
+        onUpdate(matched.isEmpty ? .checking : .available(sources: matched, isCheckingMore: true))
+
+        var vodOK = vodDone
+        var serversOK = serversDone
+
+        if !serversDone {
+            let inv = await combinedInventory()
+            guard !Task.isCancelled else { return }
+            serversDone = true
+            if inv.failure == nil {
+                serversOK = true
+                for name in matchAllInLoadedServerInventory(resolved) {
+                    appendSource(name)
+                }
+            }
+            if !vodDone {
+                onUpdate(matched.isEmpty ? .checking : .available(sources: matched, isCheckingMore: true))
+            }
+        }
+
+        if !vodDone {
+            let catalogs = await providerVOD.catalogs()
+            guard !Task.isCancelled else { return }
+            vodDone = true
+            if !catalogs.isEmpty {
+                vodOK = true
+                for entry in catalogs {
+                    if Self.matchesProviderCatalog(resolved, catalog: entry.catalog, index: entry.index) {
+                        appendSource(entry.profile.name)
+                    }
+                }
+            }
+        }
 
         playlistCatalogRevision &+= 1
         if !matched.isEmpty {
-            return .available(sources: matched)
+            onUpdate(.available(sources: matched, isCheckingMore: false))
+        } else if vodOK && serversOK {
+            onUpdate(.unavailable)
+        } else {
+            onUpdate(.hidden)
         }
-        guard vodOK && serversOK else { return .hidden }
-        return .unavailable
+    }
+
+    /// Reliable async check against every connected IPTV VOD provider AND every
+    /// connected Jellyfin / Emby / Silo server, returning all matching sources.
+    func playlistAvailability(for item: MediaItem) async -> PlaylistAvailability {
+        var final: PlaylistAvailability = .hidden
+        await observePlaylistAvailability(for: item) { status in
+            final = status
+        }
+        return final
     }
 
     private func matchAllInLoadedServerInventory(_ item: MediaItem) -> [String] {

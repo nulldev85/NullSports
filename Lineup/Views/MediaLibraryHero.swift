@@ -198,11 +198,13 @@ struct MediaLibraryHero: View {
                 await media.resolveMetadata(for: item)
                 guard !Task.isCancelled else { return }
                 if media.hasCheckableSources, playlistStatus[item.libraryKey] == nil {
-                    let status = await media.playlistAvailability(for: media.displayItem(item))
-                    guard !Task.isCancelled else { return }
-                    if status != .hidden {
-                        playlistStatus[item.libraryKey] = status
+                    await media.observePlaylistAvailability(for: media.displayItem(item)) { status in
+                        guard !Task.isCancelled else { return }
+                        if status != .hidden {
+                            playlistStatus[item.libraryKey] = status
+                        }
                     }
+                    guard !Task.isCancelled else { return }
                 }
                 guard ratings[item.libraryKey] == nil else { continue }
                 let found = await media.ratings(for: item)
@@ -360,7 +362,15 @@ struct MediaLibraryHero: View {
         let status = playlistStatus[item.libraryKey] ?? media.knownPlaylistAvailability(for: item)
         Group {
             switch status {
-            case .available:
+            case .checking:
+                HStack(spacing: 6) {
+                    LineupBarsLoader(size: availabilityIconSize)
+                    Text("Checking sources…")
+                        .font(.inter(availabilityFontSize, .medium))
+                        .foregroundStyle(.white.opacity(0.68))
+                }
+                .transition(.opacity)
+            case .available(_, let isCheckingMore):
                 HStack(spacing: 6) {
                     Image(systemName: "checkmark.circle.fill")
                         .font(.system(size: availabilityIconSize, weight: .semibold))
@@ -369,6 +379,9 @@ struct MediaLibraryHero: View {
                         .font(.inter(availabilityFontSize, .medium))
                         .foregroundStyle(.white.opacity(0.78))
                         .lineLimit(1)
+                    if isCheckingMore {
+                        LineupBarsLoader(size: availabilityIconSize)
+                    }
                 }
                 .transition(.opacity)
             case .unavailable:
