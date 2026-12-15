@@ -320,7 +320,8 @@ actor ExpandedSportsScheduleClient {
         }
         var games: [SportsGame] = []
         for leagueObj in leagues {
-            let leagueName = text(leagueObj["shortName"]).isEmpty ? text(leagueObj["name"]) : text(leagueObj["shortName"])
+            let leagueFullName = text(leagueObj["name"])
+            let leagueName = text(leagueObj["shortName"]).isEmpty ? leagueFullName : text(leagueObj["shortName"])
             let events = leagueObj["events"] as? [[String: Any]] ?? []
             for event in events {
                 let eventID = text(event["id"])
@@ -334,6 +335,13 @@ actor ExpandedSportsScheduleClient {
                 let homeName = text(home["displayName"]).isEmpty ? text(home["name"]) : text(home["displayName"])
                 guard !awayName.isEmpty, !homeName.isEmpty,
                       awayName.uppercased() != "TBD", homeName.uppercased() != "TBD" else { continue }
+                guard isTelevisedCricketMatch(
+                    leagueName: leagueName,
+                    leagueFullName: leagueFullName,
+                    event: event,
+                    awayName: awayName,
+                    homeName: homeName
+                ) else { continue }
 
                 let fullStatus = event["fullStatus"] as? [String: Any] ?? [:]
                 let statusType = fullStatus["type"] as? [String: Any] ?? [:]
@@ -391,6 +399,66 @@ actor ExpandedSportsScheduleClient {
             }
         }
         return games
+    }
+
+    /// Curates ESPN's all-cricket feed down to major televised international
+    /// series (ICC Full Members) and top franchise leagues so unbroadcast
+    /// regional/club/associate matches don't clutter the Sports tab.
+    private static func isTelevisedCricketMatch(
+        leagueName: String,
+        leagueFullName: String,
+        event: [String: Any],
+        awayName: String,
+        homeName: String
+    ) -> Bool {
+        let leagueText = " " + ProfessionalChannelMatcher.normalize(leagueFullName + " " + leagueName) + " "
+        let majorLeagues = [
+            " indian premier league ", " ipl ", " women s premier league ", " womens premier league ", " wpl ",
+            " big bash ", " bbl ", " wbbl ",
+            " pakistan super league ", " psl ",
+            " sa20 ",
+            " caribbean premier league ", " cpl ",
+            " the hundred ",
+            " international league t20 ", " ilt20 ",
+            " major league cricket ", " mlc ",
+            " super smash ",
+            " vitality blast ", " t20 blast ",
+            " bangladesh premier league ", " bpl ",
+            " lanka premier league ", " lpl ",
+            " world cup ", " champions trophy ", " world test championship ",
+            " asia cup ", " ashes ", " border gavaskar "
+        ]
+        if majorLeagues.contains(where: leagueText.contains) {
+            return true
+        }
+
+        // International matches (Test / ODI / T20I) involving at least one ICC Full Member nation.
+        let matchClass = event["class"] as? [String: Any] ?? [:]
+        let intlID = text(matchClass["internationalClassId"])
+        let eventType = text(event["eventType"]).lowercased()
+        let isInternational = ["1", "2", "3"].contains(intlID)
+            || ["test", "odi", "t20i"].contains(eventType)
+        guard isInternational else { return false }
+
+        // Exclude U19 / A-team / developmental sides from the international fast-pass.
+        let combinedTeams = " " + ProfessionalChannelMatcher.normalize(awayName + " " + homeName) + " "
+        if [" u19 ", " under 19 ", " a ", " xi ", " lions ", " emerging "].contains(where: combinedTeams.contains) {
+            return false
+        }
+
+        let fullMembers = [
+            "india", "australia", "england", "new zealand", "south africa",
+            "pakistan", "west indies", "sri lanka", "bangladesh",
+            "afghanistan", "ireland", "zimbabwe"
+        ]
+        let awayNorm = ProfessionalChannelMatcher.normalize(awayName)
+        let homeNorm = ProfessionalChannelMatcher.normalize(homeName)
+        func isFullMember(_ name: String) -> Bool {
+            fullMembers.contains { member in
+                name == member || name == "\(member) women" || name == "\(member) w"
+            }
+        }
+        return isFullMember(awayNorm) || isFullMember(homeNorm)
     }
 
     /// Trims verbose multi-innings parenthetical notes (e.g. "115 & 217 (46.3 ov, target 340)")
