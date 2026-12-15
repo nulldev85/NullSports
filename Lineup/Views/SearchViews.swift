@@ -1013,6 +1013,114 @@ struct AppSearchGenre: Identifiable, Hashable {
     static let alphabetical = all.sorted {
         $0.title.localizedStandardCompare($1.title) == .orderedAscending
     }
+
+    struct EditorialStyle {
+        let deep: Color
+        let mid: Color
+        let glow: Color
+        let symbol: String
+    }
+
+    /// Bespoke cinema-graded 3-tone palette and sculpted SF Symbol per genre.
+    var editorialStyle: EditorialStyle {
+        switch title {
+        case "Action":
+            return .init(deep: Color(red: 0.16, green: 0.03, blue: 0.05),
+                         mid: Color(red: 0.54, green: 0.11, blue: 0.10),
+                         glow: Color(red: 1.00, green: 0.42, blue: 0.18),
+                         symbol: "flame.fill")
+        case "Adventure":
+            return .init(deep: Color(red: 0.03, green: 0.12, blue: 0.11),
+                         mid: Color(red: 0.06, green: 0.36, blue: 0.30),
+                         glow: Color(red: 0.90, green: 0.71, blue: 0.30),
+                         symbol: "safari.fill")
+        case "Animation":
+            return .init(deep: Color(red: 0.05, green: 0.07, blue: 0.20),
+                         mid: Color(red: 0.18, green: 0.28, blue: 0.72),
+                         glow: Color(red: 0.22, green: 0.85, blue: 1.00),
+                         symbol: "sparkles")
+        case "Comedy":
+            return .init(deep: Color(red: 0.16, green: 0.09, blue: 0.02),
+                         mid: Color(red: 0.66, green: 0.40, blue: 0.05),
+                         glow: Color(red: 1.00, green: 0.82, blue: 0.28),
+                         symbol: "theatermasks.fill")
+        case "Crime":
+            return .init(deep: Color(red: 0.06, green: 0.06, blue: 0.10),
+                         mid: Color(red: 0.31, green: 0.11, blue: 0.18),
+                         glow: Color(red: 0.89, green: 0.24, blue: 0.38),
+                         symbol: "lock.shield.fill")
+        case "Documentary":
+            return .init(deep: Color(red: 0.03, green: 0.10, blue: 0.15),
+                         mid: Color(red: 0.09, green: 0.33, blue: 0.48),
+                         glow: Color(red: 0.34, green: 0.74, blue: 0.92),
+                         symbol: "camera.aperture")
+        case "Drama":
+            return .init(deep: Color(red: 0.10, green: 0.04, blue: 0.15),
+                         mid: Color(red: 0.36, green: 0.14, blue: 0.48),
+                         glow: Color(red: 0.76, green: 0.49, blue: 1.00),
+                         symbol: "film.fill")
+        case "Family":
+            return .init(deep: Color(red: 0.04, green: 0.13, blue: 0.17),
+                         mid: Color(red: 0.12, green: 0.43, blue: 0.56),
+                         glow: Color(red: 1.00, green: 0.66, blue: 0.42),
+                         symbol: "sun.max.fill")
+        case "Fantasy":
+            return .init(deep: Color(red: 0.08, green: 0.04, blue: 0.16),
+                         mid: Color(red: 0.31, green: 0.14, blue: 0.62),
+                         glow: Color(red: 0.66, green: 0.49, blue: 1.00),
+                         symbol: "wand.and.stars")
+        case "History":
+            return .init(deep: Color(red: 0.12, green: 0.08, blue: 0.04),
+                         mid: Color(red: 0.43, green: 0.29, blue: 0.14),
+                         glow: Color(red: 0.88, green: 0.69, blue: 0.42),
+                         symbol: "hourglass")
+        case "Horror":
+            return .init(deep: Color(red: 0.08, green: 0.02, blue: 0.03),
+                         mid: Color(red: 0.36, green: 0.05, blue: 0.09),
+                         glow: Color(red: 0.86, green: 0.14, blue: 0.22),
+                         symbol: "eye.fill")
+        case "Music":
+            return .init(deep: Color(red: 0.12, green: 0.03, blue: 0.11),
+                         mid: Color(red: 0.55, green: 0.11, blue: 0.41),
+                         glow: Color(red: 1.00, green: 0.31, blue: 0.64),
+                         symbol: "music.note.list")
+        case "Mystery":
+            return .init(deep: Color(red: 0.03, green: 0.07, blue: 0.13),
+                         mid: Color(red: 0.12, green: 0.22, blue: 0.42),
+                         glow: Color(red: 0.49, green: 0.66, blue: 0.97),
+                         symbol: "magnifyingglass")
+        case "Romance":
+            return .init(deep: Color(red: 0.15, green: 0.04, blue: 0.08),
+                         mid: Color(red: 0.56, green: 0.14, blue: 0.30),
+                         glow: Color(red: 1.00, green: 0.49, blue: 0.66),
+                         symbol: "heart.fill")
+        case "Sci-Fi":
+            return .init(deep: Color(red: 0.02, green: 0.07, blue: 0.13),
+                         mid: Color(red: 0.04, green: 0.32, blue: 0.44),
+                         glow: Color(red: 0.16, green: 0.88, blue: 0.91),
+                         symbol: "atom")
+        case "Thriller":
+            return .init(deep: Color(red: 0.04, green: 0.08, blue: 0.11),
+                         mid: Color(red: 0.11, green: 0.27, blue: 0.34),
+                         glow: Color(red: 0.37, green: 0.92, blue: 0.83),
+                         symbol: "bolt.fill")
+        case "War":
+            return .init(deep: Color(red: 0.08, green: 0.09, blue: 0.06),
+                         mid: Color(red: 0.27, green: 0.30, blue: 0.20),
+                         glow: Color(red: 0.75, green: 0.65, blue: 0.42),
+                         symbol: "star.circle.fill")
+        case "Western":
+            return .init(deep: Color(red: 0.15, green: 0.06, blue: 0.03),
+                         mid: Color(red: 0.55, green: 0.23, blue: 0.10),
+                         glow: Color(red: 0.95, green: 0.60, blue: 0.29),
+                         symbol: "sun.horizon.fill")
+        default:
+            return .init(deep: Color(red: 0.08, green: 0.08, blue: 0.11),
+                         mid: Color(red: 0.24, green: 0.24, blue: 0.32),
+                         glow: Color.white.opacity(0.72),
+                         symbol: "film.fill")
+        }
+    }
 }
 
 private struct AppSearchGenreGrid: View {
@@ -1092,44 +1200,121 @@ private struct AppSearchGenreCard: View {
     #if os(tvOS)
     @Environment(\.lineupTVSelectableFocused) private var focused
     private let titleSize: CGFloat = 28
+    private let tagSize: CGFloat = 12
     private let inset: CGFloat = 24
+    private let topInset: CGFloat = 18
     private let bottom: CGFloat = 20
     #else
-    private let titleSize: CGFloat = 18
+    private let titleSize: CGFloat = 17.5
+    private let tagSize: CGFloat = 9.5
     private let inset: CGFloat = 14
+    private let topInset: CGFloat = 11
     private let bottom: CGFloat = 12
     #endif
 
     var body: some View {
+        let style = genre.editorialStyle
         GeometryReader { proxy in
+            let w = proxy.size.width
+            let h = proxy.size.height
             let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+
             ZStack(alignment: .bottomLeading) {
-                Image(genre.assetName)
-                    .resizable().scaledToFill()
-                    .frame(width: proxy.size.width, height: proxy.size.height)
-                    .clipped()
-                LinearGradient(stops: [
-                    .init(color: .clear, location: 0.25),
-                    .init(color: .black.opacity(0.18), location: 0.62),
-                    .init(color: .black.opacity(0.68), location: 1)
-                ], startPoint: .topTrailing, endPoint: .bottomLeading)
-                Text(genre.title)
-                    .font(.inter(titleSize, .bold))
-                    .foregroundStyle(.white)
-                    .shadow(color: .black.opacity(0.48), radius: 6, y: 2)
-                    .lineLimit(1).minimumScaleFactor(0.82)
-                    .padding(.horizontal, inset).padding(.bottom, bottom)
+                // 1. Rich cinema-graded diagonal studio base
+                LinearGradient(
+                    stops: [
+                        .init(color: style.deep, location: 0.0),
+                        .init(color: style.mid.opacity(0.88), location: 0.62),
+                        .init(color: style.mid, location: 1.0)
+                    ],
+                    startPoint: .bottomLeading,
+                    endPoint: .topTrailing
+                )
+
+                // 2. Asymmetric studio key-light bloom in the upper-right
+                RadialGradient(
+                    colors: [
+                        style.glow.opacity(0.56),
+                        style.glow.opacity(0.18),
+                        .clear
+                    ],
+                    center: UnitPoint(x: 0.86, y: 0.14),
+                    startRadius: 2,
+                    endRadius: max(w, h) * 0.78
+                )
+
+                // 3. Subtle architectural lens arcs for depth (zero blur cost)
+                ZStack {
+                    Circle()
+                        .strokeBorder(Color.white.opacity(0.08), lineWidth: 1)
+                        .frame(width: h * 1.15, height: h * 1.15)
+                    Circle()
+                        .strokeBorder(style.glow.opacity(0.14), lineWidth: 1)
+                        .frame(width: h * 0.78, height: h * 0.78)
+                }
+                .position(x: w * 0.84, y: h * 0.24)
+
+                // 4. Sculpted oversized vector emblem tucked into the upper-right
+                Image(systemName: style.symbol)
+                    .font(.system(size: h * 0.58, weight: .semibold))
+                    .foregroundStyle(
+                        LinearGradient(
+                            colors: [
+                                Color.white.opacity(0.92),
+                                style.glow.opacity(0.75),
+                                style.mid.opacity(0.22)
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                    .shadow(color: style.deep.opacity(0.55), radius: 10, x: -3, y: 5)
+                    .rotationEffect(.degrees(-10))
+                    .position(x: w * 0.82, y: h * 0.36)
+
+                // 5. Soft bottom-left readability vignette
+                LinearGradient(
+                    stops: [
+                        .init(color: .clear, location: 0.35),
+                        .init(color: Color.black.opacity(0.26), location: 0.72),
+                        .init(color: Color.black.opacity(0.62), location: 1.0)
+                    ],
+                    startPoint: .topTrailing,
+                    endPoint: .bottomLeading
+                )
+
+                // 6. Editorial typography: micro scope label top-left, bold title bottom-left
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(genre.seriesGenre != nil ? "MOVIES · TV" : "MOVIES")
+                        .font(.inter(tagSize, .bold))
+                        .tracking(0.9)
+                        .foregroundStyle(Color.white.opacity(0.56))
+                        .padding(.top, topInset)
+
+                    Spacer(minLength: 0)
+
+                    Text(genre.title)
+                        .font(.inter(titleSize, .bold))
+                        .tracking(-0.2)
+                        .foregroundStyle(.white)
+                        .shadow(color: .black.opacity(0.42), radius: 6, y: 2)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.82)
+                        .padding(.bottom, bottom)
+                }
+                .padding(.horizontal, inset)
+                .frame(width: w, height: h, alignment: .leading)
             }
             .clipShape(shape)
             #if os(tvOS)
             .overlay(
                 shape.strokeBorder(
                     LinearGradient(
-                        colors: [.white.opacity(0.20), .white.opacity(0.07), .white.opacity(0.03)],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
+                        colors: [style.glow.opacity(0.36), .white.opacity(0.10), .white.opacity(0.03)],
+                        startPoint: .topTrailing,
+                        endPoint: .bottomLeading
                     ),
-                    lineWidth: 1
+                    lineWidth: 1.1
                 )
             )
             .lineupFocusLayer(focused, in: shape)
@@ -1137,9 +1322,9 @@ private struct AppSearchGenreCard: View {
             .overlay(
                 shape.strokeBorder(
                     LinearGradient(
-                        colors: [.white.opacity(0.22), .white.opacity(0.08), .white.opacity(0.04)],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
+                        colors: [style.glow.opacity(0.38), .white.opacity(0.11), .white.opacity(0.04)],
+                        startPoint: .topTrailing,
+                        endPoint: .bottomLeading
                     ),
                     lineWidth: 1
                 )
