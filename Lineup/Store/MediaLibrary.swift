@@ -424,7 +424,7 @@ final class MediaLibrary {
     @ObservationIgnored private var serverInventoryIndex: (
         sources: [UUID],
         at: Date,
-        byTMDB: [String: UUID],
+        byTMDB: [String: [UUID]],
         byName: [String: [(year: Int?, isSeries: Bool, serverID: UUID)]]
     )?
     private let shelfOrderKey = "Lineup.libraryShelfOrder.v1"
@@ -4923,14 +4923,15 @@ final class MediaLibrary {
     /// still loading or failed to load, or an on-demand addon (AIOStreams) could
     /// still resolve streams — so the UI never misleads the user.
     enum PlaylistAvailability: Equatable, Sendable {
-        case available(source: String?)
+        case available(sources: [String])
         case unavailable
         case hidden
 
         var availableLabel: String? {
-            guard case .available(let source) = self else { return nil }
-            if let source, !source.isEmpty { return "Available in \(source)" }
-            return "Available in Playlist"
+            guard case .available(let sources) = self else { return nil }
+            let clean = sources.filter { !$0.isEmpty }
+            guard !clean.isEmpty else { return "Available in Playlist" }
+            return "Available in " + clean.joined(separator: " · ")
         }
     }
 
@@ -5012,18 +5013,11 @@ final class MediaLibrary {
     /// finish loading before a negative result can be trusted.
     func knownPlaylistAvailability(for item: MediaItem) -> PlaylistAvailability? {
         guard hasCheckableSources else { return .hidden }
-        if ProviderItem(id: item.id) != nil, providerVOD.profile(item.serverID) != nil {
-            return .available(source: nil)
-        }
-        if let sid = item.serverID,
-           let server = profiles.first(where: { $0.id == sid && serverKinds[$0.id] != .aiostreams }) {
-            return .available(source: server.name)
-        }
         let shown = providerVOD.shown
         let currentSources = profiles.map(\.id)
         let invLoaded = !hasIndexedMediaServers || inventoryMemo?.sources == currentSources
         let invStamp = inventoryMemo.map { Int($0.at.timeIntervalSince1970) } ?? 0
-        let signature = "\(playlistCatalogRevision)|\(invStamp)|\(hasAIOStreams ? 1 : 0)|"
+        let signature = "\(playlistCatalogRevision)|\(invStamp)|"
             + shown.map { "\($0.id.uuidString):\(providerVOD.ready($0.id) != nil ? 1 : 0)" }.joined(separator: ",")
         if playlistAvailabilityMemo.signature != signature {
             playlistAvailabilityMemo = (signature, [:])
@@ -5033,8 +5027,30 @@ final class MediaLibrary {
             return cached
         }
         let resolved = displayItem(item)
+        var matched: [String] = []
+        func appendSource(_ name: String) {
+            let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            let label = trimmed.isEmpty ? "Playlist" : trimmed
+            if !matched.contains(label) { matched.append(label) }
+        }
 
-        // 1. Check loaded IPTV VOD catalogs.
+        // 0. Item's own server or provider (always available immediately).
+        if let sid = item.serverID,
+           let server = profiles.first(where: { $0.id == sid && serverKinds[$0.id] != .aiostreams }) {
+            appendSource(server.name)
+        }
+        if ProviderItem(id: item.id) != nil, let own = providerVOD.profile(item.serverID) {
+            appendSource(own.name)
+        }
+
+        // 1. Check all loaded Jellyfin / Emby / Silo servers.
+        if hasIndexedMediaServers, invLoaded {
+            for name in matchAllInLoadedServerInventory(resolved) {
+                appendSource(name)
+            }
+        }
+
+        // 2. Check all loaded IPTV VOD catalogs.
         var allVODLoaded = true
         for profile in shown {
             guard let ready = providerVOD.ready(profile.id) else {
@@ -5042,80 +5058,91 @@ final class MediaLibrary {
                 continue
             }
             if Self.matchesProviderCatalog(resolved, catalog: ready.catalog, index: ready.index) {
-                let result: PlaylistAvailability = .available(source: nil)
-                playlistAvailabilityMemo.results[cacheKey] = result
-                return result
+                appendSource(profile.name)
             }
         }
 
-        // 2. Check loaded Jellyfin / Emby / Silo server inventory.
-        if hasIndexedMediaServers, invLoaded, let serverName = matchInLoadedServerInventory(resolved) {
-            let result: PlaylistAvailability = .available(source: serverName)
+        if allVODLoaded && invLoaded {
+            let result: PlaylistAvailability = matched.isEmpty ? .unavailable : .available(sources: matched)
             playlistAvailabilityMemo.results[cacheKey] = result
             return result
         }
-
-        // 3. Only report a negative result once EVERY connected indexed source
-        //    has finished loading.
-        if allVODLoaded && invLoaded {
-            let result: PlaylistAvailability = .unavailable
-            playlistAvailabilityMemo.results[cacheKey] = result
-            return result
+        if !matched.isEmpty {
+            return .available(sources: matched)
         }
         return nil
     }
 
     /// Reliable async check against every connected IPTV VOD provider AND every
-    /// connected Jellyfin / Emby / Silo server. Never reports `.unavailable` if
-    /// any indexed server is unreachable or still loading.
+    /// connected Jellyfin / Emby / Silo server, returning all matching sources.
     func playlistAvailability(for item: MediaItem) async -> PlaylistAvailability {
         let resolved = displayItem(item)
-        if let known = knownPlaylistAvailability(for: resolved) {
-            return known
-        }
+        guard hasCheckableSources else { return .hidden }
+
         var vodOK = !hasPlaylistVOD
+        var vodMatches: [String] = []
         if hasPlaylistVOD {
             let catalogs = await providerVOD.catalogs()
             if !catalogs.isEmpty {
                 vodOK = true
                 for entry in catalogs {
                     if Self.matchesProviderCatalog(resolved, catalog: entry.catalog, index: entry.index) {
-                        playlistCatalogRevision &+= 1
-                        return .available(source: nil)
+                        vodMatches.append(entry.profile.name)
                     }
                 }
             }
         }
+
         var serversOK = !hasIndexedMediaServers
+        var serverMatches: [String] = []
         if hasIndexedMediaServers {
             let inv = await combinedInventory()
             if inv.failure == nil {
                 serversOK = true
-                if let serverName = matchInLoadedServerInventory(resolved) {
-                    playlistCatalogRevision &+= 1
-                    return .available(source: serverName)
-                }
+                serverMatches = matchAllInLoadedServerInventory(resolved)
             }
         }
-        guard vodOK && serversOK else { return .hidden }
+
+        var matched: [String] = []
+        func appendSource(_ name: String) {
+            let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            let label = trimmed.isEmpty ? "Playlist" : trimmed
+            if !matched.contains(label) { matched.append(label) }
+        }
+        if let sid = item.serverID,
+           let server = profiles.first(where: { $0.id == sid && serverKinds[$0.id] != .aiostreams }) {
+            appendSource(server.name)
+        }
+        for name in serverMatches { appendSource(name) }
+        if ProviderItem(id: item.id) != nil, let own = providerVOD.profile(item.serverID) {
+            appendSource(own.name)
+        }
+        for name in vodMatches { appendSource(name) }
+
         playlistCatalogRevision &+= 1
+        if !matched.isEmpty {
+            return .available(sources: matched)
+        }
+        guard vodOK && serversOK else { return .hidden }
         return .unavailable
     }
 
-    private func matchInLoadedServerInventory(_ item: MediaItem) -> String? {
-        guard let memo = inventoryMemo, memo.sources == profiles.map(\.id) else { return nil }
-        let idx: (sources: [UUID], at: Date, byTMDB: [String: UUID], byName: [String: [(year: Int?, isSeries: Bool, serverID: UUID)]])
+    private func matchAllInLoadedServerInventory(_ item: MediaItem) -> [String] {
+        guard let memo = inventoryMemo, memo.sources == profiles.map(\.id) else { return [] }
+        let idx: (sources: [UUID], at: Date, byTMDB: [String: [UUID]], byName: [String: [(year: Int?, isSeries: Bool, serverID: UUID)]])
         if let existing = serverInventoryIndex, existing.sources == memo.sources, existing.at == memo.at {
             idx = existing
         } else {
-            var byTMDB: [String: UUID] = [:]
+            var byTMDB: [String: [UUID]] = [:]
             var byName: [String: [(year: Int?, isSeries: Bool, serverID: UUID)]] = [:]
             for entry in memo.items {
                 guard let sid = entry.serverID, serverKinds[sid] != .aiostreams else { continue }
                 let entryIsSeries = entry.isSeries || entry.type == "Episode"
                 if let tmdb = MediaTitleMatch.providerIDs(of: entry)["tmdb"] {
                     let key = (entryIsSeries ? "tv:" : "movie:") + tmdb
-                    if byTMDB[key] == nil { byTMDB[key] = sid }
+                    if !(byTMDB[key]?.contains(sid) ?? false) {
+                        byTMDB[key, default: []].append(sid)
+                    }
                 }
                 let norm = MediaTitleMatch.normalized(entry.name)
                 if !norm.isEmpty {
@@ -5128,21 +5155,27 @@ final class MediaLibrary {
 
         let wantedIsSeries = item.isSeries || item.type == "Episode"
         let targetName = (item.type == "Episode" ? item.seriesName : nil) ?? item.name
+        var serverIDs: [UUID] = []
         if let tmdb = MediaTitleMatch.providerIDs(of: item)["tmdb"] {
             let key = (wantedIsSeries ? "tv:" : "movie:") + tmdb
-            if let sid = idx.byTMDB[key] {
-                return profiles.first(where: { $0.id == sid })?.name ?? "Library"
+            for sid in idx.byTMDB[key] ?? [] where !serverIDs.contains(sid) {
+                serverIDs.append(sid)
             }
         }
         let norm = MediaTitleMatch.normalized(targetName)
-        guard !norm.isEmpty, let candidates = idx.byName[norm] else { return nil }
-        for candidate in candidates where candidate.isSeries == wantedIsSeries {
-            if let wantedYear = item.productionYear, let year = candidate.year, abs(wantedYear - year) > 1 {
-                continue
+        if !norm.isEmpty, let candidates = idx.byName[norm] {
+            for candidate in candidates where candidate.isSeries == wantedIsSeries {
+                if let wantedYear = item.productionYear, let year = candidate.year, abs(wantedYear - year) > 1 {
+                    continue
+                }
+                if !serverIDs.contains(candidate.serverID) {
+                    serverIDs.append(candidate.serverID)
+                }
             }
-            return profiles.first(where: { $0.id == candidate.serverID })?.name ?? "Library"
         }
-        return nil
+        return serverIDs.compactMap { sid in
+            profiles.first(where: { $0.id == sid })?.name
+        }
     }
 
     private static func matchesProviderCatalog(_ item: MediaItem, catalog: ProviderVOD.Catalog,

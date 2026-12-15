@@ -743,14 +743,15 @@ struct MediaDetailScreen: View {
         let fontSize: CGFloat = 12.5
         #endif
         switch status {
-        case .available(let source):
+        case .available:
             HStack(spacing: 6) {
                 Image(systemName: "checkmark.circle.fill")
                     .font(.system(size: iconSize, weight: .semibold))
                     .foregroundStyle(Color(red: 0.25, green: 0.82, blue: 0.44))
-                Text(source.map { "Available in \($0)" } ?? "Available in Playlist")
+                Text(status?.availableLabel ?? "Available in Playlist")
                     .font(.inter(fontSize, .medium))
                     .foregroundStyle(.white.opacity(0.80))
+                    .lineLimit(1)
             }
             .transition(.opacity)
         case .unavailable:

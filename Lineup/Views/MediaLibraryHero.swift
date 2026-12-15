@@ -360,14 +360,15 @@ struct MediaLibraryHero: View {
         let status = playlistStatus[item.libraryKey] ?? media.knownPlaylistAvailability(for: item)
         Group {
             switch status {
-            case .available(let source):
+            case .available:
                 HStack(spacing: 6) {
                     Image(systemName: "checkmark.circle.fill")
                         .font(.system(size: availabilityIconSize, weight: .semibold))
                         .foregroundStyle(Color(red: 0.25, green: 0.82, blue: 0.44))
-                    Text(source.map { "Available in \($0)" } ?? "Available in Playlist")
+                    Text(status?.availableLabel ?? "Available in Playlist")
                         .font(.inter(availabilityFontSize, .medium))
                         .foregroundStyle(.white.opacity(0.78))
+                        .lineLimit(1)
                 }
                 .transition(.opacity)
             case .unavailable:
