@@ -197,8 +197,8 @@ struct MediaLibraryHero: View {
                 let item = items[offset]
                 await media.resolveMetadata(for: item)
                 guard !Task.isCancelled else { return }
-                if media.hasCheckableSources, playlistStatus[item.libraryKey] == nil {
-                    await media.observePlaylistAvailability(for: media.displayItem(item)) { status in
+                if offset == current, media.hasAnySource {
+                    await media.observeLiveSourceAvailability(for: media.displayItem(item)) { status in
                         guard !Task.isCancelled else { return }
                         if status != .hidden {
                             playlistStatus[item.libraryKey] = status
@@ -308,7 +308,7 @@ struct MediaLibraryHero: View {
                             .frame(width: readableWidth, alignment: .center)
                     }
 
-                    if media.hasCheckableSources {
+                    if media.hasAnySource {
                         playlistAvailabilityBadge(for: item)
                             .padding(.top, 2)
                     }
@@ -358,8 +358,7 @@ struct MediaLibraryHero: View {
 
     @ViewBuilder
     private func playlistAvailabilityBadge(for item: MediaItem) -> some View {
-        let _ = media.playlistCatalogRevision
-        let status = playlistStatus[item.libraryKey] ?? media.knownPlaylistAvailability(for: item)
+        let status = playlistStatus[item.libraryKey] ?? media.liveAvailabilityCache[item.libraryKey]
         Group {
             switch status {
             case .checking:

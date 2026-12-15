@@ -735,7 +735,7 @@ struct MediaDetailScreen: View {
 
     @ViewBuilder
     private var playlistAvailabilityBadge: some View {
-        let status = playlistAvailability
+        let status = playlistAvailability ?? media.liveAvailabilityCache[subject.libraryKey]
         #if os(tvOS)
         let iconSize: CGFloat = 17
         let fontSize: CGFloat = 16

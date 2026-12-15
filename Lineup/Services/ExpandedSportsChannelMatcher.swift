@@ -124,15 +124,19 @@ enum ExpandedSportsChannelMatcher {
             !seriesTokens.isEmpty && seriesTokens.contains(where: text.contains)
         }
 
-        let dedicatedCricketNetworks = [
-            " willow ", " sky sports cricket ", " sky cricket ",
-            " sky sport nz ", " sky sports nz ", " sky new zealand ", " sky nz ",
-            " fox cricket ", " fox sports australia ", " fox sports au ", " fox sports ",
+        let cricketOnlyNetworks = [
+            " willow ", " sky sports cricket ", " sky cricket ", " fox cricket ",
             " supersport cricket ", " astro cricket ", " criclife ", " cricket gold ",
-            " star sports ", " ten sports ", " sony ten ", " ptv sports ", " a sports ",
-            " tnt sports ", " tnt sport ", " geo super ", " cricket "
+            " cricket "
         ]
-        let isDedicatedCricket = dedicatedCricketNetworks.contains(where: { channel.padded.contains($0) })
+        let cricketBroadcasters = cricketOnlyNetworks + [
+            " sky sport nz ", " sky sports nz ", " sky new zealand ", " sky nz ",
+            " fox sports australia ", " fox sports au ", " fox sports 501 ",
+            " star sports ", " ten sports ", " sony ten ", " ptv sports ", " a sports ",
+            " tnt sports ", " tnt sport ", " geo super "
+        ]
+        let isCricketOnly = cricketOnlyNetworks.contains(where: { channel.padded.contains($0) })
+        let isCricketBroadcaster = cricketBroadcasters.contains(where: { channel.padded.contains($0) })
 
         let point = game.isLive ? now : game.start
         let current = channel.listings.filter { $0.start <= point && point < $0.end }
@@ -144,25 +148,32 @@ enum ExpandedSportsChannelMatcher {
             generic.contains($0.title) && $0.detail.isEmpty
         }
 
+        // 1. Direct event channel naming BOTH teams (e.g. "Cricket PPV 1: India vs Australia").
         let listingBoth = current.contains { !archive($0.text, at: game.start) && identifiesBoth($0.text) }
         if !archive(channel.padded, at: game.start), identifiesBoth(channel.padded) && (listingBoth || silentOrGeneric) {
             return 400
         }
+        // 2. EPG listing explicitly names BOTH teams at match time.
         if listingBoth { return 320 }
 
-        let listingSeriesOrTeam = current.contains {
-            !archive($0.text, at: game.start) && (identifiesSeries($0.text) || (isDedicatedCricket && identifiesOne($0.text)))
+        // 3. EPG listing (or channel name) confirms the exact series/tournament
+        //    (e.g. Big Bash League / BBL, IPL, The Ashes, PSL, SA20, Super Smash)
+        //    on a known cricket broadcaster. Never match blank EPGs on multi-sport channels.
+        let listingSeries = current.contains {
+            !archive($0.text, at: game.start) && identifiesSeries($0.text)
         }
-        if listingSeriesOrTeam || (isDedicatedCricket && identifiesSeries(channel.padded)) {
+        if isCricketBroadcaster && (listingSeries || (!archive(channel.padded, at: game.start) && identifiesSeries(channel.padded) && silentOrGeneric)) {
             return 260
         }
 
-        // Dedicated 24/7 cricket channels (Willow TV, Sky Sports Cricket, Fox Cricket,
-        // Star Sports, SuperSport Cricket, etc.) with generic/silent EPG stay available
-        // so live and upcoming cricket matches always surface playable channels.
-        let listingMentionsCricket = current.contains { $0.text.contains(" cricket ") || $0.text.contains(" t20 ") || $0.text.contains(" odi ") || $0.text.contains(" test ") }
-        if isDedicatedCricket && (silentOrGeneric || listingMentionsCricket) {
-            return 180
+        // 4. On a strictly Cricket-only channel (Willow, Sky Cricket, Fox Cricket,
+        //    SuperSport Cricket, Astro Cricket), EPG naming one of the two teams
+        //    during match time confirms coverage.
+        let listingOneTeam = current.contains {
+            !archive($0.text, at: game.start) && identifiesOne($0.text)
+        }
+        if isCricketOnly && listingOneTeam {
+            return 200
         }
         return nil
     }

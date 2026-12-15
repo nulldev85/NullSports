@@ -419,6 +419,10 @@ final class MediaLibrary {
     /// In-memory memo for `knownPlaylistAvailability` keyed by provider signature
     /// + revision so filtering large Library shelves stays O(1) during scrolling.
     @ObservationIgnored private var playlistAvailabilityMemo: (signature: String, results: [String: PlaylistAvailability]) = ("", [:])
+    /// Shared live availability results (from actual Play-path server/VOD checks)
+    /// so the Library Hero and Movie/Show Detail pages always agree 100%.
+    private(set) var liveAvailabilityCache: [String: PlaylistAvailability] = [:]
+    @ObservationIgnored private var liveAvailabilityStampedAt: [String: Date] = [:]
     /// Fast O(1) lookup index built lazily from `inventoryMemo` for connected
     /// Jellyfin, Emby, and Silo servers.
     @ObservationIgnored private var serverInventoryIndex: (
@@ -5171,10 +5175,10 @@ final class MediaLibrary {
         }
     }
 
-    /// Authoritative live availability check for a Movie/Show detail page:
-    /// queries every connected Media Server (Silo, Jellyfin, Emby, AIOStreams)
-    /// and IPTV VOD provider in parallel using the exact same stream-lookup path
-    /// as Play, streaming each matching source into the UI as soon as it answers.
+    /// Authoritative live availability check shared by both the Library Hero and
+    /// Movie/Show detail pages: queries every connected Media Server (Silo,
+    /// Jellyfin, Emby, AIOStreams) and IPTV VOD provider in parallel using the
+    /// exact same stream-lookup path as Play, caching results for 10 minutes.
     func observeLiveSourceAvailability(
         for item: MediaItem,
         sampleEpisode: MediaItem? = nil,
@@ -5188,10 +5192,22 @@ final class MediaLibrary {
             return
         }
 
-        // For a Series without a loaded episode yet, fall back to the fast
-        // indexed check (and re-run live once the first episode loads).
+        let cacheKey = resolved.libraryKey
+        if let cached = liveAvailabilityCache[cacheKey],
+           let stamped = liveAvailabilityStampedAt[cacheKey],
+           Date().timeIntervalSince(stamped) < 600,
+           sampleEpisode == nil || cached != .unavailable {
+            onUpdate(cached)
+            return
+        }
+
+        // For a Series without a loaded episode yet, check indexed sources first;
+        // if AIOStreams is connected and nothing matched locally, keep hidden
+        // until the detail page loads the first episode for a live check.
         if resolved.isSeries && sampleEpisode == nil {
-            await observePlaylistAvailability(for: resolved, onUpdate: onUpdate)
+            await observePlaylistAvailability(for: resolved) { status in
+                onUpdate(status)
+            }
             return
         }
 
@@ -5227,7 +5243,12 @@ final class MediaLibrary {
                 if remaining > 0 {
                     onUpdate(matched.isEmpty ? .checking : .available(sources: matched, isCheckingMore: true))
                 } else {
-                    onUpdate(matched.isEmpty ? .unavailable : .available(sources: matched, isCheckingMore: false))
+                    let final: PlaylistAvailability = matched.isEmpty
+                        ? .unavailable
+                        : .available(sources: matched, isCheckingMore: false)
+                    liveAvailabilityCache[cacheKey] = final
+                    liveAvailabilityStampedAt[cacheKey] = Date()
+                    onUpdate(final)
                 }
             }
         }
