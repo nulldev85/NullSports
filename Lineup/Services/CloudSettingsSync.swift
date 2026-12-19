@@ -19,7 +19,7 @@ final class CloudSettingsSync: ObservableObject {
     nonisolated static let syncedKeys = [
         "NullSports.profiles", "NullSports.activeProfile", "NullSports.mediaServers",
         "NullSports.activeMediaServer", "NullSports.mediaShelves", "Lineup.mediaHeroCatalog.v1", "NullSports.favoriteStreams",
-        "Lineup.libraryShelfOrder.v1", "Lineup.mediaHeroSource.v1", "Lineup.trendingRows.hidden", "Lineup.collectionsRow.hidden", "Lineup.hideUnavailablePlaylistTitles.v1", "Lineup.libraryShelfNames.v1",
+        "Lineup.libraryShelfOrder.v1", "Lineup.mediaHeroSource.v1", "Lineup.trendingRows.hidden", "Lineup.collectionsRow.hidden", "Lineup.hiddenLibraryShelves.v1", "Lineup.hideUnavailablePlaylistTitles.v1", "Lineup.libraryShelfNames.v1", "Lineup.playback.externalPlayer.v1", "lineup.mobile.sports.hiddenLeagues.v1", "lineup.mobile.sports.hiddenSoccerCompetitions.v1",
         "lineup.appearance.accent", "lineup.appearance.savedAccents", "lineup.appearance.backgroundTheme", "lineup.appearance.font.v1", "Lineup.manualGameReminders",
         "Lineup.reminderLeadMinutes", "Lineup.morningDigest"
     ]

@@ -56,10 +56,28 @@ struct LibraryShelfOrderSheet: View {
             List {
                 Section {
                     ForEach(rows) { row in
-                        Button { startRenaming(row) } label: {
-                            LibraryShelfOrderRow(row: row)
+                        let hidden = media.isShelfHidden(row.id)
+                        HStack(spacing: 12) {
+                            Button { startRenaming(row) } label: {
+                                LibraryShelfOrderRow(row: row)
+                                    .opacity(hidden ? 0.42 : 1)
+                            }
+                            .buttonStyle(.plain)
+
+                            Button {
+                                withAnimation(.easeInOut(duration: 0.2)) {
+                                    media.setShelfHidden(row.id, !hidden)
+                                }
+                            } label: {
+                                Image(systemName: hidden ? "eye.slash.fill" : "eye.fill")
+                                    .font(.system(size: 15, weight: .semibold))
+                                    .foregroundStyle(hidden ? Color.white.opacity(0.36) : LineupStyle.highlight)
+                                    .frame(width: 34, height: 34)
+                                    .background(Color.white.opacity(0.07), in: Circle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(hidden ? "Show \(row.title)" : "Hide \(row.title)")
                         }
-                        .buttonStyle(.plain)
                         .listRowBackground(LineupPresentationStyle.row)
                     }
                     .onMove { from, to in
@@ -67,7 +85,7 @@ struct LibraryShelfOrderSheet: View {
                         save()
                     }
                 } footer: {
-                    Text("Tap a row to rename it, or drag it to move it. Your iPhone and Apple TV share these.")
+                    Text("Tap a row to rename it, tap the eye to hide or show it, or drag to reorder. Your iPhone and Apple TV share these.")
                         .font(.inter(12))
                         .foregroundStyle(LineupPresentationStyle.secondary)
                 }
@@ -161,8 +179,19 @@ struct LibraryShelfOrderSheet: View {
     private func televisionRow(_ row: MediaLibrary.LibraryRow, index: Int) -> some View {
         let isCarried = carrying == row.id
         let isFocused = focused == row.id
+        let isHidden = media.isShelfHidden(row.id)
         let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
-        return LibraryShelfOrderRow(row: row, position: index + 1, carried: isCarried)
+        return HStack(spacing: 14) {
+            LibraryShelfOrderRow(row: row, position: index + 1, carried: isCarried)
+                .opacity(isHidden ? 0.45 : 1)
+            if isHidden {
+                Text("Hidden")
+                    .font(.inter(14, .semibold))
+                    .foregroundStyle(.white.opacity(0.62))
+                    .padding(.horizontal, 12).padding(.vertical, 5)
+                    .background(Color.white.opacity(0.10), in: Capsule())
+            }
+        }
             .padding(.horizontal, 22)
             .frame(height: 78)
             .background(isCarried ? LineupStyle.focused : LineupPresentationStyle.card, in: shape)
@@ -179,9 +208,15 @@ struct LibraryShelfOrderSheet: View {
             .onTapGesture {
                 if isCarried { setDown() } else { carrying = row.id }
             }
-            .tvHoldMenu(row.title, symbol: "pencil") {
+            .tvHoldMenu(row.title, symbol: "slider.horizontal.3") {
                 guard carrying == nil else { return [] }
-                return [TVChoice("Rename", symbol: "pencil") { startRenaming(row) }]
+                return [
+                    TVChoice(isHidden ? "Show Shelf" : "Hide Shelf",
+                             symbol: isHidden ? "eye.fill" : "eye.slash.fill") {
+                        media.setShelfHidden(row.id, !isHidden)
+                    },
+                    TVChoice("Rename", symbol: "pencil") { startRenaming(row) }
+                ]
             }
             .onMoveCommand { direction in
                 guard isCarried else { return }

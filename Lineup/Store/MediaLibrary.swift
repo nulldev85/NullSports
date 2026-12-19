@@ -411,6 +411,8 @@ final class MediaLibrary {
     private let streamingHiddenKey = "Lineup.streamingServices.hidden"
     private let trendingHiddenKey = "Lineup.trendingRows.hidden"
     private let collectionsRowHiddenKey = "Lineup.collectionsRow.hidden"
+    private let hiddenLibraryShelvesKey = "Lineup.hiddenLibraryShelves.v1"
+    private(set) var hiddenLibraryShelves: Set<String> = []
     private let hideUnavailablePlaylistTitlesKey = "Lineup.hideUnavailablePlaylistTitles.v1"
     private(set) var hideUnavailablePlaylistTitles: Bool = false
     /// Incremented when IPTV VOD catalogs finish loading so playlist-filtered
@@ -656,6 +658,8 @@ final class MediaLibrary {
         }
         showsStreamingServices = !defaults.bool(forKey: streamingHiddenKey)
         showsCollectionsRow = !defaults.bool(forKey: collectionsRowHiddenKey)
+        hiddenLibraryShelves = Set(defaults.stringArray(forKey: hiddenLibraryShelvesKey) ?? [])
+        if !showsCollectionsRow { hiddenLibraryShelves.insert(LibraryShelfOrder.collections) }
         hideUnavailablePlaylistTitles = defaults.bool(forKey: hideUnavailablePlaylistTitlesKey)
         hiddenTrendingRows = Set(defaults.stringArray(forKey: trendingHiddenKey) ?? [])
         shelfOrder = defaults.stringArray(forKey: shelfOrderKey) ?? []
@@ -6165,6 +6169,8 @@ final class MediaLibrary {
         isMDBListConnected = MDBListKeychainStore.apiKey() != nil
         showsStreamingServices = !defaults.bool(forKey: streamingHiddenKey)
         showsCollectionsRow = !defaults.bool(forKey: collectionsRowHiddenKey)
+        hiddenLibraryShelves = Set(defaults.stringArray(forKey: hiddenLibraryShelvesKey) ?? [])
+        if !showsCollectionsRow { hiddenLibraryShelves.insert(LibraryShelfOrder.collections) }
         hideUnavailablePlaylistTitles = defaults.bool(forKey: hideUnavailablePlaylistTitlesKey)
         hiddenTrendingRows = Set(defaults.stringArray(forKey: trendingHiddenKey) ?? [])
         shelfOrder = defaults.stringArray(forKey: shelfOrderKey) ?? []
@@ -6294,7 +6300,31 @@ extension MediaLibrary {
             rows.append(BuiltInRow(id: LibraryShelfOrder.collections, title: "Collections",
                                    detail: "Your own collections, and your servers'"))
         }
+        if !providerVODAccounts.isEmpty && isShelfHidden(Self.vodRowID) {
+            rows.append(BuiltInRow(id: Self.vodRowID, title: "VOD",
+                                   detail: "Films and shows from your IPTV provider"))
+        }
         #endif
+        if isShelfHidden(LibraryShelfOrder.continueWatching) {
+            rows.append(BuiltInRow(id: LibraryShelfOrder.continueWatching, title: "Continue Watching",
+                                   detail: "Pick up where you left off"))
+        }
+        if isShelfHidden(LibraryShelfOrder.upNext) {
+            rows.append(BuiltInRow(id: LibraryShelfOrder.upNext, title: "Up Next",
+                                   detail: "The next episode of shows you are watching"))
+        }
+        if isShelfHidden(LibraryShelfOrder.watchlist) {
+            rows.append(BuiltInRow(id: LibraryShelfOrder.watchlist, title: "Watchlist",
+                                   detail: "Titles saved to watch later"))
+        }
+        if isShelfHidden(LibraryShelfOrder.favorites) {
+            rows.append(BuiltInRow(id: LibraryShelfOrder.favorites, title: "Favorites",
+                                   detail: "Movies and shows you favorited"))
+        }
+        if isShelfHidden(LibraryShelfOrder.favoriteEpisodes) {
+            rows.append(BuiltInRow(id: LibraryShelfOrder.favoriteEpisodes, title: "Favorite Episodes",
+                                   detail: "Episodes you favorited"))
+        }
         return rows
     }
 
@@ -6304,17 +6334,70 @@ extension MediaLibrary {
         let detail: String
     }
 
+    /// Whether any Library shelf (VOD, Continue Watching, Collections, Trending,
+    /// server shelves, etc.) has been hidden by the viewer.
+    func isShelfHidden(_ id: String) -> Bool {
+        if id == LibraryShelfOrder.collections {
+            return !showsCollectionsRow || hiddenLibraryShelves.contains(id)
+        }
+        if id == StreamingService.rowID {
+            return !showsStreamingServices || hiddenLibraryShelves.contains(id)
+        }
+        if LibraryTrendingRow.all.contains(where: { $0.id == id }) {
+            return hiddenTrendingRows.contains(id) || hiddenLibraryShelves.contains(id)
+        }
+        return hiddenLibraryShelves.contains(id)
+    }
+
+    /// Hides or shows any Library shelf by ID and syncs the choice across devices.
+    func setShelfHidden(_ id: String, _ hidden: Bool) {
+        if hidden {
+            hiddenLibraryShelves.insert(id)
+        } else {
+            hiddenLibraryShelves.remove(id)
+        }
+        if hiddenLibraryShelves.isEmpty {
+            defaults.removeObject(forKey: hiddenLibraryShelvesKey)
+        } else {
+            defaults.set(hiddenLibraryShelves.sorted(), forKey: hiddenLibraryShelvesKey)
+        }
+        if id == LibraryShelfOrder.collections {
+            showsCollectionsRow = !hidden
+            if hidden { defaults.set(true, forKey: collectionsRowHiddenKey) }
+            else { defaults.removeObject(forKey: collectionsRowHiddenKey) }
+        }
+        if defaults === UserDefaults.standard { CloudSettingsSync.shared.localSettingsChanged() }
+    }
+
     /// Puts a built-in row back, or takes it away.
     func setShowsBuiltInRow(_ id: String, _ shown: Bool) {
-        if id == StreamingService.rowID { setShowsStreamingServices(shown) }
-        else if id == LibraryShelfOrder.collections { setShowsCollectionsRow(shown) }
-        else { setShowsTrendingRow(id, shown) }
+        if id == StreamingService.rowID {
+            setShowsStreamingServices(shown)
+            setShelfHidden(id, !shown)
+        } else if id == LibraryShelfOrder.collections {
+            setShowsCollectionsRow(shown)
+        } else if LibraryTrendingRow.all.contains(where: { $0.id == id }) {
+            setShowsTrendingRow(id, shown)
+            setShelfHidden(id, !shown)
+        } else {
+            setShelfHidden(id, !shown)
+        }
     }
 
     func setShowsCollectionsRow(_ shown: Bool) {
         showsCollectionsRow = shown
-        if shown { defaults.removeObject(forKey: collectionsRowHiddenKey) }
-        else { defaults.set(true, forKey: collectionsRowHiddenKey) }
+        if shown {
+            hiddenLibraryShelves.remove(LibraryShelfOrder.collections)
+            defaults.removeObject(forKey: collectionsRowHiddenKey)
+        } else {
+            hiddenLibraryShelves.insert(LibraryShelfOrder.collections)
+            defaults.set(true, forKey: collectionsRowHiddenKey)
+        }
+        if hiddenLibraryShelves.isEmpty {
+            defaults.removeObject(forKey: hiddenLibraryShelvesKey)
+        } else {
+            defaults.set(hiddenLibraryShelves.sorted(), forKey: hiddenLibraryShelvesKey)
+        }
         if defaults === UserDefaults.standard { CloudSettingsSync.shared.localSettingsChanged() }
     }
 

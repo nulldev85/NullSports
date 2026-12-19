@@ -6,6 +6,7 @@ struct MobilePlaybackHubPage: View {
     @Environment(MediaLibrary.self) private var media
     @AppStorage(MediaStreamRow.serverFormatKey) private var serverStreamFormat = true
     @AppStorage(MediaStreamRow.badgesAboveKey) private var badgesAbove = false
+    @AppStorage(LineupExternalPlayer.storageKey) private var externalPlayerRaw = LineupExternalPlayer.builtIn.rawValue
 
     private static let cardFill = Color.white.opacity(0.075)
     private static let cardBorder = Color.white.opacity(0.09)
@@ -40,6 +41,22 @@ struct MobilePlaybackHubPage: View {
                     subtitle: "VOD and Live TV engines, advanced options",
                     symbol: "cpu",
                     tint: LineupStyle.highlight
+                )
+            }
+            .buttonStyle(.plain)
+
+            hubDivider
+            let activeExternal = LineupExternalPlayer(rawValue: externalPlayerRaw) ?? .builtIn
+            NavigationLink {
+                MobileExternalPlayerSettingsView()
+            } label: {
+                hubRow(
+                    title: "External player",
+                    subtitle: activeExternal == .builtIn
+                        ? "Built-in · Open streams in Infuse, VLC, VidHub, or Outplayer"
+                        : "\(activeExternal.title) · Picks up watch history on return",
+                    symbol: "arrow.up.forward.app.fill",
+                    tint: Color(red: 0.96, green: 0.56, blue: 0.22)
                 )
             }
             .buttonStyle(.plain)
@@ -990,5 +1007,79 @@ private struct PlaybackToggleRow: View {
         }
         .padding(.horizontal, 13).padding(.vertical, 9)
         .contentShape(Rectangle())
+    }
+}
+
+// MARK: - External Player
+
+struct MobileExternalPlayerSettingsView: View {
+    @AppStorage(LineupExternalPlayer.storageKey) private var externalPlayerRaw = LineupExternalPlayer.builtIn.rawValue
+
+    private var selectedPlayer: LineupExternalPlayer {
+        LineupExternalPlayer(rawValue: externalPlayerRaw) ?? .builtIn
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                PlaybackSection(
+                    title: "DEFAULT PLAYER",
+                    footer: "When you pick an external player like Infuse, Lineup hands the stream off automatically and picks up your watch progress when you return. If the selected app isn't installed, Lineup falls back to its built-in player."
+                ) {
+                    ForEach(Array(LineupExternalPlayer.allCases.enumerated()), id: \.element.id) { index, player in
+                        if index > 0 {
+                            PlaybackCardDivider(leading: 16)
+                        }
+                        let isSelected = selectedPlayer == player
+                        let installed = player.isInstalled
+                        Button {
+                            LineupExternalPlayer.setCurrent(player)
+                        } label: {
+                            HStack(spacing: 12) {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    HStack(spacing: 7) {
+                                        Text(player.title)
+                                            .font(.inter(15.5, .semibold))
+                                            .foregroundStyle(Color.white.opacity(0.94))
+                                        if player != .builtIn {
+                                            Text(installed ? "Installed" : "Not installed")
+                                                .font(.inter(10.5, .bold))
+                                                .foregroundStyle(installed ? Color(red: 0.22, green: 0.80, blue: 0.48) : Color.white.opacity(0.42))
+                                                .padding(.horizontal, 7)
+                                                .padding(.vertical, 2)
+                                                .background(
+                                                    (installed ? Color(red: 0.22, green: 0.80, blue: 0.48) : Color.white).opacity(0.12),
+                                                    in: Capsule()
+                                                )
+                                        }
+                                    }
+                                    Text(player.subtitle)
+                                        .font(.inter(12, .medium))
+                                        .foregroundStyle(Color.white.opacity(0.48))
+                                        .multilineTextAlignment(.leading)
+                                }
+                                Spacer(minLength: 10)
+                                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                                    .font(.system(size: 19, weight: .semibold))
+                                    .foregroundStyle(isSelected ? LineupStyle.highlight : Color.white.opacity(0.24))
+                            }
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 13)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            .padding(.horizontal, LineupPanelStyle.margin)
+            .padding(.top, 8)
+            .padding(.bottom, 32)
+        }
+        .background { MobileSettingsBackdrop() }
+        .lineupPresentation()
+        .navigationTitle("External player")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(.hidden, for: .navigationBar)
+        .mobileHideScrollEdges()
     }
 }

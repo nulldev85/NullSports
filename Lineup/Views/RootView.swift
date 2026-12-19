@@ -31,6 +31,10 @@ struct RootView: View {
         .background(LineupStyle.background.ignoresSafeArea())
         #if os(iOS)
         .onOpenURL { url in
+            if url.host == "external-playback-return" {
+                Task { await ExternalPlaybackTracker.shared.handleReturn(media: media) }
+                return
+            }
             if let pairing = DeviceSetupPairing(url: url) { incomingSetup = pairing }
         }
         .lineupSheet(item: $incomingSetup) { pairing in
@@ -38,6 +42,11 @@ struct RootView: View {
         }
         #endif
         #if os(tvOS)
+        .onOpenURL { url in
+            if url.host == "external-playback-return" {
+                Task { await ExternalPlaybackTracker.shared.handleReturn(media: media) }
+            }
+        }
         // Every focusable surface in this app draws its own focus -- a filled
         // background, a lift, a border. tvOS's plate was drawn on top of that,
         // sized to the whole control, so anything that missed a local

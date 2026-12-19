@@ -1863,12 +1863,17 @@ struct MobileRemoveShelvesView: View {
                         SettingsRow("Collections", symbol: "folder", titleColor: LineupStyle.live)
                     }
                 }
+                if !media.providerVODAccounts.isEmpty && !media.isShelfHidden(MediaLibrary.vodRowID) {
+                    Button(role: .destructive) { media.setShelfHidden(MediaLibrary.vodRowID, true) } label: {
+                        SettingsRow("VOD", symbol: "film.stack", titleColor: LineupStyle.live)
+                    }
+                }
                 ForEach(media.removableShelves, id: \.id) { shelf in
                     Button(role: .destructive) { media.removeShelf(shelf) } label: {
                         SettingsRow(media.shelfName(shelf), symbol: "minus.circle", titleColor: LineupStyle.live)
                     }
                 }
-                if media.removableShelves.isEmpty && !media.showsCollectionsRow {
+                if media.removableShelves.isEmpty && !media.showsCollectionsRow && (media.providerVODAccounts.isEmpty || media.isShelfHidden(MediaLibrary.vodRowID)) {
                     Text("No shelves to remove.").font(.inter(15)).foregroundStyle(LineupPanelStyle.quiet)
                 }
             } footer: {

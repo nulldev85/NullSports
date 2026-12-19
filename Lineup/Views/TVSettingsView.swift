@@ -41,6 +41,8 @@ struct AccountView: View {
     @AppStorage(CollegeFootballRankings.Poll.storageKey) private var collegePoll = CollegeFootballRankings.Poll.ap.rawValue
     @State private var choosingAccent = false
     @State private var choosingEngineFor: TVPlaybackPlace?
+    @State private var choosingExternalPlayer = false
+    @AppStorage(LineupExternalPlayer.storageKey) private var externalPlayerRaw = LineupExternalPlayer.builtIn.rawValue
     @State private var showingCollections = false
     @State private var choosingShelf = false
     @State private var removingShelf = false
@@ -81,6 +83,18 @@ struct AccountView: View {
                      TVChoice(engine.title, symbol: "play.rectangle", namesEngine: true, version: engine.version,
                               isSelected: self.engine(for: place) == engine) {
                         setEngine(engine, for: place)
+                    }
+                }
+            }
+            .tvChoices("External Player", symbol: "arrow.up.forward.app", isPresented: $choosingExternalPlayer,
+                       message: "Choose whether movies and shows open inside Lineup or hand off to an external player like Infuse. Lineup automatically picks up your watch history when you return.") {
+                let current = LineupExternalPlayer(rawValue: externalPlayerRaw) ?? .builtIn
+                return LineupExternalPlayer.allCases.map { player in
+                    let label = player == .builtIn
+                        ? player.title
+                        : (player.isInstalled ? player.title : "\(player.title) (Not Installed)")
+                    return TVChoice(label, symbol: player.symbol, id: player.rawValue, isSelected: current == player) {
+                        LineupExternalPlayer.setCurrent(player)
                     }
                 }
             }
@@ -479,6 +493,12 @@ struct AccountView: View {
 
     private var playbackRows: some View {
         Group {
+            TVSettingsSection("External Player")
+            TVSettingsAction(symbol: "arrow.up.forward.app", title: "External Player",
+                             detail: "Hand off movies and shows to Infuse, VLC, VidHub, or SenPlayer with automatic watch history pickup.",
+                             value: (LineupExternalPlayer(rawValue: externalPlayerRaw) ?? .builtIn).title) {
+                choosingExternalPlayer = true
+            }
             TVSettingsSection("Playback Engines")
             ForEach(TVPlaybackPlace.allCases) { place in
                 TVSettingsAction(symbol: place.symbol, title: place.title, detail: place.detail,

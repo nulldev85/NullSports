@@ -153,7 +153,11 @@ struct LineupApp: App {
                 // minutes while it stays there.
                 .task(id: scenePhase) {
                     guard scenePhase == .active else { return }
-                    await media.refreshServerProgress()
+                    if ExternalPlaybackTracker.shared.hasPendingSession {
+                        await ExternalPlaybackTracker.shared.handleReturn(media: media)
+                    } else {
+                        await media.refreshServerProgress()
+                    }
                     #if os(iOS)
                     await siloDownloads.reconcileAllServers(media: media)
                     #endif

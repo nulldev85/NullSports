@@ -281,16 +281,38 @@ struct MediaSourcePicker: View {
         return nil
     }
 
+    private func selectSource(_ source: MediaPlaybackSource) {
+        let external = LineupExternalPlayer.current
+        guard external != .builtIn else {
+            selectedSource = source
+            return
+        }
+        Task {
+            let launched = await ExternalPlaybackTracker.shared.launch(
+                item: item,
+                source: source,
+                player: external,
+                media: media,
+                startsOver: startsOver
+            )
+            if launched {
+                dismiss()
+            } else {
+                selectedSource = source
+            }
+        }
+    }
+
     private var board: some View {
         #if os(tvOS)
         MediaStreamBoard(heading: heading, statuses: serverStatus, sources: sources,
                          loading: loading, error: error, filter: $providerFilter,
-                         choose: { selectedSource = $0 },
+                         choose: { selectSource($0) },
                          onRefresh: { Task { await loadSources() } })
         #else
         MobileStreamPickerBoard(heading: heading, statuses: serverStatus, sources: sources,
                                 loading: loading, error: error, filter: $providerFilter,
-                                choose: { selectedSource = $0 },
+                                choose: { selectSource($0) },
                                 onRefresh: { Task { await loadSources() } },
                                 cancel: dismiss.callAsFunction)
         #endif
@@ -439,7 +461,7 @@ struct MediaSourcePicker: View {
                     Task { @MainActor in
                         try? await Task.sleep(for: .milliseconds(400))
                         guard !Task.isCancelled, currentRun == run, selectedSource == nil else { return }
-                        selectedSource = best
+                        selectSource(best)
                     }
                 }
             }
@@ -457,7 +479,10 @@ struct MediaSourcePicker: View {
         #if os(tvOS)
         if let only = sources.first, sources.count == 1, error == nil,
            selectedSource == nil, !playedOnlySource {
-            if scope != nil {
+            if LineupExternalPlayer.current != .builtIn {
+                playedOnlySource = true
+                selectSource(only)
+            } else if scope != nil {
                 // Render the player in this cover so a quick server answer
                 // cannot request a second cover during the first transition.
                 playedOnlySource = true

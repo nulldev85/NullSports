@@ -1036,8 +1036,8 @@ struct MediaCatalogsScreen: View {
     private var phoneRows: [PhoneRow] {
         var rows: [PhoneRow] = []
         #if !os(tvOS)
-        if media.showsCollectionsRow { rows.append(.collections) }
-        if !media.providerVODAccounts.isEmpty { rows.append(.providerVOD) }
+        if media.showsCollectionsRow && !media.isShelfHidden(LibraryShelfOrder.collections) { rows.append(.collections) }
+        if !media.providerVODAccounts.isEmpty && !media.isShelfHidden(MediaLibrary.vodRowID) { rows.append(.providerVOD) }
         #endif
         // Each list once. They are worked out afresh at every mention, and
         // Continue Watching walks the whole watch history to do it: asked
@@ -1047,31 +1047,31 @@ struct MediaCatalogsScreen: View {
         let watchlist = watchlistTitles
         let titles = favoriteTitles
         let episodes = favoriteEpisodes
-        if !continuing.isEmpty {
+        if !continuing.isEmpty && !media.isShelfHidden(LibraryShelfOrder.continueWatching) {
             rows.append(.local(id: LibraryShelfOrder.continueWatching, title: "Continue Watching",
                                items: continuing.map(\.item), opensPages: true))
         }
         // The next episode of each show being watched, kept apart from what
         // has been started.
         let next = upNext
-        if !next.isEmpty {
+        if !next.isEmpty && !media.isShelfHidden(LibraryShelfOrder.upNext) {
             rows.append(.local(id: LibraryShelfOrder.upNext, title: "Up Next",
                                items: next.map(\.item), opensPages: true))
         }
-        rows += media.builtInShelves.map(PhoneRow.catalog)
-        if !watchlist.isEmpty {
+        rows += media.builtInShelves.filter { !media.isShelfHidden($0.id) }.map(PhoneRow.catalog)
+        if !watchlist.isEmpty && !media.isShelfHidden(LibraryShelfOrder.watchlist) {
             rows.append(.local(id: LibraryShelfOrder.watchlist, title: "Watchlist",
                                items: watchlist, opensPages: false))
         }
-        if !titles.isEmpty {
+        if !titles.isEmpty && !media.isShelfHidden(LibraryShelfOrder.favorites) {
             rows.append(.local(id: LibraryShelfOrder.favorites, title: "Favorites",
                                items: titles, opensPages: false))
         }
-        if !episodes.isEmpty {
+        if !episodes.isEmpty && !media.isShelfHidden(LibraryShelfOrder.favoriteEpisodes) {
             rows.append(.local(id: LibraryShelfOrder.favoriteEpisodes, title: "Favorite Episodes",
                                items: episodes, opensPages: false))
         }
-        rows += catalogs.map(PhoneRow.catalog)
+        rows += catalogs.filter { !media.isShelfHidden($0.id) }.map(PhoneRow.catalog)
         return media.arrangedShelves(rows, id: \.id).map { row in
             guard case .local(let id, let title, let items, let opensPages) = row else { return row }
             return .local(id: id, title: media.shelfTitle(id: id, default: title), items: items, opensPages: opensPages)
@@ -1297,34 +1297,34 @@ struct MediaCatalogsScreen: View {
     /// What can sit in the row at the foot of the screen, top to bottom.
     private var tvShelves: [TVLibraryShelf] {
         var shelves: [TVLibraryShelf] = []
-        if !continueWatching.isEmpty {
+        if !continueWatching.isEmpty && !media.isShelfHidden(LibraryShelfOrder.continueWatching) {
             shelves.append(TVLibraryShelf(id: LibraryShelfOrder.continueWatching, title: "Continue Watching",
                                           label: nil, items: continueWatching.map(\.item),
                                           opensPages: true, catalog: nil))
         }
-        if !upNext.isEmpty {
+        if !upNext.isEmpty && !media.isShelfHidden(LibraryShelfOrder.upNext) {
             shelves.append(TVLibraryShelf(id: LibraryShelfOrder.upNext, title: "Up Next",
                                           label: nil, items: upNext.map(\.item),
                                           opensPages: true, catalog: nil))
         }
-        shelves += media.builtInShelves.map { catalog in
+        shelves += media.builtInShelves.filter { !media.isShelfHidden($0.id) }.map { catalog in
             TVLibraryShelf(id: catalog.id, title: catalog.title, label: nil, items: catalog.items,
                            opensPages: false, catalog: catalog)
         }
-        if !watchlistTitles.isEmpty {
+        if !watchlistTitles.isEmpty && !media.isShelfHidden(LibraryShelfOrder.watchlist) {
             shelves.append(TVLibraryShelf(id: LibraryShelfOrder.watchlist, title: "Watchlist", label: nil,
                                           items: watchlistTitles, opensPages: false, catalog: nil))
         }
-        if !favoriteTitles.isEmpty {
+        if !favoriteTitles.isEmpty && !media.isShelfHidden(LibraryShelfOrder.favorites) {
             shelves.append(TVLibraryShelf(id: LibraryShelfOrder.favorites, title: "Favorites", label: nil,
                                           items: favoriteTitles, opensPages: false, catalog: nil))
         }
-        if !favoriteEpisodes.isEmpty {
+        if !favoriteEpisodes.isEmpty && !media.isShelfHidden(LibraryShelfOrder.favoriteEpisodes) {
             shelves.append(TVLibraryShelf(id: LibraryShelfOrder.favoriteEpisodes, title: "Favorite Episodes",
                                           label: nil, items: favoriteEpisodes,
                                           opensPages: false, catalog: nil))
         }
-        for catalog in catalogs {
+        for catalog in catalogs where !media.isShelfHidden(catalog.id) {
             shelves.append(TVLibraryShelf(id: catalog.id, title: catalog.title,
                                           label: media.serverName(for: catalog), items: catalog.items,
                                           opensPages: false, catalog: catalog))
