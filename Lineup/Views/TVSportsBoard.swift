@@ -60,14 +60,6 @@ struct TVSportsBoard: View {
             ? (isScheduleLoading && games.isEmpty)
             : library.isLoadingDay(selectedDate)
 
-        var matchedStreams: [String: XtreamStream] = [:]
-        matchedStreams.reserveCapacity(games.count)
-        for game in games {
-            if let stream = library.stream(for: game) {
-                matchedStreams[game.id] = stream
-            }
-        }
-
         TVSportsBoardScreen(
             events: events,
             selectedLeague: $selectedLeague,
@@ -85,13 +77,24 @@ struct TVSportsBoard: View {
             onShowReplays: onShowReplays,
             games: games,
             shelves: buildShelves(from: games),
-            matchedStreams: matchedStreams,
+            matchedStreams: matchedStreams(for: games),
             dayDots: dayDots,
             isDayLoading: isDayLoading,
             hiddenLeagues: hiddenLeagues,
             selectedDayOffset: $selectedDayOffset,
             selectedOtherLeagueKey: $selectedOtherLeagueKey
         )
+    }
+
+    private func matchedStreams(for games: [SportsGame]) -> [String: XtreamStream] {
+        var matched: [String: XtreamStream] = [:]
+        matched.reserveCapacity(games.count)
+        for game in games {
+            if let stream = library.stream(for: game) {
+                matched[game.id] = stream
+            }
+        }
+        return matched
     }
 
     private func buildShelves(from games: [SportsGame]) -> [SportsShelf] {
