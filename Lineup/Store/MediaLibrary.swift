@@ -2274,7 +2274,7 @@ final class MediaLibrary {
         if let seriesID = item.seriesID, let indices = rows.episodesBySeriesID[prefix + seriesID] {
             for idx in indices where seen.insert(idx).inserted { candidateIndices.append(idx) }
         }
-        if let seriesName = item.seriesName?.lowercased(), !seriesName.isEmpty,
+        if let seriesName = item.seriesName.map(MediaTitleMatch.normalized), !seriesName.isEmpty,
            let indices = rows.episodesBySeriesName[prefix + seriesName] {
             for idx in indices where seen.insert(idx).inserted { candidateIndices.append(idx) }
         }
@@ -2313,7 +2313,8 @@ final class MediaLibrary {
         let rows = playbackRows
         let prefix = profileID.uuidString + "|"
         var candidateIndices = rows.episodesBySeriesID[prefix + item.id] ?? []
-        let byName = rows.episodesBySeriesName[prefix + item.name.lowercased()] ?? []
+        let normalizedName = MediaTitleMatch.normalized(item.name)
+        let byName = normalizedName.isEmpty ? [] : (rows.episodesBySeriesName[prefix + normalizedName] ?? [])
         if !byName.isEmpty {
             if candidateIndices.isEmpty {
                 candidateIndices = byName
@@ -3117,7 +3118,8 @@ final class MediaLibrary {
         let rows = playbackRows
         let prefix = profileID.uuidString + "|"
         var indices = rows.episodesBySeriesID[prefix + series.id] ?? []
-        let byName = rows.episodesBySeriesName[prefix + series.name.lowercased()] ?? []
+        let normalizedName = MediaTitleMatch.normalized(series.name)
+        let byName = normalizedName.isEmpty ? [] : (rows.episodesBySeriesName[prefix + normalizedName] ?? [])
         if !byName.isEmpty {
             if indices.isEmpty {
                 indices = byName
@@ -3491,7 +3493,7 @@ final class MediaLibrary {
             if let seriesID = record.item.seriesID, !seriesID.isEmpty {
                 episodesBySeriesID[prefix + seriesID, default: []].append(idx)
             }
-            if let seriesName = record.item.seriesName?.lowercased(), !seriesName.isEmpty {
+            if let seriesName = record.item.seriesName.map(MediaTitleMatch.normalized), !seriesName.isEmpty {
                 episodesBySeriesName[prefix + seriesName, default: []].append(idx)
             }
         }
