@@ -283,6 +283,8 @@ final class MediaLibrary {
         let playing: Set<String>
         let records: [LocalMediaPlayback]
         let positions: [String: Int]
+        let episodesBySeriesID: [String: [Int]]
+        let episodesBySeriesName: [String: [Int]]
     }
     @ObservationIgnored private var cachedPlaybackRows: PlaybackRows?
     @ObservationIgnored private var batchingPlaybackWrites = false
@@ -808,6 +810,24 @@ final class MediaLibrary {
     /// `upNext` instead.
     var inProgress: [LocalMediaPlayback] {
         continueWatching.filter { !Self.isUpNextOnly($0) }
+    }
+
+    /// Single-pass split of `continueWatching` into in-progress and Up Next so
+    /// Library shelves never walk watch history twice.
+    var watchingSplit: (inProgress: [LocalMediaPlayback], upNext: [LocalMediaPlayback]) {
+        let all = continueWatching
+        var started: [LocalMediaPlayback] = []
+        var next: [LocalMediaPlayback] = []
+        started.reserveCapacity(all.count)
+        next.reserveCapacity(all.count)
+        for record in all {
+            if Self.isUpNextOnly(record) {
+                next.append(record)
+            } else {
+                started.append(record)
+            }
+        }
+        return (started, next)
     }
 
     /// Up Next: the next episode of each show being watched, waiting to be
@@ -2238,12 +2258,29 @@ final class MediaLibrary {
 
     func localPlaybackRecord(for item: MediaItem) -> LocalMediaPlayback? {
         guard let profileID = serverID(of: item) else { return nil }
+        let rows = playbackRows
+        let prefix = profileID.uuidString + "|"
         if item.type != "Episode" {
             if let held = heldPlayback, held.profileID == profileID, held.item.id == item.id { return held }
-            let rows = playbackRows
-            return rows.positions[profileID.uuidString + "|" + item.id].map { rows.records[$0] }
+            return rows.positions[prefix + item.id].map { rows.records[$0] }
         }
-        var records = playbackForConnectedServers.filter { $0.profileID == profileID && Self.samePlaybackItem($0.item, item) }
+        var candidateIndices: [Int] = []
+        var seen: Set<Int> = []
+        if let exact = rows.positions[prefix + item.id], seen.insert(exact).inserted {
+            candidateIndices.append(exact)
+        }
+        if let seriesID = item.seriesID, let indices = rows.episodesBySeriesID[prefix + seriesID] {
+            for idx in indices where seen.insert(idx).inserted { candidateIndices.append(idx) }
+        }
+        if let seriesName = item.seriesName?.lowercased(), !seriesName.isEmpty,
+           let indices = rows.episodesBySeriesName[prefix + seriesName] {
+            for idx in indices where seen.insert(idx).inserted { candidateIndices.append(idx) }
+        }
+        var records: [LocalMediaPlayback] = []
+        for idx in candidateIndices {
+            let record = rows.records[idx]
+            if Self.samePlaybackItem(record.item, item) { records.append(record) }
+        }
         if let held = heldPlayback, held.profileID == profileID, Self.samePlaybackItem(held.item, item) {
             records.removeAll { $0.id == held.id }
             records.append(held)
@@ -2271,10 +2308,22 @@ final class MediaLibrary {
            let target = seriesPlayTarget(in: item), let record = localPlaybackRecord(for: target) {
             return record
         }
+        let rows = playbackRows
+        let prefix = profileID.uuidString + "|"
+        var candidateIndices = rows.episodesBySeriesID[prefix + item.id] ?? []
+        let byName = rows.episodesBySeriesName[prefix + item.name.lowercased()] ?? []
+        if !byName.isEmpty {
+            if candidateIndices.isEmpty {
+                candidateIndices = byName
+            } else {
+                var seen = Set(candidateIndices)
+                for idx in byName where seen.insert(idx).inserted { candidateIndices.append(idx) }
+            }
+        }
         var best: LocalMediaPlayback?
-        for record in playbackForConnectedServers where record.profileID == profileID {
-            guard record.item.type == "Episode",
-                  (record.explicitlyUnwatched != true || record.isUpNext == true) else { continue }
+        for idx in candidateIndices {
+            let record = rows.records[idx]
+            guard record.explicitlyUnwatched != true || record.isUpNext == true else { continue }
             let belongsToSeries: Bool
             if let seriesID = record.item.seriesID { belongsToSeries = seriesID == item.id }
             else { belongsToSeries = record.item.seriesName?
@@ -3063,14 +3112,32 @@ final class MediaLibrary {
     /// This device's records of a show's episodes.
     private func seriesRecords(of series: MediaItem, profileID: UUID) -> [LocalMediaPlayback] {
         let scope = LocalContinueWatchingDismissal(item: series, profileID: profileID)
-        var records = playbackForConnectedServers
-        if let held = heldPlayback {
+        let rows = playbackRows
+        let prefix = profileID.uuidString + "|"
+        var indices = rows.episodesBySeriesID[prefix + series.id] ?? []
+        let byName = rows.episodesBySeriesName[prefix + series.name.lowercased()] ?? []
+        if !byName.isEmpty {
+            if indices.isEmpty {
+                indices = byName
+            } else {
+                var seen = Set(indices)
+                for idx in byName where seen.insert(idx).inserted { indices.append(idx) }
+            }
+        }
+        var records: [LocalMediaPlayback] = []
+        records.reserveCapacity(indices.count + 1)
+        for idx in indices {
+            let record = rows.records[idx]
+            if scope.matches(record.item, profileID: record.profileID) {
+                records.append(record)
+            }
+        }
+        if let held = heldPlayback, held.item.type == "Episode",
+           scope.matches(held.item, profileID: held.profileID) {
             records.removeAll { $0.id == held.id }
             records.append(held)
         }
-        return records.filter { record in
-            record.item.type == "Episode" && scope.matches(record.item, profileID: record.profileID)
-        }
+        return records
     }
 
     /// Makes the show's Up Next the episode it picks up at, so its posters say
@@ -3415,8 +3482,21 @@ final class MediaLibrary {
                 records.append(remote)
             }
         }
+        var episodesBySeriesID: [String: [Int]] = [:]
+        var episodesBySeriesName: [String: [Int]] = [:]
+        for (idx, record) in records.enumerated() where record.item.type == "Episode" {
+            let prefix = record.profileID.uuidString + "|"
+            if let seriesID = record.item.seriesID, !seriesID.isEmpty {
+                episodesBySeriesID[prefix + seriesID, default: []].append(idx)
+            }
+            if let seriesName = record.item.seriesName?.lowercased(), !seriesName.isEmpty {
+                episodesBySeriesName[prefix + seriesName, default: []].append(idx)
+            }
+        }
         let rows = PlaybackRows(revision: playbackRowsRevision, connected: connected, usesMDB: usesMDB,
-                                playing: active, records: records, positions: positions)
+                                playing: active, records: records, positions: positions,
+                                episodesBySeriesID: episodesBySeriesID,
+                                episodesBySeriesName: episodesBySeriesName)
         cachedPlaybackRows = rows
         return rows
     }

@@ -1244,10 +1244,12 @@ struct MobileLiveView: View {
             .accessibilityValue(finalsExpanded ? "Expanded" : "Collapsed")
 
             if finalsExpanded {
-                ForEach(games) { game in
-                    matchup(game, isFinal: true)
-                        .padding(.horizontal, Self.inset)
-                        .padding(.bottom, game.id == games.last?.id ? LineupPanelStyle.gap : 9)
+                LazyVStack(spacing: 0) {
+                    ForEach(games) { game in
+                        matchup(game, isFinal: true)
+                            .padding(.horizontal, Self.inset)
+                            .padding(.bottom, game.id == games.last?.id ? LineupPanelStyle.gap : 9)
+                    }
                 }
             }
         }

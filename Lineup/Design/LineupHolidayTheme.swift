@@ -152,7 +152,7 @@ struct LineupSnowfallOverlay: View {
     var body: some View {
         let isPaused = paused || scenePhase != .active
         if !reduceMotion && !isPaused {
-            TimelineView(.animation(minimumInterval: 1.0 / 24.0, paused: isPaused)) { timeline in
+            TimelineView(.animation(minimumInterval: 1.0 / 20.0, paused: isPaused)) { timeline in
                 let t = timeline.date.timeIntervalSinceReferenceDate
                 Canvas(opaque: false, rendersAsynchronously: true) { context, size in
                     guard size.width > 0, size.height > 0 else { return }
@@ -209,7 +209,7 @@ struct LineupChristmasLightsString: View {
 
     var body: some View {
         let isPaused = reduceMotion || paused || scenePhase != .active
-        TimelineView(.animation(minimumInterval: 1.0 / 15.0, paused: isPaused)) { timeline in
+        TimelineView(.animation(minimumInterval: 1.0 / 8.0, paused: isPaused)) { timeline in
             let t = reduceMotion ? 0.0 : timeline.date.timeIntervalSinceReferenceDate
             Canvas(opaque: false, rendersAsynchronously: true) { context, size in
                 let width = size.width

@@ -36,7 +36,7 @@ enum LineupArt {
         #if os(tvOS)
         cache.totalCostLimit = 320 * 1024 * 1024
         #else
-        cache.totalCostLimit = 96 * 1024 * 1024
+        cache.totalCostLimit = 144 * 1024 * 1024
         #endif
         return cache
     }()

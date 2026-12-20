@@ -57,6 +57,7 @@ final class SiloPlaybackSession {
     private var pendingSeek: Double?
     private var lastProgressAt = Date.distantPast
     private var progressWriting = false
+    private var consecutiveProgressFailures = 0
     /// The account's access token, added to the media address the way
     /// Silo's own player adds it: a player cannot send the header.
     private var mediaToken: String?
@@ -289,9 +290,12 @@ final class SiloPlaybackSession {
                 guard ["applied", "replayed"].contains(reply.outcome), reply.accepted?.sequence == number else {
                     throw MediaIntegrationError.unavailable("Silo did not accept the current playback progress.")
                 }
+                self?.consecutiveProgressFailures = 0
             } catch {
                 guard !Task.isCancelled else { return }
-                if self?.bestEffortProgress != true {
+                let failures = (self?.consecutiveProgressFailures ?? 0) + 1
+                self?.consecutiveProgressFailures = failures
+                if self?.bestEffortProgress != true, failures >= 3 {
                     self?.failed?("Silo playback progress could not be synced. " + error.localizedDescription)
                 }
             }

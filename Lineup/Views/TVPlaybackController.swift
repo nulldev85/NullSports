@@ -176,7 +176,7 @@ struct PlaybackClockReader<Content: View>: View {
             self.pendingSiloSidecars = sidecars; self.siloSubtitleWasOff = off; self.siloSubtitleTitle = selected
             if paused { self.togglePlayback() }
         }
-        session?.failed = { [weak self] message in self?.failoverNotice = message }
+        session?.failed = { [weak self] message in self?.showNotice(message, for: 5) }
         session?.preparing = { [weak self] in self?.error = nil; self?.reconnecting = true }
         session?.retryFailed = { [weak self] message in self?.loading = false; self?.reconnecting = false; self?.error = message }
     }
@@ -872,11 +872,7 @@ struct PlaybackClockReader<Content: View>: View {
         reconnecting = true
         error = nil
         failoverNotice = "MPV trial could not play this stream. Switched to VLC."
-        noticeTask?.cancel()
-        noticeTask = Task { [weak self] in
-            do { try await Task.sleep(for: .seconds(6)) } catch { return }
-            self?.failoverNotice = nil
-        }
+        scheduleNoticeDismissal(after: 6)
         openCurrent()
     }
 
@@ -896,11 +892,7 @@ struct PlaybackClockReader<Content: View>: View {
         reconnecting = true
         error = nil
         failoverNotice = "Switched to \(target.title)"
-        noticeTask?.cancel()
-        noticeTask = Task { [weak self] in
-            do { try await Task.sleep(for: .seconds(4)) } catch { return }
-            self?.failoverNotice = nil
-        }
+        scheduleNoticeDismissal(after: 4)
         openCurrent()
     }
 
@@ -915,11 +907,7 @@ struct PlaybackClockReader<Content: View>: View {
             activeChannelName = next.name
             pendingWorkingChannelID = next.streamID
             failoverNotice = next.notice
-            noticeTask?.cancel()
-            noticeTask = Task { [weak self] in
-                do { try await Task.sleep(for: .seconds(5)) } catch { return }
-                self?.failoverNotice = nil
-            }
+            scheduleNoticeDismissal(after: 5)
             return true
         }
         return false
@@ -1404,7 +1392,7 @@ struct PlaybackClockReader<Content: View>: View {
                     else if let title = self.siloSubtitleTitle, let selected = self.subtitleTracks.first(where: { $0.title == title }) {
                         self.selectSubtitle(selected, byViewer: false)
                     }
-                } catch { if !Task.isCancelled { self.failoverNotice = "Subtitles could not be restored after seeking. " + error.localizedDescription } }
+                } catch { if !Task.isCancelled { self.showNotice("Subtitles could not be restored after seeking. " + error.localizedDescription, for: 5) } }
             }
         }
         guard !onlineSubtitlesToAdd.isEmpty, backend.hasVideoOut else { return }
@@ -1412,6 +1400,19 @@ struct PlaybackClockReader<Content: View>: View {
             _ = backend.addSubtitle(file: subtitle.file, title: subtitle.title, language: subtitle.language)
         }
         onlineSubtitlesToAdd = []
+    }
+
+    private func showNotice(_ message: String, for seconds: Int = 5) {
+        failoverNotice = message
+        scheduleNoticeDismissal(after: seconds)
+    }
+
+    private func scheduleNoticeDismissal(after seconds: Int) {
+        noticeTask?.cancel()
+        noticeTask = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(seconds)) } catch { return }
+            self?.failoverNotice = nil
+        }
     }
 
     private func discardOnlineSubtitles() {
