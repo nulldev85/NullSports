@@ -938,8 +938,8 @@ struct MobileLiveView: View {
                         } label: {
                             HStack(spacing: 5) {
                                 Text(dayLabel(for: offset, date: day))
-                                    .font(.inter(12, selected ? .heavy : .semibold))
-                                    .foregroundStyle(selected ? LineupStyle.onHighlight : Color.white.opacity(0.84))
+                                    .font(.inter(12, selected ? .bold : .semibold))
+                                    .foregroundStyle(selected ? Color.white : Color.white.opacity(0.84))
                                     .lineLimit(1)
                                 if hasDot && !selected {
                                     Circle()
@@ -950,13 +950,13 @@ struct MobileLiveView: View {
                             .padding(.horizontal, 12)
                             .frame(height: 30)
                             .background(
-                                selected ? LineupStyle.highlight : Color.white.opacity(0.075),
+                                selected ? LineupStyle.highlight.opacity(0.18) : Color.white.opacity(0.075),
                                 in: Capsule()
                             )
                             .overlay(
                                 Capsule().strokeBorder(
-                                    selected ? Color.white.opacity(0.22) : Color.white.opacity(0.11),
-                                    lineWidth: 0.8
+                                    selected ? LineupStyle.highlight.opacity(0.65) : Color.white.opacity(0.11),
+                                    lineWidth: selected ? 1 : 0.8
                                 )
                             )
                         }

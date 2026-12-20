@@ -284,12 +284,15 @@ struct MobileGameStatsPanel: View {
                             } label: {
                                 Text(option.rawValue)
                                     .font(.inter(13, active ? .bold : .semibold))
-                                    .foregroundStyle(active ? LineupStyle.onHighlight : Color.white.opacity(0.72))
+                                    .foregroundStyle(active ? Color.white : Color.white.opacity(0.76))
                                     .padding(.horizontal, 14)
                                     .frame(height: 33)
-                                    .background(active ? LineupStyle.highlight : Color.white.opacity(0.065), in: Capsule())
+                                    .background(active ? LineupStyle.highlight.opacity(0.18) : Color.white.opacity(0.075), in: Capsule())
                                     .overlay(
-                                        Capsule().strokeBorder(active ? Color.clear : Color.white.opacity(0.09), lineWidth: 0.75)
+                                        Capsule().strokeBorder(
+                                            active ? LineupStyle.highlight.opacity(0.65) : Color.white.opacity(0.11),
+                                            lineWidth: active ? 1 : 0.8
+                                        )
                                     )
                             }
                             .buttonStyle(.plain)
