@@ -1,5 +1,6 @@
 #if os(tvOS)
 import SwiftUI
+import Observation
 
 /// The remodeled Sports tab on Apple TV:
 /// - Full-bleed dynamic two-tone matchup backdrop flowing behind `TVTabStrip`
@@ -243,12 +244,14 @@ struct TVSportsBoardScreen: View {
     @Binding var selectedDayOffset: Int
     /// Currently displayed vertical shelf index (one shelf on screen at a time).
     @State private var shelfIndex = 0
-    /// Last focused column remembered per shelf ID.
-    @State private var shelfColumns: [String: Int] = [:]
+    /// Last focused column remembered per shelf ID (non-observed so moving
+    /// horizontally never triggers a full-screen SwiftUI redraw).
+    @State private var shelfColumns = TVSportsShelfColumns()
     /// Direction of the most recent vertical shelf step for slide transitions.
     @State private var shelfStepDown = true
-    /// Currently focused game driving the pinned hero stage and full-bleed backdrop.
-    @State private var focusedGame: SportsGame?
+    /// Isolated hero/backdrop state with focus-settle debounce (matching Library's
+    /// `TVMediaPreviewState`) so rapid horizontal navigation stays locked at 60fps.
+    @State private var heroState = TVSportsHeroState()
     /// Selected pill inside the "Other leagues" shelf.
     @Binding var selectedOtherLeagueKey: String?
     @FocusState private var boardFocus: BoardFocus?
@@ -369,10 +372,10 @@ struct TVSportsBoardScreen: View {
         let activeIndex = min(shelfIndex, max(0, shelves.count - 1))
         let activeShelf = shelves.indices.contains(activeIndex) ? shelves[activeIndex] : nil
         let nextShelf = shelves.indices.contains(activeIndex + 1) ? shelves[activeIndex + 1] : nil
-        let heroGame = focusedGame ?? activeShelf?.games.first ?? games.first
+        let fallbackHero = activeShelf?.games.first ?? games.first
 
         ZStack {
-            TVSportsDynamicBackdrop(game: heroGame, active: isActive)
+            TVSportsHeroBackdropHost(heroState: heroState, fallback: fallbackHero, active: isActive)
                 .ignoresSafeArea()
 
             VStack(spacing: 0) {
@@ -388,12 +391,16 @@ struct TVSportsBoardScreen: View {
 
                 Spacer(minLength: 12)
 
-                if let heroGame {
-                    pinnedHeroStage(heroGame)
-                        .frame(maxWidth: .infinity, alignment: .center)
-                        .padding(.horizontal, Self.margin)
-                        .allowsHitTesting(false)
-                }
+                TVSportsHeroStageHost(
+                    heroState: heroState,
+                    fallback: fallbackHero,
+                    dayWord: dayLabel(for: selectedDayOffset, date: selectedDate),
+                    hideAllSpoilers: hideAllSpoilers,
+                    spoilerTeamsRaw: spoilerTeamsRaw
+                )
+                .frame(maxWidth: .infinity, alignment: .center)
+                .padding(.horizontal, Self.margin)
+                .allowsHitTesting(false)
 
                 Spacer(minLength: 16)
 
@@ -434,7 +441,7 @@ struct TVSportsBoardScreen: View {
             let targetDate = date(for: newOffset)
             library.loadGamesIfNeeded(forDay: targetDate)
             let updated = library.games(forDay: targetDate, hiddenLeagues: hiddenLeagues)
-            focusedGame = updated.first
+            heroState.setImmediate(updated.first)
         }
         .onChange(of: shelves.count) { _, count in
             if shelfIndex >= count { shelfIndex = max(0, count - 1) }
@@ -464,13 +471,13 @@ struct TVSportsBoardScreen: View {
                 stepShelfUp(from: previous, shelves: shelves)
             } else if case .card(let slot)? = current, let shelf = activeShelf,
                       shelf.games.indices.contains(slot) {
-                shelfColumns[shelf.id] = slot
-                focusedGame = shelf.games[slot]
+                shelfColumns.values[shelf.id] = slot
+                heroState.schedule(shelf.games[slot])
             }
         }
         .onAppear {
-            if focusedGame == nil {
-                focusedGame = activeShelf?.games.first ?? games.first
+            if heroState.game == nil {
+                heroState.setImmediate(activeShelf?.games.first ?? games.first)
             }
             library.restoreSavedDays()
         }
@@ -783,11 +790,11 @@ struct TVSportsBoardScreen: View {
                             .focusEffectDisabled()
                             .tvSelectAction {
                                 selectedOtherLeagueKey = bucket.id
-                                focusedGame = bucket.games.first
+                                heroState.setImmediate(bucket.games.first)
                             }
                             .tvRemoteTrackFocus(focused, select: {
                                 selectedOtherLeagueKey = bucket.id
-                                focusedGame = bucket.games.first
+                                heroState.setImmediate(bucket.games.first)
                             })
                             .onMoveCommand { direction in
                                 if direction == .up { stepShelfUp(from: boardFocus, shelves: shelves) }
@@ -824,7 +831,7 @@ struct TVSportsBoardScreen: View {
                 // above them rather than at the top of the spare height.
                 .fixedSize(horizontal: false, vertical: true)
                 .onChange(of: shelf.id) { _, id in
-                    proxy.scrollTo(shelfColumns[id] ?? 0, anchor: .leading)
+                    proxy.scrollTo(shelfColumns.values[id] ?? 0, anchor: .leading)
                 }
             }
 
@@ -865,7 +872,7 @@ struct TVSportsBoardScreen: View {
     ) -> some View {
         let focusedSlot: Int = {
             if case .card(let current)? = boardFocus { return current }
-            return shelfColumns[shelf.id] ?? 0
+            return shelfColumns.values[shelf.id] ?? 0
         }()
         let focused = boardFocus == .card(slot)
         let matchedStream = matchedStreams[game.id]
@@ -957,10 +964,10 @@ struct TVSportsBoardScreen: View {
         shelfSteppedAt = Date()
         shelfIndex = targetIndex
         let targetShelf = shelves[targetIndex]
-        let col = min(shelfColumns[targetShelf.id] ?? 0, max(0, targetShelf.games.count - 1))
+        let col = min(shelfColumns.values[targetShelf.id] ?? 0, max(0, targetShelf.games.count - 1))
         boardFocus = .card(col)
         if targetShelf.games.indices.contains(col) {
-            focusedGame = targetShelf.games[col]
+            heroState.setImmediate(targetShelf.games[col])
         }
     }
 
@@ -1282,7 +1289,7 @@ private struct TVSportsShelfCard: View, Equatable {
         .frame(width: Self.width, height: Self.height, alignment: .topLeading)
         .background {
             ZStack {
-                SportsCardWash(away: awayColor, home: homeColor, strength: focused ? 1.2 : 1)
+                SportsCardWash(away: awayColor, home: homeColor, strength: 1.0)
                 // Ghosted corner team watermark crests reusing the exact cached
                 // 32pt crest scaled up so scrolling stays at a locked 60fps.
                 if !game.isEvent {
@@ -1291,12 +1298,12 @@ private struct TVSportsShelfCard: View, Equatable {
                             HStack {
                                 TeamBadge(url: game.awayLogo, fallback: "", size: 32, tight: true)
                                     .scaleEffect(3.6)
-                                    .opacity(focused ? 0.14 : 0.10)
+                                    .opacity(0.11)
                                     .offset(x: -18, y: 6)
                                 Spacer()
                                 TeamBadge(url: game.homeLogo, fallback: "", size: 32, tight: true)
                                     .scaleEffect(3.6)
-                                    .opacity(focused ? 0.14 : 0.10)
+                                    .opacity(0.11)
                                     .offset(x: 18, y: 6)
                             }
                         }
@@ -1395,6 +1402,196 @@ struct TVGameCard: View, Equatable {
             isFirstOfMultiview: isFirstOfMultiview,
             hidesScore: false
         )
+    }
+}
+
+// MARK: - Isolated Hero State & Non-Observed Column Memory
+
+private final class TVSportsShelfColumns {
+    var values: [String: Int] = [:]
+}
+
+@MainActor
+@Observable
+private final class TVSportsHeroState {
+    private(set) var game: SportsGame?
+    @ObservationIgnored private var pendingTask: Task<Void, Never>?
+
+    func setImmediate(_ next: SportsGame?) {
+        pendingTask?.cancel()
+        pendingTask = nil
+        if game?.id != next?.id {
+            game = next
+        }
+    }
+
+    func schedule(_ next: SportsGame?) {
+        guard game?.id != next?.id else {
+            pendingTask?.cancel()
+            pendingTask = nil
+            return
+        }
+        pendingTask?.cancel()
+        pendingTask = Task { @MainActor [weak self] in
+            do { try await Task.sleep(for: .milliseconds(110)) } catch { return }
+            guard let self, !Task.isCancelled else { return }
+            self.game = next
+        }
+    }
+}
+
+private struct TVSportsHeroBackdropHost: View {
+    let heroState: TVSportsHeroState
+    let fallback: SportsGame?
+    let active: Bool
+
+    var body: some View {
+        TVSportsDynamicBackdrop(game: heroState.game ?? fallback, active: active)
+    }
+}
+
+private struct TVSportsHeroStageHost: View {
+    let heroState: TVSportsHeroState
+    let fallback: SportsGame?
+    let dayWord: String
+    let hideAllSpoilers: Bool
+    let spoilerTeamsRaw: String
+
+    var body: some View {
+        if let game = heroState.game ?? fallback {
+            let masked = SportsSpoilerSettings.hidesScore(for: game, hideAll: hideAllSpoilers, teamRaw: spoilerTeamsRaw)
+            let showsScore = (game.isLive || game.state == "post") && !masked
+
+            VStack(spacing: 18) {
+                HStack(spacing: 12) {
+                    SportsMark(league: game.isNFLRedZone ? .nfl : game.league,
+                               competition: game.competition, size: 36)
+                    Text(game.competition?.name ?? liveLeagueName(game.league))
+                        .font(.inter(26, .bold))
+                        .foregroundStyle(Color.white.opacity(0.94))
+                        .lineLimit(1)
+                }
+
+                if game.isEvent {
+                    VStack(spacing: 14) {
+                        LeagueLogo(league: game.isNFLRedZone ? .nfl : game.league, size: 110)
+                        Text(game.eventName ?? game.matchupLine)
+                            .font(.inter(46, .black))
+                            .foregroundStyle(.white)
+                            .multilineTextAlignment(.center)
+                            .lineLimit(2)
+                        Text(subtitle(for: game))
+                            .font(.inter(24, .semibold))
+                            .foregroundStyle(Color.white.opacity(0.88))
+                    }
+                    .padding(.vertical, 8)
+                } else {
+                    HStack(alignment: .top, spacing: 48) {
+                        VStack(spacing: 14) {
+                            TeamBadge(url: game.awayLogo, fallback: game.awayAbbreviation, size: 144, tight: true)
+                                .frame(width: 148, height: 148)
+                            Text(game.awayTeam)
+                                .font(.inter(32, .bold))
+                                .foregroundStyle(.white)
+                                .multilineTextAlignment(.center)
+                                .lineLimit(2)
+                        }
+                        .frame(width: 440)
+
+                        VStack(spacing: 14) {
+                            if showsScore {
+                                if let sets = game.tennis {
+                                    VStack(spacing: 8) {
+                                        TennisSetColumns(score: sets, isAway: true, size: 34)
+                                        TennisSetColumns(score: sets, isAway: false, size: 34)
+                                    }
+                                } else {
+                                    HStack(spacing: 22) {
+                                        Text(game.awayScore.isEmpty ? "0" : game.awayScore)
+                                            .font(.interDigits(84, .black))
+                                            .foregroundStyle(.white)
+                                        Text("–")
+                                            .font(.inter(52, .bold))
+                                            .foregroundStyle(Color.white.opacity(0.78))
+                                        Text(game.homeScore.isEmpty ? "0" : game.homeScore)
+                                            .font(.interDigits(84, .black))
+                                            .foregroundStyle(.white)
+                                    }
+                                }
+
+                                statusPill(for: game)
+                            } else {
+                                Text(game.start.formatted(.dateTime.hour().minute()))
+                                    .font(.interDigits(82, .black))
+                                    .foregroundStyle(.white)
+                                if masked && (game.isLive || game.state == "post") {
+                                    Text("Score hidden")
+                                        .font(.inter(19, .bold))
+                                        .foregroundStyle(Color.white.opacity(0.88))
+                                        .padding(.horizontal, 18).padding(.vertical, 7)
+                                        .background(Color.black.opacity(0.38), in: Capsule())
+                                }
+                            }
+                        }
+                        .frame(minWidth: 320)
+                        .padding(.top, 18)
+
+                        VStack(spacing: 14) {
+                            TeamBadge(url: game.homeLogo, fallback: game.homeAbbreviation, size: 144, tight: true)
+                                .frame(width: 148, height: 148)
+                            Text(game.homeTeam)
+                                .font(.inter(32, .bold))
+                                .foregroundStyle(.white)
+                                .multilineTextAlignment(.center)
+                                .lineLimit(2)
+                        }
+                        .frame(width: 440)
+                    }
+
+                    Text(subtitle(for: game))
+                        .font(.inter(24, .semibold))
+                        .foregroundStyle(Color.white.opacity(0.90))
+                        .lineLimit(1)
+                        .padding(.top, 2)
+                }
+            }
+            .animation(.easeOut(duration: 0.16), value: game.id)
+        }
+    }
+
+    @ViewBuilder
+    private func statusPill(for game: SportsGame) -> some View {
+        if game.isLive {
+            HStack(spacing: 9) {
+                Circle().fill(LineupStyle.liveDot).frame(width: 10, height: 10)
+                Text(game.status.isEmpty ? "Live" : game.status)
+                    .font(.inter(20, .heavy))
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 22).padding(.vertical, 8)
+            .background(Color.black.opacity(0.42), in: Capsule())
+            .overlay(Capsule().strokeBorder(Color.white.opacity(0.14), lineWidth: 1))
+        } else {
+            Text(game.status.isEmpty || game.status.lowercased() == "final" ? "Full time" : game.status)
+                .font(.inter(20, .bold))
+                .foregroundStyle(Color.white.opacity(0.94))
+                .padding(.horizontal, 22).padding(.vertical, 8)
+                .background(Color.black.opacity(0.38), in: Capsule())
+                .overlay(Capsule().strokeBorder(Color.white.opacity(0.14), lineWidth: 1))
+        }
+    }
+
+    private func subtitle(for game: SportsGame) -> String {
+        var parts: [String] = [dayWord]
+        if game.state == "post" {
+            parts.append(game.start.formatted(.dateTime.hour().minute()))
+        }
+        if let venue = game.venue?.trimmingCharacters(in: .whitespacesAndNewlines), !venue.isEmpty {
+            parts.append(venue)
+        } else if let location = game.location?.trimmingCharacters(in: .whitespacesAndNewlines), !location.isEmpty {
+            parts.append(location)
+        }
+        return parts.joined(separator: " · ")
     }
 }
 #endif
