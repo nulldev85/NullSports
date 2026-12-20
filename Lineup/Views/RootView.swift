@@ -69,6 +69,15 @@ struct RootView: View {
             if library.streams.isEmpty { await library.bootstrap() }
             else { library.refreshSchedule() }
         }
+        .task {
+            // Warm Library shelves & MDBList in the background right after the
+            // opening Sports frame renders so switching to Library or Search is
+            // already populated and ready.
+            try? await Task.sleep(for: .milliseconds(350))
+            guard !Task.isCancelled else { return }
+            media.loadShelvesIfNeeded()
+            media.loadMDBListIntegrationIfNeeded()
+        }
         #if os(iOS)
         .onChange(of: scenePhase, initial: true) { _, phase in
             library.setPreparationSuspended(phase == .background)
@@ -449,7 +458,7 @@ struct MainView: View {
             // Debounce tab activation while gliding across the bar so passing
             // over heavy tabs (TV Guide / Library) stays locked at 60fps.
             tabSwitchTask = Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(110))
+                try? await Task.sleep(for: .milliseconds(60))
                 guard !Task.isCancelled, tabFocus == tab else { return }
                 selectedTab = tab
             }

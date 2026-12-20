@@ -289,6 +289,8 @@ final class MediaLibrary {
     @ObservationIgnored private var cachedPlaybackRows: PlaybackRows?
     @ObservationIgnored private var batchingPlaybackWrites = false
     @ObservationIgnored private var playbackWritePending = false
+    @ObservationIgnored private var playbackPersistGeneration = 0
+    @ObservationIgnored private var playbackPersistTask: Task<Void, Never>?
     private(set) var localTrackingEnabled = true
     /// Progress shared with the viewer's Jellyfin, Emby and AIOStreams
     /// servers: Lineup tells the server what is playing and where, as every
@@ -3530,10 +3532,28 @@ final class MediaLibrary {
             return
         }
         guard let key = activeTrackingCacheKey else { return }
+        playbackPersistGeneration &+= 1
+        let generation = playbackPersistGeneration
+        playbackPersistTask?.cancel()
         if localPlayback.isEmpty {
             defaults.removeObject(forKey: key)
-        } else if let data = Self.encodedPlayback(localPlayback) {
-            defaults.set(data, forKey: key)
+            return
+        }
+        // Keep test UserDefaults suites synchronous for deterministic tests;
+        // offload production JSON encoding off the main thread to avoid scroll/tap hitches.
+        if defaults !== UserDefaults.standard {
+            if let data = Self.encodedPlayback(localPlayback) {
+                defaults.set(data, forKey: key)
+            }
+            return
+        }
+        let snapshot = localPlayback
+        playbackPersistTask = Task.detached(priority: .utility) { [weak self] in
+            let data = Self.encodedPlayback(snapshot)
+            await MainActor.run {
+                guard let self, self.playbackPersistGeneration == generation, let data else { return }
+                self.defaults.set(data, forKey: key)
+            }
         }
     }
 

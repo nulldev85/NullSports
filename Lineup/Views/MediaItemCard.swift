@@ -530,10 +530,15 @@ struct MediaItemCard: View {
         .foregroundStyle(LineupStyle.lightPurple)
         .task(id: media.metadataRequestKey(for: originalItem)) {
             guard !originalItem.isAudiobook && !originalItem.isEbook else { return }
+            // Avoid spawning metadata fetches for cards flicked past during fast scroll.
+            try? await Task.sleep(for: .milliseconds(90))
+            guard !Task.isCancelled else { return }
             await media.resolveMetadata(for: originalItem)
         }
         .task(id: media.betterPostersEnabled ? originalItem.libraryKey : "") {
             guard !originalItem.isAudiobook && !originalItem.isEbook else { return }
+            try? await Task.sleep(for: .milliseconds(90))
+            guard !Task.isCancelled else { return }
             await media.resolveBetterPosterIdentity(for: originalItem)
         }
     }

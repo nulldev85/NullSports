@@ -256,8 +256,12 @@ struct MobileLibraryShelfView: UIViewRepresentable {
             } else {
                 cell.accessibilityLabel = displayed.name
             }
-            cell.accessibilityValue = owner.media.cardPlayback(for: item,
-                asShow: item.isSeries || (owner.shape.isPoster && item.type == "Episode"))?.spoken
+            if UIAccessibility.isVoiceOverRunning {
+                cell.accessibilityValue = owner.media.cardPlayback(for: item,
+                    asShow: item.isSeries || (owner.shape.isPoster && item.type == "Episode"))?.spoken
+            } else {
+                cell.accessibilityValue = nil
+            }
         }
 
         func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
@@ -288,9 +292,9 @@ struct MobileLibraryShelfView: UIViewRepresentable {
         }
 
         func collectionView(_ collectionView: UICollectionView, prefetchItemsAt indexPaths: [IndexPath]) {
-            // Only nearby cells requested by the scroll view, rather than six
-            // posters in every shelf competing with visible artwork at launch.
-            for path in indexPaths.prefix(4) where items.indices.contains(path.item) {
+            // Prefetch nearby upcoming cells ahead of horizontal flicks so
+            // posters are already decoded in memory on frame 0.
+            for path in indexPaths.prefix(8) where items.indices.contains(path.item) {
                 if owner.showsResumeProgress {
                     let width = owner.metrics.width
                     LineupArt.prefetch(ContinueWatchingCard.pictureURL(for: items[path.item], width: width, in: owner.media),
@@ -304,6 +308,16 @@ struct MobileLibraryShelfView: UIViewRepresentable {
         }
 
         func scrollViewDidScroll(_ scrollView: UIScrollView) {
+            if !restoring, !needsRestore {
+                owner.position.offset = scrollView.contentOffset.x
+            }
+        }
+
+        func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+            if !decelerate, !restoring, !needsRestore { rememberPosition() }
+        }
+
+        func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
             if !restoring, !needsRestore { rememberPosition() }
         }
 
