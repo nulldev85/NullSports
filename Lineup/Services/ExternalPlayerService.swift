@@ -187,7 +187,7 @@ final class ExternalPlaybackTracker {
 
         let sessionID = UUID()
         let initialWatched = media.isWatched(item)
-        let initialPosition = startsOver ? 0 : (media.displayedPlaybackRecord(for: item)?.positionSeconds ?? 0)
+        let initialPosition = startsOver ? 0 : (media.displayedPlaybackRecord(for: item)?.position ?? 0)
         let opened = await UIApplication.shared.open(externalURL)
         guard opened else {
             if let nativeSilo { media.releaseUnpresentedSiloPlayback(nativeSilo) }
@@ -225,7 +225,7 @@ final class ExternalPlaybackTracker {
         await media.refreshServerProgress()
 
         let nowWatched = media.isWatched(session.item)
-        let nowPosition = media.displayedPlaybackRecord(for: session.item)?.positionSeconds ?? 0
+        let nowPosition = media.displayedPlaybackRecord(for: session.item)?.position ?? 0
         let serverRecordedUpdate = (nowWatched != session.initialWatched)
             || abs(nowPosition - session.initialPosition) >= 15
 
