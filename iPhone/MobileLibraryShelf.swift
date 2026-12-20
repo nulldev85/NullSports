@@ -117,7 +117,7 @@ struct MobileLibraryShelfView: UIViewRepresentable {
     }
 
     static func dismantleUIView(_ view: UICollectionView, coordinator: Coordinator) {
-        coordinator.scrollViewDidScroll(view)
+        coordinator.rememberPositionIfReady()
         (view as? MobileLibraryCollectionView)?.didLayout = nil
         view.prefetchDataSource = nil
         view.delegate = nil
@@ -310,9 +310,16 @@ struct MobileLibraryShelfView: UIViewRepresentable {
         }
 
         func scrollViewDidScroll(_ scrollView: UIScrollView) {
-            if !restoring, !needsRestore {
+            guard !restoring, !needsRestore else { return }
+            if scrollView.isDragging || scrollView.isDecelerating {
                 owner.position.offset = scrollView.contentOffset.x
+            } else {
+                rememberPosition()
             }
+        }
+
+        func rememberPositionIfReady() {
+            if !restoring, !needsRestore { rememberPosition() }
         }
 
         func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
