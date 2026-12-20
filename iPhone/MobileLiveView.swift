@@ -63,6 +63,7 @@ struct MobileLiveView: View {
     @State private var playerControlsVisible = true
     /// Two games at once, full screen.
     @State private var multiview: MobileMultiviewSession?
+    @State private var railMemo = MobileSportsRailMemo()
     @State private var pickingMultiviewSecond = false
     /// The game on screen, kept while a channel is chosen for the one to
     /// watch beside it.
@@ -805,17 +806,19 @@ struct MobileLiveView: View {
     /// Horizontal one-tap Sport & League filter rail, keeping the exact 48pt
     /// strip height so the inline preview player never shifts.
     private var leagueBar: some View {
-        let entries = leagueEntries()
-        let activeLeagues = entries
-            .compactMap { entry -> MobileLeagueMenu.Entry? in
-                guard entry.league != nil else { return nil }
-                return entry
+        let cached = railMemo.resolve(
+            gamesRevision: library.gamesRevision,
+            followedCount: library.followedTeams.count,
+            hiddenLeaguesRaw: hiddenLeaguesRaw,
+            onlyFollowed: onlyFollowed,
+            computeEntries: { leagueEntries() },
+            computeDayDots: {
+                let hidden = hiddenLeagues
+                return Set(Self.dayOffsets.filter { library.hasKnownGames(forDay: date(for: $0), hiddenLeagues: hidden) })
             }
-            .sorted { lhs, rhs in
-                if (lhs.live > 0) != (rhs.live > 0) { return lhs.live > 0 }
-                if (lhs.games > 0) != (rhs.games > 0) { return lhs.games > 0 }
-                return false
-            }
+        )
+        let entries = cached.entries
+        let activeLeagues = cached.activeLeagues
 
         return ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
@@ -911,13 +914,24 @@ struct MobileLiveView: View {
     /// on-demand day cache so switching between Yesterday, Today, Tomorrow, and future
     /// dates stays instant without hammering ESPN.
     private var dayBar: some View {
-        ScrollViewReader { proxy in
+        let dayDots = railMemo.resolve(
+            gamesRevision: library.gamesRevision,
+            followedCount: library.followedTeams.count,
+            hiddenLeaguesRaw: hiddenLeaguesRaw,
+            onlyFollowed: onlyFollowed,
+            computeEntries: { leagueEntries() },
+            computeDayDots: {
+                let hidden = hiddenLeagues
+                return Set(Self.dayOffsets.filter { library.hasKnownGames(forDay: date(for: $0), hiddenLeagues: hidden) })
+            }
+        ).dayDots
+        return ScrollViewReader { proxy in
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 7) {
                     ForEach(Self.dayOffsets, id: \.self) { offset in
                         let day = date(for: offset)
                         let selected = selectedDayOffset == offset
-                        let hasDot = library.hasKnownGames(forDay: day, hiddenLeagues: hiddenLeagues)
+                        let hasDot = dayDots.contains(offset)
                         Button {
                             selectedDayOffset = offset
                             library.loadGamesIfNeeded(forDay: day)
@@ -1914,6 +1928,7 @@ private struct MobileMatchupRow: View, Equatable {
                     }
                     .allowsHitTesting(false)
             }
+            .drawingGroup(opaque: true)
             .clipShape(shape)
         }
         .overlay(
@@ -2017,6 +2032,55 @@ struct MobileLeagueLogo: View {
     var body: some View {
         SportsMark(league: league, size: size)
             .accessibilityLabel(league.shortName)
+    }
+}
+
+/// Memoizes the league filter counts and 11-day schedule dot indicators so
+/// scrolling or tapping inside Sports never rescans all leagues and all 11
+/// days on every SwiftUI body evaluation.
+@MainActor
+private final class MobileSportsRailMemo {
+    struct Key: Equatable {
+        let gamesRevision: Int
+        let followedCount: Int
+        let hiddenLeaguesRaw: String
+        let onlyFollowed: Bool
+    }
+    struct Value {
+        let entries: [MobileLeagueMenu.Entry]
+        let activeLeagues: [MobileLeagueMenu.Entry]
+        let dayDots: Set<Int>
+    }
+    private var key: Key?
+    private var value: Value?
+
+    func resolve(
+        gamesRevision: Int,
+        followedCount: Int,
+        hiddenLeaguesRaw: String,
+        onlyFollowed: Bool,
+        computeEntries: () -> [MobileLeagueMenu.Entry],
+        computeDayDots: () -> Set<Int>
+    ) -> Value {
+        let nextKey = Key(
+            gamesRevision: gamesRevision,
+            followedCount: followedCount,
+            hiddenLeaguesRaw: hiddenLeaguesRaw,
+            onlyFollowed: onlyFollowed
+        )
+        if key == nextKey, let value { return value }
+        let entries = computeEntries()
+        let activeLeagues = entries
+            .compactMap { $0.league != nil ? $0 : nil }
+            .sorted { lhs, rhs in
+                if (lhs.live > 0) != (rhs.live > 0) { return lhs.live > 0 }
+                if (lhs.games > 0) != (rhs.games > 0) { return lhs.games > 0 }
+                return false
+            }
+        let nextValue = Value(entries: entries, activeLeagues: activeLeagues, dayDots: computeDayDots())
+        key = nextKey
+        value = nextValue
+        return nextValue
     }
 }
 

@@ -300,27 +300,24 @@ struct LineupChristmasLightsString: View {
                     bulbCtx.translateBy(x: x, y: y)
                     bulbCtx.rotate(by: Angle(radians: Double(tilt)))
 
-                    // Outer soft glowing bloom halo (expands dramatically when lit)
-                    let haloRadius: CGFloat = (13.0 + 11.0 * CGFloat(intensity)) * bulbScale
-                    let haloRect = CGRect(
+                    // Outer soft glowing bloom halo (two concentric fills instead of
+                    // 24 per-frame RadialGradients keeps 120Hz scrolling smooth).
+                    let haloRadius: CGFloat = (12.0 + 10.0 * CGFloat(intensity)) * bulbScale
+                    let outerRect = CGRect(
                         x: bulbCenter.x - haloRadius,
                         y: bulbCenter.y - haloRadius,
                         width: haloRadius * 2,
                         height: haloRadius * 2
                     )
-                    bulbCtx.fill(
-                        Path(ellipseIn: haloRect),
-                        with: .radialGradient(
-                            Gradient(colors: [
-                                color.opacity(0.68 * intensity),
-                                color.opacity(0.24 * intensity),
-                                color.opacity(0.0)
-                            ]),
-                            center: bulbCenter,
-                            startRadius: 1,
-                            endRadius: haloRadius
-                        )
+                    let innerRadius = haloRadius * 0.56
+                    let innerRect = CGRect(
+                        x: bulbCenter.x - innerRadius,
+                        y: bulbCenter.y - innerRadius,
+                        width: innerRadius * 2,
+                        height: innerRadius * 2
                     )
+                    bulbCtx.fill(Path(ellipseIn: outerRect), with: .color(color.opacity(0.16 * intensity)))
+                    bulbCtx.fill(Path(ellipseIn: innerRect), with: .color(color.opacity(0.38 * intensity)))
 
                     bulbCtx.fill(socketPath, with: .color(Color(red: 0.16, green: 0.21, blue: 0.17)))
                     bulbCtx.fill(bulbPath, with: .color(color.opacity(0.45 + 0.55 * intensity)))

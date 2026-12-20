@@ -1303,6 +1303,7 @@ private struct TVSportsShelfCard: View, Equatable {
                         .allowsHitTesting(false)
                 }
             }
+            .drawingGroup(opaque: true)
             .clipShape(shape)
         }
         .overlay(

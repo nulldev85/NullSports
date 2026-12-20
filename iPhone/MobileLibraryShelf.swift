@@ -180,9 +180,11 @@ struct MobileLibraryShelfView: UIViewRepresentable {
             let geometryChanged = metrics != next.metrics || shape != next.shape
             let dataChanged = items != next.items
             guard initial || geometryChanged || styleChanged || dataChanged else {
-                for cell in collection.visibleCells {
-                    if let path = collection.indexPath(for: cell), items.indices.contains(path.item) {
-                        setAccessibility(cell, item: items[path.item])
+                if UIAccessibility.isVoiceOverRunning {
+                    for cell in collection.visibleCells {
+                        if let path = collection.indexPath(for: cell), items.indices.contains(path.item) {
+                            setAccessibility(cell, item: items[path.item])
+                        }
                     }
                 }
                 return

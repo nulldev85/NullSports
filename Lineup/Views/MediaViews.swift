@@ -1664,7 +1664,6 @@ struct MediaCatalogsScreen: View {
             // them; only those near where the remote is fetch their art.
             .environment(\.lineupArtDeferred, !Self.artWindow(around: column(in: shelf)).contains(slot))
             .id(item.libraryKey)
-            .transition(.opacity.combined(with: .offset(y: shelfStepDown ? 24 : -24)))
             .environment(\.lineupTVSelectableFocused, focused)
             .contentShape(Rectangle())
             .focusable()
