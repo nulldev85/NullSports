@@ -60,6 +60,14 @@ struct TVSportsBoard: View {
             ? (isScheduleLoading && games.isEmpty)
             : library.isLoadingDay(selectedDate)
 
+        var matchedStreams: [String: XtreamStream] = [:]
+        matchedStreams.reserveCapacity(games.count)
+        for game in games {
+            if let stream = library.stream(for: game) {
+                matchedStreams[game.id] = stream
+            }
+        }
+
         TVSportsBoardScreen(
             events: events,
             selectedLeague: $selectedLeague,
@@ -77,6 +85,7 @@ struct TVSportsBoard: View {
             onShowReplays: onShowReplays,
             games: games,
             shelves: buildShelves(from: games),
+            matchedStreams: matchedStreams,
             dayDots: dayDots,
             isDayLoading: isDayLoading,
             hiddenLeagues: hiddenLeagues,
@@ -218,6 +227,7 @@ struct TVSportsBoardScreen: View {
     /// The selected day's games and shelves, built by `TVSportsBoard`.
     let games: [SportsGame]
     fileprivate let shelves: [SportsShelf]
+    let matchedStreams: [String: XtreamStream]
     /// The day pills with games known for them.
     let dayDots: Set<Int>
     let isDayLoading: Bool
@@ -850,8 +860,12 @@ struct TVSportsBoardScreen: View {
         index: Int,
         totalShelves: Int
     ) -> some View {
+        let focusedSlot: Int = {
+            if case .card(let current)? = boardFocus { return current }
+            return shelfColumns[shelf.id] ?? 0
+        }()
         let focused = boardFocus == .card(slot)
-        let matchedStream = library.stream(for: game)
+        let matchedStream = matchedStreams[game.id]
         let isPrimary = multiviewPrimaryID != nil && matchedStream?.id == multiviewPrimaryID
         let masked = hidesScore(for: game)
 
@@ -866,7 +880,6 @@ struct TVSportsBoardScreen: View {
                         .lineLimit(1)
                 }
                 .padding(.leading, 4)
-                .shadow(color: .black.opacity(0.45), radius: 6, y: 1)
             }
 
             TVSportsShelfCard(
@@ -876,6 +889,8 @@ struct TVSportsBoardScreen: View {
                 isFirstOfMultiview: isPrimary,
                 hidesScore: masked
             )
+            .equatable()
+            .environment(\.lineupArtDeferred, abs(slot - focusedSlot) > 5)
             .contentShape(RoundedRectangle(cornerRadius: TVSportsShelfCard.radius, style: .continuous))
             .focusable()
             .focused($boardFocus, equals: .card(slot))
@@ -913,7 +928,6 @@ struct TVSportsBoardScreen: View {
                                    onStartMultiview: { onStartMultiview(game) }))
         }
         .id("\(shelf.id)-\(game.id)")
-        .transition(.opacity.combined(with: .offset(y: shelfStepDown ? 20 : -20)))
     }
 
     private func shelfAboveStrip(shown: Bool) -> some View {
@@ -1151,12 +1165,20 @@ private struct TVOtherLeaguePill: View {
 
 // MARK: - Remodeled Team-Color Split Gradient Shelf Card
 
-private struct TVSportsShelfCard: View {
+private struct TVSportsShelfCard: View, Equatable {
     let game: SportsGame
     let matchedStream: XtreamStream?
     let focused: Bool
     let isFirstOfMultiview: Bool
     let hidesScore: Bool
+
+    nonisolated static func == (lhs: TVSportsShelfCard, rhs: TVSportsShelfCard) -> Bool {
+        lhs.game == rhs.game
+            && lhs.matchedStream?.id == rhs.matchedStream?.id
+            && lhs.focused == rhs.focused
+            && lhs.isFirstOfMultiview == rhs.isFirstOfMultiview
+            && lhs.hidesScore == rhs.hidesScore
+    }
 
     static let width: CGFloat = 436
     static let height: CGFloat = 216

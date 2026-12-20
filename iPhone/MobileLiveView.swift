@@ -79,6 +79,8 @@ struct MobileLiveView: View {
     /// Sports turned off for this tab; see `SportsVisibility`.
     @AppStorage(SportsVisibility.storageKey) private var hiddenLeaguesRaw = ""
     @AppStorage(SportsCompetitionVisibility.storageKey) private var hiddenCompetitionsRaw = ""
+    @AppStorage(SportsSpoilerSettings.hideAllKey) private var noSpoilers = false
+    @AppStorage(SportsSpoilerSettings.teamsKey) private var noSpoilerTeamsRaw = ""
     @AppStorage(LineupHolidayTheme.enabledKey) private var christmasEnabled = false
     @State private var choosingSports = false
     private var hiddenLeagues: Set<SportsLeague> { SportsVisibility.hidden(hiddenLeaguesRaw) }
@@ -917,9 +919,7 @@ struct MobileLiveView: View {
                         let selected = selectedDayOffset == offset
                         let hasDot = library.hasKnownGames(forDay: day, hiddenLeagues: hiddenLeagues)
                         Button {
-                            withAnimation(.easeOut(duration: 0.18)) {
-                                selectedDayOffset = offset
-                            }
+                            selectedDayOffset = offset
                             library.loadGamesIfNeeded(forDay: day)
                         } label: {
                             HStack(spacing: 5) {
@@ -1268,11 +1268,13 @@ struct MobileLiveView: View {
 
     private func matchup(_ game: SportsGame, showsDay: Bool = false, isFinal: Bool = false) -> some View {
         let followed = followedSides(of: game)
+        let hidesScores = SportsSpoilerSettings.hidesScore(for: game, hideAll: noSpoilers, teamRaw: noSpoilerTeamsRaw)
         return MobileMatchupRow(game: game, showsDay: showsDay,
                                 isWatching: !isFinal && previewStream != nil && previewGame?.id == game.id,
                                 awayFollowed: followed.away,
                                 homeFollowed: followed.home,
-                                isFinal: isFinal)
+                                isFinal: isFinal,
+                                hidesScores: hidesScores)
             // A card whose game has not changed is not drawn again. Every
             // card on screen used to be laid out afresh -- badges, halos and
             // all -- whenever anything on the tab changed: the sports list
@@ -1674,7 +1676,7 @@ private struct MobileMatchupRow: View, Equatable {
     nonisolated static func == (lhs: MobileMatchupRow, rhs: MobileMatchupRow) -> Bool {
         lhs.game == rhs.game && lhs.showsDay == rhs.showsDay && lhs.isWatching == rhs.isWatching
             && lhs.awayFollowed == rhs.awayFollowed && lhs.homeFollowed == rhs.homeFollowed
-            && lhs.isFinal == rhs.isFinal
+            && lhs.isFinal == rhs.isFinal && lhs.hidesScores == rhs.hidesScores
     }
 
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -1686,16 +1688,12 @@ private struct MobileMatchupRow: View, Equatable {
     var awayFollowed = false
     var homeFollowed = false
     var isFinal = false
+    var hidesScores = false
 
     /// Both read from the game itself, so the card and the tests agree on what
     /// an event is and on where it is being held.
-    @AppStorage(SportsSpoilerSettings.hideAllKey) private var noSpoilers = false
-    @AppStorage(SportsSpoilerSettings.teamsKey) private var noSpoilerTeamsRaw = ""
     private var isEvent: Bool { game.isEvent }
     private var whereItIs: String? { game.placeLine }
-    private var hidesScores: Bool {
-        SportsSpoilerSettings.hidesScore(for: game, hideAll: noSpoilers, teamRaw: noSpoilerTeamsRaw)
-    }
     private var showsScores: Bool { (game.isLive || isFinal) && !hidesScores }
     private var awayLeads: Bool {
         guard showsScores, let away = Int(game.awayScore), let home = Int(game.homeScore) else { return true }
@@ -1902,13 +1900,13 @@ private struct MobileMatchupRow: View, Equatable {
                             }
                         } else {
                             HStack {
-                                TeamBadge(url: game.awayLogo, fallback: "", size: 38, tight: true)
-                                    .scaleEffect(2.2)
+                                TeamBadge(url: game.awayLogo, fallback: "", size: 46, tight: true)
+                                    .scaleEffect(1.82)
                                     .opacity(isFinal ? 0.045 : 0.08)
                                     .offset(x: -14, y: 6)
                                 Spacer()
-                                TeamBadge(url: game.homeLogo, fallback: "", size: 38, tight: true)
-                                    .scaleEffect(2.2)
+                                TeamBadge(url: game.homeLogo, fallback: "", size: 46, tight: true)
+                                    .scaleEffect(1.82)
                                     .opacity(isFinal ? 0.045 : 0.08)
                                     .offset(x: 14, y: 6)
                             }
@@ -1999,22 +1997,14 @@ private struct MobileMatchupRow: View, Equatable {
 /// and a glow; nothing in the app glows now but the pale rim that keeps a
 /// dark team badge readable.
 struct MobileLiveDot: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
     var body: some View {
-        let dot = Circle().fill(LineupStyle.liveDot).frame(width: 6, height: 6)
-        Group {
-            if reduceMotion {
-                dot
-            } else {
-                // A phase animator animates only the dot's opacity, so the
-                // dot never drifts when the row holding it moves.
-                dot.phaseAnimator([false, true]) { dot, dimmed in
-                    dot.opacity(dimmed ? 0.45 : 1)
-                } animation: { _ in
-                    .easeInOut(duration: 1.1)
-                }
-            }
+        ZStack {
+            Circle()
+                .fill(LineupStyle.liveDot.opacity(0.32))
+                .frame(width: 9, height: 9)
+            Circle()
+                .fill(LineupStyle.liveDot)
+                .frame(width: 5.5, height: 5.5)
         }
         .frame(width: 8, height: 8)
         .accessibilityHidden(true)
