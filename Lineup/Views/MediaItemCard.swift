@@ -427,7 +427,8 @@ struct MediaItemCard: View {
     }
 
     var body: some View {
-        let playback = playbackPresentation
+        let item = media.displayItem(originalItem)
+        let playback = playbackPresentation(for: item)
         return VStack(alignment: .leading, spacing: 10) {
             // A resizable image keeps its own pixel size as its ideal size, so an
             // aspect box built around the art still took the shape of whatever the
@@ -436,7 +437,7 @@ struct MediaItemCard: View {
             // clear rectangle with no size of its own, sized from the width the
             // grid offers, and the art hangs off it as an overlay where filling
             // and cropping cannot reach the layout.
-            artworkFrame(playback: playback)
+            artworkFrame(item: item, playback: playback)
                 .clipShape(RoundedRectangle(cornerRadius: cardRadius, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: cardRadius, style: .continuous)
                     .stroke(posterBorderColor, lineWidth: 1))
@@ -479,15 +480,15 @@ struct MediaItemCard: View {
                 .frame(maxWidth: .infinity, alignment: .center)
                 .multilineTextAlignment(.center)
             #else
-            if isGrouping {
+            if Self.isGrouping(item) {
                 // A service or a collection is its artwork and its name. A row
                 // of them is all one kind, so nothing below has to line up
                 // with a film's year, and no empty lines are held for it.
                 // One line, so a row of them is only as tall as it needs.
                 Text(item.name).font(titleFont).foregroundStyle(Color.white.opacity(0.95)).lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .topLeading)
-                if let count = groupingCount {
-                    Text(count)
+                if let count = item.childCount, count > 0 {
+                    Text(count == 1 ? "1 TITLE" : "\(count) TITLES")
                         .font(.inter(.caption2, .medium))
                         .foregroundStyle(Color.white.opacity(0.54))
                         .lineLimit(1)
@@ -551,14 +552,14 @@ struct MediaItemCard: View {
         #endif
     }
 
-    @ViewBuilder private func artworkFrame(playback: MediaCardPlayback?) -> some View {
+    @ViewBuilder private func artworkFrame(item: MediaItem, playback: MediaCardPlayback?) -> some View {
         #if os(tvOS)
-        TVMediaArtwork(playback: playback) { picture }
+        TVMediaArtwork(playback: playback) { picture(for: item) }
             .aspectRatio(shape.ratio, contentMode: .fit)
         #else
         Color.clear.frame(maxWidth: .infinity)
             .aspectRatio(shape.ratio, contentMode: .fit)
-            .overlay { picture }
+            .overlay { picture(for: item) }
             .overlay(alignment: .bottom) {
                 if let playback {
                     if showsResumeProgress {
@@ -574,7 +575,7 @@ struct MediaItemCard: View {
         #endif
     }
 
-    private var picture: some View {
+    private func picture(for item: MediaItem) -> some View {
         ZStack {
             if let service = StreamingService.service(for: item) {
                 StreamingServicePoster(service: service)
@@ -584,8 +585,9 @@ struct MediaItemCard: View {
                 #if os(tvOS)
                 // BetterPosters' rated poster over the ordinary one, with
                 // TMDB secondary fallback when the primary server image fails.
+                let primaryArtURL = Self.artworkURL(for: item, shape: shape, in: media)
                 TVRatedPoster(url: shape.isPoster ? media.betterPosterURL(for: item) : nil,
-                              fallback: artworkURL,
+                              fallback: primaryArtURL,
                               secondaryFallback: media.fallbackPosterURL(for: item),
                               width: artWidth) { loaded, isLoading in
                     if let image = loaded {
@@ -598,8 +600,8 @@ struct MediaItemCard: View {
                 }
                 // An animated cover plays on the card in focus, and only
                 // there: a row of them all moving at once is noise.
-                if artworkIsFocused, let artworkURL {
-                    TVAnimatedArtwork(url: artworkURL, width: artWidth)
+                if artworkIsFocused, let primaryArtURL {
+                    TVAnimatedArtwork(url: primaryArtURL, width: artWidth)
                 }
                 #else
                 let art = Self.art(for: item, shape: shape, in: media, scale: displayScale)
@@ -647,7 +649,7 @@ struct MediaItemCard: View {
 
     /// A show's poster -- or an episode's, standing in for its show --
     /// counts episodes; anything else counts time.
-    private var playbackPresentation: MediaCardPlayback? {
+    private func playbackPresentation(for item: MediaItem) -> MediaCardPlayback? {
         media.cardPlayback(for: item, asShow: !showsResumeProgress && (item.isSeries || (shape.isPoster && item.type == "Episode")))
     }
 
@@ -1117,8 +1119,12 @@ struct ContinueWatchingCard: View {
         }
         .frame(width: width, height: Self.height(for: width), alignment: .top)
         // Up Next saved before Lineup read landscape art: whether the show
-        // has some, asked once.
-        .task(id: item.libraryKey) { await media.resolveLandscape(for: shown) }
+        // has some, asked once (debounced so fast scrolls don't storm).
+        .task(id: item.libraryKey) {
+            try? await Task.sleep(for: .milliseconds(90))
+            guard !Task.isCancelled else { return }
+            await media.resolveLandscape(for: shown)
+        }
         // A picture that won't load is passed over for the next one.
         .task(id: picture.url) {
             guard let url = picture.url,

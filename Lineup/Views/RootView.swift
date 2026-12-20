@@ -77,6 +77,9 @@ struct RootView: View {
             guard !Task.isCancelled else { return }
             media.loadShelvesIfNeeded()
             media.loadMDBListIntegrationIfNeeded()
+            try? await Task.sleep(for: .milliseconds(650))
+            guard !Task.isCancelled else { return }
+            await AppSearchGenreArtworkStore.shared.loadIfNeeded(using: media)
         }
         #if os(iOS)
         .onChange(of: scenePhase, initial: true) { _, phase in

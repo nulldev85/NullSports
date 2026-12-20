@@ -1760,9 +1760,8 @@ final class SportsLibrary {
     }()
 
     static func scheduleDayKey(for date: Date) -> String {
-        let formatter = scheduleDayFormatter
-        formatter.timeZone = .current
-        return formatter.string(from: Calendar.current.startOfDay(for: date))
+        let parts = Calendar.current.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
     }
 
     /// Returns all games (live, upcoming, and final) for a specific calendar day.

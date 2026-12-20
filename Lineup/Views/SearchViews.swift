@@ -1127,7 +1127,7 @@ struct AppSearchGenre: Identifiable, Hashable {
 /// Search genre card displays authentic cinema artwork that reflects its genre.
 @MainActor
 @Observable
-private final class AppSearchGenreArtworkStore {
+final class AppSearchGenreArtworkStore {
     static let shared = AppSearchGenreArtworkStore()
 
     private(set) var postersByGenre: [String: [URL]] = [:]
@@ -1442,6 +1442,7 @@ private struct AppSearchGenreCard: View {
                 .padding(.horizontal, inset)
                 .frame(width: w, height: h, alignment: .leading)
             }
+            .drawingGroup(opaque: true)
             .clipShape(shape)
             #if os(tvOS)
             .overlay(
