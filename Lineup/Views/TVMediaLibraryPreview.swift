@@ -287,6 +287,10 @@ struct TVMediaLibraryPreview: View {
         .animation(LibraryHeroRotation.animation(reduceMotion: reduceMotion), value: item?.libraryKey)
         .task(id: originalItem.map { media.metadataRequestKey(for: $0) }) {
             guard let item else { return }
+            // Avoid firing metadata/ratings fetches for intermediate cards
+            // glided past rapidly with the Siri Remote.
+            try? await Task.sleep(for: .milliseconds(120))
+            guard !Task.isCancelled else { return }
             await media.resolveMetadata(for: item)
             guard !Task.isCancelled else { return }
             let found = await media.ratings(for: item)

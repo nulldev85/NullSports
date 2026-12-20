@@ -1318,8 +1318,19 @@ struct MobileGuideView: View {
 
     private func channelListRow(_ stream: XtreamStream, now: Date) -> some View {
         let programs = library.guidePrograms(for: stream)
-        let program = programs.first { $0.start <= now && now < $0.end }
-        let nextProgram = programs.filter { $0.start >= now }.min { $0.start < $1.start }
+        var program: CurrentProgram?
+        var nextProgram: CurrentProgram?
+        for entry in programs {
+            if program == nil, entry.start <= now, now < entry.end {
+                program = entry
+            } else if entry.start >= now {
+                if let existing = nextProgram {
+                    if entry.start < existing.start { nextProgram = entry }
+                } else {
+                    nextProgram = entry
+                }
+            }
+        }
         let logoURL = stream.streamIcon.flatMap(URL.init(string:))
         let verifiedQuality = ChannelQualityStore.shared.quality(
             for: stream, serverURL: library.activeProfile?.serverURL, urls: library.playbackURLs(for: stream)
