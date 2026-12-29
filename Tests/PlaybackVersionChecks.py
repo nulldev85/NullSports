@@ -30,10 +30,10 @@ def main():
         if displayed.get(key) != pin:
             raise AssertionError(f"{package} pin {pin} does not match displayed version {displayed.get(key)!r}")
 
-    if package_version(project, "AetherEngine") != "7.78.0":
+    if package_version(project, "AetherEngine") != "7.87.0":
         raise AssertionError("Both app targets must stay on the requested AetherEngine release")
-    if package_version(project, "FFmpegBuild") != "3.19.3":
-        raise AssertionError("AetherEngine 7.78.0 requires the aligned FFmpegBuild 3.19.3 pin")
+    if package_version(project, "FFmpegBuild") != "4.4.0":
+        raise AssertionError("AetherEngine 7.87.0 requires the aligned FFmpegBuild 4.4.0 pin")
     print("Playback package pins match the engine versions displayed in Settings.")
 
 
