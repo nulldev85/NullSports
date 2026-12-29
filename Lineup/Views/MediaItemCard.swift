@@ -917,6 +917,11 @@ struct MediaProgressTrack: View {
 /// bar for how far in, and the title's logo beside how long is left. An
 /// episode shows its show's picture and logo, with its number by the time.
 struct ContinueWatchingCard: View {
+    private struct PictureAttempt: Equatable {
+        let url: URL?
+        let round: Int
+    }
+
     @Environment(MediaLibrary.self) private var media
     #if os(tvOS)
     @Environment(\.lineupTVSelectableFocused) private var focused
@@ -925,6 +930,10 @@ struct ContinueWatchingCard: View {
     let width: CGFloat
     /// Pictures that wouldn't load on this card, passed over for the next.
     @State private var failedPictures: Set<URL> = []
+    /// How many times every picture has been tried and failed. A launch
+    /// before the network is up can fail them all at once; they are tried
+    /// again, a little later each time, rather than left blank.
+    @State private var pictureRound = 0
 
     #if os(tvOS)
     /// About two posters wide, and a little shorter than one: the same
@@ -1003,7 +1012,10 @@ struct ContinueWatchingCard: View {
         let url = [media.backdropURL(for: subject, width: pixels),
                    media.backdropURL(for: shown, width: pixels),
                    media.imageURL(for: shown, width: pixels),
-                   subject.libraryKey != shown.libraryKey ? media.imageURL(for: subject, width: pixels) : nil]
+                   subject.libraryKey != shown.libraryKey ? media.imageURL(for: subject, width: pixels) : nil,
+                   // The metadata source's poster, for a title its own
+                   // server or provider has no working picture of.
+                   media.fallbackPosterURL(for: shown)]
             .compactMap { $0 }
             .first { !failed.contains($0) }
         // An episode's own picture stands in only until its show is known.
@@ -1125,11 +1137,30 @@ struct ContinueWatchingCard: View {
             guard !Task.isCancelled else { return }
             await media.resolveLandscape(for: shown)
         }
-        // A picture that won't load is passed over for the next one.
-        .task(id: picture.url) {
-            guard let url = picture.url,
-                  await LineupArt.load(url, pixels: LineupArt.pixels(for: width)) == nil,
-                  !Task.isCancelled else { return }
+        // The title's metadata, and its show's, as every other card asks for:
+        // where its own source has no picture that loads, the metadata
+        // source's artwork is what the card draws.
+        .task(id: media.metadataRequestKey(for: item)) {
+            await media.resolveMetadata(for: item)
+            let subject = Self.subject(for: item, in: media)
+            if subject.libraryKey != item.libraryKey { await media.resolveMetadata(for: subject) }
+        }
+        // A picture that won't load is passed over for the next one. With
+        // all of them failed, they are tried again a few times.
+        .task(id: PictureAttempt(url: picture.url, round: pictureRound)) {
+            let pixels = LineupArt.pixels(for: width)
+            guard let url = picture.url else {
+                guard !failedPictures.isEmpty, pictureRound < 3 else { return }
+                try? await Task.sleep(for: .seconds(5 * (pictureRound + 1)))
+                guard !Task.isCancelled else { return }
+                failedPictures = []
+                pictureRound += 1
+                return
+            }
+            let image = pictureRound == 0
+                ? await LineupArt.load(url, pixels: pixels)
+                : await LineupArt.loadRetrying(url, pixels: pixels)
+            guard image == nil, !Task.isCancelled else { return }
             failedPictures.insert(url)
         }
         .accessibilityElement(children: .ignore)

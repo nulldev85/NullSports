@@ -4350,6 +4350,9 @@ final class MediaLibrary {
     private static let seriesLandscapesKey = "Lineup.library.seriesLandscapes.v1"
     private(set) var seriesLandscapes: [String: Bool] = [:]
     @ObservationIgnored private var seriesLandscapeLookups: Set<String> = []
+    /// Shows whose landscape art couldn't be found out this session; their
+    /// cards stop waiting and use the backdrop.
+    private(set) var seriesLandscapesGivenUp: Set<String> = []
     @ObservationIgnored private var warmedContinueWatchingKeys: [String] = []
     @ObservationIgnored private var continueWatchingWarmTask: Task<Void, Never>?
 
@@ -4414,7 +4417,7 @@ final class MediaLibrary {
               let profile = profile(for: episode), Self.hasLandscapeArt(profile),
               let series = series(of: episode) else { return true }
         if series.imageTags?["Thumb"] != nil { return true }
-        return seriesLandscapes[series.libraryKey] != nil
+        return seriesLandscapes[series.libraryKey] != nil || seriesLandscapesGivenUp.contains(series.libraryKey)
     }
 
     func resolveLandscape(for episode: MediaItem) async {
@@ -4428,7 +4431,16 @@ final class MediaLibrary {
             return
         }
         let key = series.libraryKey
-        guard seriesLandscapes[key] == nil, seriesLandscapeLookups.insert(key).inserted else { return }
+        guard seriesLandscapes[key] == nil, !seriesLandscapesGivenUp.contains(key),
+              seriesLandscapeLookups.insert(key).inserted else { return }
+        // A card waits a few seconds at most: a server slow to answer, or
+        // one that fails, leaves it drawing the show's backdrop instead of
+        // nothing. The answer, if it comes, is still kept for next time.
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(4))
+            guard let self, self.seriesLandscapes[key] == nil else { return }
+            self.seriesLandscapesGivenUp.insert(key)
+        }
         // Run detached from SwiftUI's view `.task` lifecycle so scrolling away
         // from a Continue Watching / Up Next card on tvOS never cancels the
         // lookup mid-flight and leaves the card blank.
@@ -4437,7 +4449,10 @@ final class MediaLibrary {
             defer { self.seriesLandscapeLookups.remove(key) }
             // Only record a result when the server actually answers; never
             // poison the cache with `false` on a transient network error.
-            guard let whole = try? await self.details(of: series) else { return }
+            guard let whole = try? await self.details(of: series) else {
+                self.seriesLandscapesGivenUp.insert(key)
+                return
+            }
             self.seriesLandscapes[key] = whole.imageTags?["Thumb"] != nil
             self.persistSeriesLandscapes()
         }
