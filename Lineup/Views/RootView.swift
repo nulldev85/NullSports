@@ -230,7 +230,6 @@ private struct TVTabStrip: View {
     let selection: Int
     var focus: FocusState<Int?>.Binding
     let choose: (Int) -> Void
-    @AppStorage(LineupHolidayTheme.enabledKey) private var christmasEnabled = false
 
     var body: some View {
         ZStack {
@@ -278,14 +277,7 @@ private struct TVTabStrip: View {
             }
             .padding(.horizontal, 10).padding(.vertical, 6)
             .background(Color.white.opacity(0.055), in: Capsule())
-            .overlay(Capsule().strokeBorder(christmasEnabled ? LineupHolidayTheme.gold.opacity(0.28) : Color.white.opacity(0.09), lineWidth: 1))
-            .overlay(alignment: .bottom) {
-                if christmasEnabled {
-                    LineupChristmasLightsString(bulbCount: 14, swagDepth: 6, bulbScale: 1.08)
-                        .padding(.horizontal, 26)
-                        .offset(y: 26)
-                }
-            }
+            .overlay(Capsule().strokeBorder(Color.white.opacity(0.09), lineWidth: 1))
         }
         .frame(maxWidth: .infinity)
         .overlay(alignment: .leading) {
@@ -298,9 +290,6 @@ private struct TVTabStrip: View {
                 Text("LINEUP")
                     .font(.inter(22, .black)).tracking(0.6)
                     .foregroundStyle(Color.white.opacity(0.92))
-                if christmasEnabled {
-                    LineupChristmasSparkle(size: 18)
-                }
             }
             .padding(.leading, 80)
             .allowsHitTesting(false)
@@ -348,8 +337,6 @@ struct MainView: View {
     /// are drawn again in it when it changes, as the phone's are.
     @AppStorage(LineupAccent.storageKey) private var accent = LineupAccent.red.hex
     @AppStorage(LineupFontChoice.storageKey) private var fontChoiceRaw = LineupFontChoice.sfRounded.rawValue
-    @AppStorage(LineupHolidayTheme.enabledKey) private var christmasEnabled = false
-    @AppStorage(LineupHolidayTheme.snowfallKey) private var christmasSnowfall = true
 
     private static let tabs = [
         TVTabItem(tag: 0, title: "Sports", symbol: "play.rectangle", chosenSymbol: "play.rectangle.fill"),
@@ -406,18 +393,9 @@ struct MainView: View {
         .animation(.easeInOut(duration: 0.25), value: tabBar.hidden)
         .environment(\.tvTabBar, tabBar)
         .environment(\.tvShowTabs, { tabFocus = selectedTab })
-        // Every tab sits on the same plain ground under the same tabs (or festive evergreen).
+        // Every tab sits on the same plain ground under the same tabs.
         .background {
-            Group {
-                if christmasEnabled { LineupChristmasBackdrop() }
-                else { LineupStyle.background }
-            }
-            .ignoresSafeArea()
-        }
-        .overlay {
-            if christmasEnabled && christmasSnowfall {
-                LineupSnowfallOverlay(paused: tabBar.hidden || remoteHandoff != nil || scenePhase != .active, flakeCount: 42)
-            }
+            LineupStyle.background.ignoresSafeArea()
         }
         // Moving along the tabs shows each one, as the system's tabs did.
         .onChange(of: tabFocus) { from, tab in

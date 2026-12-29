@@ -102,3 +102,28 @@ final class SettingsBackdropTests: XCTestCase {
         return nil
     }
 }
+
+/// The Christmas theme is gone; whoever still had it on gets their own look
+/// back rather than being left in its crimson.
+final class RetiredChristmasThemeTests: XCTestCase {
+    func testTheViewersOwnLookComesBack() throws {
+        let suite = "RetiredChristmasThemeTests"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        func updated(on: Bool, accent: String, background: String) -> [String?] {
+            defaults.removePersistentDomain(forName: suite)
+            defaults.set(on, forKey: LineupRetiredChristmasTheme.enabledKey)
+            defaults.set("18A899", forKey: LineupRetiredChristmasTheme.previousAccentKey)
+            defaults.set("dynamic", forKey: LineupRetiredChristmasTheme.previousBackgroundKey)
+            defaults.set(accent, forKey: LineupAccent.storageKey)
+            defaults.set(background, forKey: LineupBackgroundTheme.storageKey)
+            for _ in 0..<2 { LineupRetiredChristmasTheme.putBack(in: defaults) }
+            XCTAssertNil(defaults.object(forKey: LineupRetiredChristmasTheme.enabledKey))
+            return [defaults.string(forKey: LineupAccent.storageKey), defaults.string(forKey: LineupBackgroundTheme.storageKey)]
+        }
+        XCTAssertEqual(updated(on: true, accent: "DC2433", background: "tinted"), ["18A899", "dynamic"])
+        XCTAssertEqual(updated(on: true, accent: "DC2433", background: "black"), ["18A899", "black"], "Black was chosen since")
+        XCTAssertEqual(updated(on: true, accent: "7E3BE8", background: "tinted"), ["7E3BE8", "tinted"], "So was purple")
+        XCTAssertEqual(updated(on: false, accent: "DC2433", background: "tinted"), ["DC2433", "tinted"], "Turned off long ago")
+    }
+}

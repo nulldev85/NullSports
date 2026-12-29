@@ -36,8 +36,6 @@ struct AccountView: View {
     @AppStorage(SportsVisibility.storageKey) private var hiddenSports = ""
     @AppStorage(SportsShelfOrder.storageKey) private var sportsShelfOrder = ""
     @AppStorage(LineupFontChoice.storageKey) private var fontChoiceRaw = LineupFontChoice.sfRounded.rawValue
-    @AppStorage(LineupHolidayTheme.enabledKey) private var christmasEnabled = false
-    @AppStorage(LineupHolidayTheme.snowfallKey) private var christmasSnowfall = true
     @AppStorage(CollegeFootballRankings.Poll.storageKey) private var collegePoll = CollegeFootballRankings.Poll.ap.rawValue
     @State private var choosingAccent = false
     @State private var choosingEngineFor: TVPlaybackPlace?
@@ -615,23 +613,6 @@ struct AccountView: View {
                            detail: "Choose between SF Pro Rounded, SF Pro, IBM Plex Sans + Mono, and IBM Plex Mono.",
                            value: (LineupFontChoice(rawValue: fontChoiceRaw) ?? .sfRounded).title) {
                 TVFontSettingsView()
-            }
-            TVSettingsSection("Holiday")
-            TVSettingsAction(symbol: "snowflake", title: "Christmas Theme",
-                             detail: christmasEnabled
-                                ? "Evergreen backdrop, festive crimson & gold accents, and optional snowfall."
-                                : "Turn on the seasonal evergreen, crimson & gold Christmas theme.",
-                             value: christmasEnabled ? "On" : "Off") {
-                LineupHolidayTheme.setEnabled(!christmasEnabled)
-            }
-            if christmasEnabled {
-                TVSettingsAction(symbol: "snow", title: "Falling Snow",
-                                 detail: christmasSnowfall
-                                    ? "Gentle snowfall drifts behind menus and pauses during playback."
-                                    : "Turn on gentle ambient snowfall behind menus.",
-                                 value: christmasSnowfall ? "On" : "Off") {
-                    christmasSnowfall.toggle()
-                }
             }
             TVSettingsSection("Search")
             TVSettingsAction(symbol: "magnifyingglass", title: "Show Search Genres",
