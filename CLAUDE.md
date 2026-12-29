@@ -31,3 +31,11 @@ https://nulldev85.github.io/ (`nulldev85/nulldev85.github.io`, one
   outside CI.
 - The site repo's `publish-builds.yml` belongs to the old single-page site;
   the download buttons no longer use its releases.
+
+## Test builds
+
+- Builds for testing are fast ones: start `build-tvos.yml` and `build-ios.yml`
+  by hand on the branch with `fast_ipa` set to true, unless a full build is
+  asked for. They skip the simulator tests, which run on the merge to `main`.
+- Cancel the builds a branch push starts by itself, so they don't hold the Mac
+  runners the fast ones need.
