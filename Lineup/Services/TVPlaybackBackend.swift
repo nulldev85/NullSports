@@ -77,6 +77,9 @@ protocol TVPlaybackBackend: AnyObject {
     func releaseFrameOutput()
     /// The languages the next `load` opens with.
     func setOpeningLanguages(_ languages: PlaybackLanguages)
+    /// Whether the next channel opens with its full buffer, rather than as
+    /// soon as there is enough to show.
+    func setSteadyStart(_ steady: Bool)
     /// Text subtitles' size, background and timing. VLC takes the size and
     /// background as a title opens and the timing at once; Aether all three
     /// at once.
@@ -87,6 +90,7 @@ protocol TVPlaybackBackend: AnyObject {
 }
 
 extension TVPlaybackBackend {
+    func setSteadyStart(_ steady: Bool) {}
     var chapters: [PlaybackChapter] { [] }
     var forwardBufferSeconds: Double? { nil }
     var droppedFrames: Int? { nil }
@@ -252,6 +256,8 @@ final class TVVLCBackend: TVPlaybackBackend {
 
     private var languages = PlaybackLanguages()
     private var subtitleStyle = PlaybackSubtitleStyle()
+    private var steadyStart = true
+    func setSteadyStart(_ steady: Bool) { steadyStart = steady }
 
     func load(url: URL, startPosition: TimeInterval?, isLive: Bool, expectedDuration: TimeInterval?, primary: Bool, matchContent: Bool) {
         cachedMetadata = nil
@@ -262,12 +268,22 @@ final class TVVLCBackend: TVPlaybackBackend {
         if player.media != nil { player.stop() }
         let media = VLCMedia(url: url)
         if isLive {
-            // 4s live jitter buffer absorbs bursty IPTV GOP/HLS delivery without
-            // starving VLC's decoder, and clock-jitter/synchro smoothing prevents
-            // micro-stutters from noisy provider PCR timestamps.
-            media.addOption(":network-caching=4000")
-            media.addOption(":live-caching=4000")
-            media.addOption(":clock-jitter=0")
+            if steadyStart {
+                // 4s live jitter buffer absorbs bursty IPTV GOP/HLS delivery without
+                // starving VLC's decoder, and clock-jitter/synchro smoothing prevents
+                // micro-stutters from noisy provider PCR timestamps.
+                media.addOption(":network-caching=4000")
+                media.addOption(":live-caching=4000")
+                media.addOption(":clock-jitter=0")
+            } else {
+                // VLC shows nothing until this much has arrived, so it is what
+                // a channel change waits for. A channel that turns out to need
+                // more gets it: `clock-jitter` is how far VLC may grow the
+                // buffer by itself when data comes late.
+                media.addOption(":network-caching=1500")
+                media.addOption(":live-caching=1500")
+                media.addOption(":clock-jitter=5000")
+            }
             media.addOption(":clock-synchro=0")
             media.addOption(":audio-language=en")
         } else {
@@ -431,12 +447,15 @@ final class TVAetherBackend: TVPlaybackBackend {
 
     private var languages = PlaybackLanguages()
     private var subtitleStyle = PlaybackSubtitleStyle()
+    private var steadyStart = true
+    func setSteadyStart(_ steady: Bool) { steadyStart = steady }
 
     func load(url: URL, startPosition: TimeInterval?, isLive: Bool, expectedDuration: TimeInterval?, primary: Bool, matchContent: Bool) {
         session?.load(url: url, startPosition: startPosition, isLive: isLive,
                       expectedDuration: expectedDuration, primary: primary, matchContent: matchContent,
                       preferredSubtitleLanguages: isLive ? [] : languages.subtitles,
-                      preferredAudioLanguages: (isLive ? [] : languages.audio) + ["en", "eng"])
+                      preferredAudioLanguages: (isLive ? [] : languages.audio) + ["en", "eng"],
+                      steadyStart: steadyStart)
         if !isLive { applySubtitleStyle() }
     }
 

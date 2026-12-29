@@ -686,7 +686,29 @@ final class PlaybackEngineTests: XCTestCase {
         fixture.now += 2.5
         secondController.checkPlayback()
         XCTAssertEqual(fixture.vlc.loads.last?.url, nextHLS)
-        XCTAssertEqual(TVLiveTransportPreference.ordered([nextHLS, nextTS], defaults: fixture.defaults), [nextHLS, nextTS])
+        XCTAssertEqual(LiveStartMemory.ordered([nextHLS, nextTS], engine: "vlc", defaults: fixture.defaults), [nextHLS, nextTS])
+    }
+
+    /// A channel opens on a short buffer; the same channel reopened after a
+    /// drop, a provider that stalls, and split screen get the full one.
+    func testLiveChannelsStartQuicklyUntilTheirProviderStalls() throws {
+        let fixture = try Fixture(.vlc)
+        defer { fixture.clean() }
+        let url = try XCTUnwrap(URL(string: "https://iptv.example.invalid/live/101.ts"))
+        let controller = fixture.controller()
+        defer { controller.stop() }
+        controller.start(urls: [url], channelID: 101)
+        XCTAssertEqual(fixture.vlc.steadyStarts, [false])
+        controller.watched = .splitScreen("One")
+        controller.start(urls: [url], channelID: 101)
+        XCTAssertEqual(fixture.vlc.steadyStarts, [false, true])
+        controller.watched = nil
+        controller.start(urls: [Fixture.url], isLive: false)
+        XCTAssertEqual(fixture.vlc.steadyStarts, [false, true, true])
+        LiveStartMemory.noteEarlyStall(url, engine: "vlc", defaults: fixture.defaults)
+        LiveStartMemory.noteEarlyStall(url, engine: "vlc", defaults: fixture.defaults)
+        controller.start(urls: [url], channelID: 101)
+        XCTAssertEqual(fixture.vlc.steadyStarts, [false, true, true, true])
     }
 
     @MainActor private final class Fixture {
@@ -699,11 +721,11 @@ final class PlaybackEngineTests: XCTestCase {
         var now: TimeInterval = 1_000
         init(_ kind: TVPlaybackEngine = .vlc) throws {
             defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-            TVLiveTransportPreference.reset(defaults: defaults)
+            LiveStartMemory.reset(defaults: defaults)
             defaults.set(kind.rawValue, forKey: TVPlaybackEngine.storageKey)
         }
         func clean() {
-            TVLiveTransportPreference.reset(defaults: defaults)
+            LiveStartMemory.reset(defaults: defaults)
             defaults.removePersistentDomain(forName: suite)
         }
         func backend(_ kind: TVPlaybackEngine) -> MockTVBackend {
@@ -780,6 +802,8 @@ private final class MockTVBackend: TVPlaybackBackend {
     func selectVideo(index: Int) { selectedVideoIndex = index }
     func captureFrame() async -> CapturedVideoFrame? { nil }
     func releaseFrameOutput() { outputReleases += 1 }
+    var steadyStarts: [Bool] = []
+    func setSteadyStart(_ steady: Bool) { steadyStarts.append(steady) }
     var openingLanguages = PlaybackLanguages()
     var subtitleStyle = PlaybackSubtitleStyle()
     var addedSubtitles: [URL] = []

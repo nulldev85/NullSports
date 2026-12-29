@@ -275,7 +275,8 @@ public final class AetherPlaybackSession {
 
     public func load(url: URL, startPosition: Double?, isLive: Bool, expectedDuration: Double?, primary: Bool, matchContent: Bool,
                      preferredSubtitleLanguages: [String] = [],
-                     preferredAudioLanguages: [String] = ["en", "eng"], requireNativeVideo: Bool = false) {
+                     preferredAudioLanguages: [String] = ["en", "eng"], requireNativeVideo: Bool = false,
+                     steadyStart: Bool = true) {
         stop()
         let token = generation
         isOpen = true
@@ -291,6 +292,10 @@ public final class AetherPlaybackSession {
         var options = LoadOptions()
         options.isLive = isLive
         options.autoplay = false
+        // A channel's first two seconds are enough to start on. The engine
+        // otherwise waits for a second keyframe, several seconds away on
+        // many channels. A steady start keeps that wait.
+        if isLive, !steadyStart { options.liveStartupSingleSegmentMinimumSeconds = 2 }
         if requireNativeVideo { options.escalatesToSoftwarePath = false }
         #if targetEnvironment(simulator)
         // The simulator lacks the hardware decoder used on an Apple device.
