@@ -50,6 +50,10 @@ struct MobileGuideCategoryList: View {
     @AppStorage("Lineup.guide.closedProviders.v1") private var closedProviders = ""
     private var closed: Set<String> { Set(closedProviders.split(separator: ",").map(String.init)) }
 
+    /// The categories closed by the viewer where there is one provider, or
+    /// none named, and so no provider's heading to close. Kept between visits.
+    @AppStorage("Lineup.guide.categoriesClosed.v1") private var categoriesClosed = false
+
     private static let cardFill = Color.white.opacity(0.065)
     private static let cardBorder = Color.white.opacity(0.10)
     private static let quickColumns = [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
@@ -355,20 +359,7 @@ struct MobileGuideCategoryList: View {
 
     private var singleProviderCategoriesSection: some View {
         VStack(alignment: .leading, spacing: 9) {
-            HStack(spacing: 6) {
-                Text("CATEGORIES")
-                    .font(.inter(12, .heavy)).tracking(0.7)
-                    .foregroundStyle(LineupStyle.text.opacity(0.72))
-                if !categories.isEmpty {
-                    Text("\(categories.count)")
-                        .font(.interDigits(11, .bold))
-                        .foregroundStyle(LineupStyle.secondary.opacity(0.8))
-                        .padding(.horizontal, 7).padding(.vertical, 2)
-                        .background(Color.white.opacity(0.08), in: Capsule())
-                }
-                Spacer()
-            }
-            .padding(.horizontal, 4)
+            categoriesHeader
 
             if categories.isEmpty {
                 Button(action: manageCategories) {
@@ -390,12 +381,52 @@ struct MobileGuideCategoryList: View {
                     .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Self.cardBorder, lineWidth: 1))
                 }
                 .buttonStyle(MobileCardButtonStyle())
-            } else {
+            } else if !categoriesClosed {
                 categoryCardGroup(categories) { $0.categoryName }
             }
 
-            footerHint
+            if categories.isEmpty || !categoriesClosed { footerHint }
         }
+    }
+
+    /// Opens and closes the list under it, so Guide Options is within reach
+    /// of a long one. With every category hidden there is nothing to close.
+    private var categoriesHeader: some View {
+        Button {
+            withAnimation(.easeInOut(duration: 0.2)) { categoriesClosed.toggle() }
+        } label: {
+            HStack(spacing: 6) {
+                Text("CATEGORIES")
+                    .font(.inter(12, .heavy)).tracking(0.7)
+                    .foregroundStyle(LineupStyle.text.opacity(0.72))
+                if !categories.isEmpty {
+                    Text("\(categories.count)")
+                        .font(.interDigits(11, .bold))
+                        .foregroundStyle(LineupStyle.secondary.opacity(0.8))
+                        .padding(.horizontal, 7).padding(.vertical, 2)
+                        .background(Color.white.opacity(0.08), in: Capsule())
+                }
+                Spacer(minLength: 8)
+                if !categories.isEmpty {
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 12, weight: .heavy, design: .rounded))
+                        .foregroundStyle(Color.white.opacity(0.55))
+                        .rotationEffect(.degrees(categoriesClosed ? -90 : 0))
+                        .frame(width: 28, height: 28)
+                        .background(Self.cardFill, in: Circle())
+                }
+            }
+            .padding(.horizontal, 4)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .allowsHitTesting(!categories.isEmpty)
+        // A full-size target in the space the heading always took.
+        .padding(.vertical, -12)
+        .accessibilityLabel("Categories, \(categories.count)")
+        .accessibilityValue(categoriesClosed ? "Closed" : "Open")
+        .accessibilityHint(categoriesClosed ? "Shows the categories" : "Closes the categories")
     }
 
     private func categoryCardGroup(_ items: [XtreamCategory],
