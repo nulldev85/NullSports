@@ -245,8 +245,7 @@ struct AccountView: View {
                     .padding(.horizontal, 16).frame(height: layout.sidebarRowHeight)
                     .background(focused ? TVSettingsPalette.focus : (selected ? LineupStyle.selected : .clear),
                                 in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .strokeBorder(focused ? Color.white.opacity(0.55) : Color.clear, lineWidth: 2))
+                    .lineupFocusLight(focused, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                 }
                 .lineupFlatButton()
                 .focused($sidebarFocus, equals: item)

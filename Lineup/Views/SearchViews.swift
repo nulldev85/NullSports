@@ -1455,7 +1455,7 @@ private struct AppSearchGenreCard: View {
                     lineWidth: 1.1
                 )
             )
-            .lineupFocusLayer(focused, in: shape)
+            .lineupFocusLayer(focused, in: shape, over: .artwork)
             #else
             .overlay(
                 shape.strokeBorder(

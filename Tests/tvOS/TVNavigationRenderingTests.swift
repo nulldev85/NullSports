@@ -5,6 +5,40 @@ import UIKit
 
 @MainActor
 final class TVNavigationRenderingTests: XCTestCase {
+    func testFocusLightsAControlEvenlyAndLeavesArtworkAlone() throws {
+        let width = 400, height = 120
+        /// Brightness down the middle of a black card, top edge to bottom.
+        func column(_ focused: Bool, over surface: LineupFocusSurface) throws -> [UInt8] {
+            let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+            let renderer = ImageRenderer(content: Color.black
+                .frame(width: CGFloat(width), height: CGFloat(height))
+                .lineupFocusLight(focused, in: shape, over: surface))
+            renderer.scale = 1
+            let image = try XCTUnwrap(renderer.cgImage)
+            var pixels = [UInt8](repeating: 0, count: width * height * 4)
+            try pixels.withUnsafeMutableBytes { bytes in
+                let context = try XCTUnwrap(CGContext(
+                    data: bytes.baseAddress, width: width, height: height, bitsPerComponent: 8,
+                    bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+                context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+            }
+            return [0, 30, 60, 90, height - 1].map { pixels[($0 * width + width / 2) * 4] }
+        }
+
+        let control = try column(true, over: .control)
+        XCTAssertGreaterThan(control[2], 25, "A focused control must be plainly lit")
+        for value in control {
+            XCTAssertEqual(Int(value), Int(control[2]), accuracy: 1, "The light has no bright edge and no fade")
+        }
+        XCTAssertEqual(try column(false, over: .control), [0, 0, 0, 0, 0])
+
+        let artwork = try column(true, over: .artwork)
+        XCTAssertEqual(Array(artwork[1...3]), [0, 0, 0], "Nothing is drawn over a poster")
+        XCTAssertGreaterThan(artwork[0], 0)
+        XCTAssertGreaterThan(artwork[4], 0)
+    }
+
     func testScrollingPosterRowsReusesTrackingCredentialsAndSeesNewProgress() throws {
         let suite = "TVPosterProgress.\(UUID())"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

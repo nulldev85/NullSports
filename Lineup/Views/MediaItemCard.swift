@@ -441,7 +441,7 @@ struct MediaItemCard: View {
                 .clipShape(RoundedRectangle(cornerRadius: cardRadius, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: cardRadius, style: .continuous)
                     .stroke(posterBorderColor, lineWidth: 1))
-                .lineupFocusLayer(artworkIsFocused, in: RoundedRectangle(cornerRadius: cardRadius, style: .continuous))
+                .lineupFocusLayer(artworkIsFocused, in: RoundedRectangle(cornerRadius: cardRadius, style: .continuous), over: .artwork)
                 // An episode the server does not have yet: the day it airs.
                 .overlay(alignment: .topLeading) {
                     if let label = item.upcomingLabel {
@@ -1112,7 +1112,7 @@ struct ContinueWatchingCard: View {
             .clipShape(shape)
             .overlay(shape.stroke(Color.white.opacity(0.08), lineWidth: 1))
             #if os(tvOS)
-            .lineupFocusLayer(focused, in: shape)
+            .lineupFocusLayer(focused, in: shape, over: .artwork)
             #endif
 
             VStack(alignment: .leading, spacing: 0) {

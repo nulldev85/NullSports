@@ -417,9 +417,8 @@ struct PlaybackOptionsPanel: View {
                 .font(.system(size: iconSize, weight: .bold, design: .rounded))
                 .foregroundStyle(isFocused ? Color.white : Color.white.opacity(0.84))
                 .frame(width: visualSize, height: visualSize)
-                .background(isFocused ? Color.white.opacity(0.24) : Color.white.opacity(0.10), in: Circle())
-                .overlay(Circle().strokeBorder(isFocused ? Color.white.opacity(0.75) : Color.white.opacity(0.14),
-                                               lineWidth: isFocused ? 2 : 1))
+                .background(isFocused ? Color.white.opacity(0.30) : Color.white.opacity(0.10), in: Circle())
+                .overlay(Circle().strokeBorder(Color.white.opacity(0.14), lineWidth: 1))
                 .frame(width: hitWidth, height: hitHeight)
                 .contentShape(Circle())
             #if os(tvOS)
@@ -516,8 +515,7 @@ struct PlaybackOptionsPanel: View {
             .padding(.vertical, vPad)
             .background {
                 if isFocused {
-                    Capsule().fill(Color.white.opacity(0.22))
-                        .overlay(Capsule().strokeBorder(Color.white.opacity(0.75), lineWidth: 2))
+                    Capsule().fill(Color.white.opacity(0.28))
                 } else if selected {
                     Capsule().fill(Color.white.opacity(0.15))
                         .overlay(Capsule().strokeBorder(Color.white.opacity(0.22), lineWidth: 1))
@@ -642,8 +640,8 @@ struct PlaybackOptionsPanel: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, hPad)
         .padding(.vertical, vPad)
-        .background(Color.white.opacity(isFocused ? 0.14 : 0.06), in: tileShape)
-        .overlay(tileShape.strokeBorder(Color.white.opacity(isFocused ? 0.42 : 0.09), lineWidth: isFocused ? 1.5 : 1))
+        .background(Color.white.opacity(isFocused ? 0.22 : 0.06), in: tileShape)
+        .overlay(tileShape.strokeBorder(Color.white.opacity(0.09), lineWidth: 1))
         #if os(tvOS)
         return Button(action: {}) {
             tile
@@ -807,8 +805,7 @@ struct PlaybackOptionsPanel: View {
                     if focused {
                         let highlightShape = RoundedRectangle(cornerRadius: cardRadius - 4, style: .continuous)
                         highlightShape
-                            .fill(Color.white.opacity(0.12))
-                            .overlay(highlightShape.strokeBorder(Color.white.opacity(0.36), lineWidth: 1.5))
+                            .fill(Color.white.opacity(0.18))
                             .padding(.horizontal, 6)
                             .padding(.vertical, 3)
                     }

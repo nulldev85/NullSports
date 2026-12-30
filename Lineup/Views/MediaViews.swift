@@ -888,7 +888,7 @@ struct MediaCatalogsScreen: View {
                         }
                         Spacer(minLength: 12)
                         #if os(tvOS)
-                        TVSelectable(scale: LineupStyle.controlLift, action: clearSearch) {
+                        TVSelectable(scale: LineupStyle.controlLift, drawsFocusChrome: false, action: clearSearch) {
                             MediaChromeLabel { Label("Back to Library", systemImage: "xmark") }
                         }
                         #else
@@ -1158,7 +1158,7 @@ struct MediaCatalogsScreen: View {
                 }
                 Spacer()
                 #if os(tvOS)
-                TVSelectable(scale: LineupStyle.controlLift, action: { pushed = catalog.root }) {
+                TVSelectable(scale: LineupStyle.controlLift, drawsFocusChrome: false, action: { pushed = catalog.root }) {
                     MediaChromeLabel {
                         Label("See All", systemImage: "chevron.right")
                             .font(.inter(14, .semibold))
@@ -2005,14 +2005,14 @@ struct MediaCatalogsScreen: View {
                 .font(.inter(24))
                 .onSubmit { submitSearch() }
             HStack(spacing: 14) {
-                TVSelectable(scale: LineupStyle.controlLift, action: {
+                TVSelectable(scale: LineupStyle.controlLift, drawsFocusChrome: false, action: {
                     submitSearch()
                 }) {
                     Text("Done").font(.inter(17, .semibold))
                         .padding(.horizontal, 22).frame(height: 52)
                         .modifier(MediaChromeSurface(prominent: true, radius: 12))
                 }
-                TVSelectable(scale: LineupStyle.controlLift, action: {
+                TVSelectable(scale: LineupStyle.controlLift, drawsFocusChrome: false, action: {
                     clearSearch()
                     searchPresented = false
                 }) {

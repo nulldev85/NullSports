@@ -336,9 +336,10 @@ private struct TVSkipSegmentButton: View {
         }
         .padding(.leading, 14).padding(.trailing, 32)
         .frame(height: 68)
-        .background(isFocused ? Color.white.opacity(0.22) : LineupPanelStyle.fill.opacity(0.94), in: shape)
-        .overlay(shape.strokeBorder(isFocused ? Color.white.opacity(0.88) : Color.white.opacity(0.16),
-                                    lineWidth: isFocused ? 2.5 : 1))
+        // The panel stays behind the light, so the words read over any picture.
+        .background(LineupPanelStyle.fill.opacity(0.94), in: shape)
+        .overlay(shape.strokeBorder(Color.white.opacity(0.16), lineWidth: 1))
+        .lineupFocusLight(isFocused, in: shape)
         .lineupShadow(isFocused ? .lifted : .resting)
         .scaleEffect(isFocused ? 1.08 : 1)
         .animation(.spring(response: 0.16, dampingFraction: 0.78), value: isFocused)

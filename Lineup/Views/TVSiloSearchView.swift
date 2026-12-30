@@ -279,7 +279,7 @@ struct TVSiloSearchScreen: View {
     }
 
     private func personCard(_ person: SiloSearchPerson) -> some View {
-        TVSelectable(scale: LineupStyle.cardLift, fillRadius: 22, action: { pushedPerson = person }) {
+        TVSelectable(scale: LineupStyle.cardLift, drawsFocusChrome: false, action: { pushedPerson = person }) {
             VStack(spacing: 14) {
                 AsyncImage(url: person.photoURL) { phase in
                     if case .success(let image) = phase {
@@ -304,6 +304,7 @@ struct TVSiloSearchScreen: View {
                     .multilineTextAlignment(.center)
             }
             .padding(16)
+            .lineupSelectableLight(in: RoundedRectangle(cornerRadius: 22, style: .continuous), over: .behind)
         }
     }
 

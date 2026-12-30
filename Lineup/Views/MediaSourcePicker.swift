@@ -721,6 +721,13 @@ struct MediaChromeSurface: ViewModifier {
     /// jarring inversion this is all here to remove.
     var outline = false
     var radius: CGFloat = 12
+    #if os(tvOS)
+    /// Inside a `TVSelectable`, which leaves the light to this surface.
+    @Environment(\.lineupTVSelectableFocused) private var heldFocused
+    private var lit: Bool { focused || heldFocused }
+    #else
+    private var lit: Bool { focused }
+    #endif
 
     // The search field and the rest of the media chrome sit on the same glass
     // as the player's controls and the Account tab. A prominent control is the
@@ -733,17 +740,21 @@ struct MediaChromeSurface: ViewModifier {
             content
                 .foregroundStyle(LineupPresentationStyle.ground)
                 .background(LineupPresentationStyle.text, in: shape)
-                .animation(.spring(response: 0.22, dampingFraction: 0.8), value: focused)
+                #if os(tvOS)
+                // White already, so it comes up to full white with the remote.
+                .brightness(lit ? 0.18 : 0)
+                #endif
+                .animation(.spring(response: 0.22, dampingFraction: 0.8), value: lit)
         } else {
             content
                 .foregroundStyle(LineupPresentationStyle.text)
                 .lineupLiquidGlass(shape, fallback: LineupPresentationStyle.card, border: border)
-                .lineupFocusLayer(focused, in: shape)
-                .animation(.spring(response: 0.22, dampingFraction: 0.8), value: focused)
+                .lineupFocusLayer(lit, in: shape)
+                .animation(.spring(response: 0.22, dampingFraction: 0.8), value: lit)
         }
     }
 
-    // Focus marks the edge. Only a deliberate call to action fills, and it
+    // Focus lights the glass. Only a deliberate call to action fills, and it
     // fills whether or not it happens to be focused, so focus never turns a
     // control into a pale slab.
     private var filled: Bool { !outline && prominent }

@@ -924,7 +924,7 @@ struct MediaDetailScreen: View {
                     LazyHStack(spacing: 14) {
                         ForEach(trailers.indices, id: \.self) { index in
                             #if os(tvOS)
-                            TVSelectable(action: { openTVTrailer(trailers[index].1) }) {
+                            TVSelectable(drawsFocusChrome: false, action: { openTVTrailer(trailers[index].1) }) {
                                 trailerCard(title: trailers[index].0, thumbnail: trailers[index].2)
                             }
                             #else
@@ -958,6 +958,9 @@ struct MediaDetailScreen: View {
             }
             .frame(width: trailerWidth, height: trailerWidth * 9 / 16)
             .clipShape(RoundedRectangle(cornerRadius: 12))
+            #if os(tvOS)
+            .lineupSelectableLight(in: RoundedRectangle(cornerRadius: 12), over: .artwork)
+            #endif
             Text(title).font(.inter(.subheadline, .semibold)).lineLimit(1)
         }
         .frame(width: trailerWidth, alignment: .leading)
@@ -997,6 +1000,9 @@ struct MediaDetailScreen: View {
                                 }
                                 .frame(width: castPortraitWidth, height: castPortraitHeight)
                                 .clipShape(RoundedRectangle(cornerRadius: 12))
+                                #if os(tvOS)
+                                .lineupSelectableLight(in: RoundedRectangle(cornerRadius: 12), over: .artwork)
+                                #endif
                                 Text(person.name).font(.inter(.caption, .semibold)).lineLimit(2)
                                 if let role = person.role, !role.isEmpty {
                                     Text(role).font(.inter(.caption2)).lineLimit(2)
@@ -1006,7 +1012,7 @@ struct MediaDetailScreen: View {
                             .frame(width: castPortraitWidth, alignment: .leading)
                             #if os(tvOS)
                             if siloExtras?.people[person.name] != nil {
-                                TVSelectable(action: { openSiloPerson(named: person.name) }) { portrait }
+                                TVSelectable(drawsFocusChrome: false, action: { openSiloPerson(named: person.name) }) { portrait }
                             } else {
                                 portrait
                             }
@@ -1126,7 +1132,7 @@ struct MediaDetailScreen: View {
             #if os(tvOS)
             // A Menu renders through tvOS's own chrome, which is the bulk this
             // screen had left. Same treatment as Add Shelf: no Menu.
-            TVSelectable(scale: LineupStyle.controlLift, action: { choosingSeason = true }) {
+            TVSelectable(scale: LineupStyle.controlLift, drawsFocusChrome: false, action: { choosingSeason = true }) {
                 HStack(spacing: 7) {
                     Text(selectedSeason?.name ?? "Episodes").font(sectionTitleFont)
                     Image(systemName: "chevron.down").font(.system(size: 14, weight: .bold, design: .rounded))
@@ -1406,21 +1412,21 @@ struct MediaDetailScreen: View {
 
 #if os(tvOS)
 /// Detail actions keep their pill silhouette at all times and communicate
-/// focus with a clean fill, never with a second rectangular frame around the
-/// button's bounds.
+/// focus with an even light and a rise, never with a frame. Play is white
+/// already, so it waits a shade down and comes up to full white.
 private struct TVMediaActionSurface: ViewModifier {
     @Environment(\.lineupTVSelectableFocused) private var focused
     let prominent: Bool
     let selected: Bool
 
     func body(content: Content) -> some View {
-        let fill = prominent ? Color.white : Color.black.opacity(focused ? 0.78 : 0.55)
+        let fill = prominent ? Color.white.opacity(focused ? 1 : 0.82) : Color.black.opacity(focused ? 0.78 : 0.55)
         let glyph = prominent ? Color.black : selected ? LineupStyle.highlight : Color.white
         content
             .foregroundStyle(glyph)
             .background(fill, in: Capsule())
-            .overlay(Capsule().strokeBorder(Color.white.opacity(focused ? 0.64 : 0.20), lineWidth: 1))
-            .lineupFocusLayer(focused, in: Capsule())
+            .overlay(Capsule().strokeBorder(Color.white.opacity(0.20), lineWidth: 1))
+            .lineupFocusLayer(focused && !prominent, in: Capsule())
             .lineupShadow(.lifted, on: focused)
             .animation(.spring(response: 0.22, dampingFraction: 0.8), value: focused)
     }
@@ -1513,7 +1519,7 @@ struct MediaEpisodeCard: View {
                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .stroke(LineupStyle.line, lineWidth: 1))
-                .lineupFocusLayer(episodeArtworkIsFocused, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .lineupFocusLayer(episodeArtworkIsFocused, in: RoundedRectangle(cornerRadius: 12, style: .continuous), over: .artwork)
                 .overlay(alignment: .topLeading) {
                     if playback?.watched == true {
                         Image(systemName: "checkmark").font(.system(size: 12, weight: .bold, design: .rounded))

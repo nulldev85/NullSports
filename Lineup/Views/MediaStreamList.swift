@@ -305,11 +305,10 @@ struct MediaStreamBoard: View {
                         .font(.system(size: 24, weight: .semibold, design: .rounded))
                         .foregroundStyle(.white.opacity(isFocused ? 1 : 0.9))
                         .frame(width: 56, height: 56)
-                        .background(Color.white.opacity(isFocused ? 0.24 : 0.12), in: Circle())
-                        .overlay(Circle().strokeBorder(Color.white.opacity(isFocused ? 0.92 : 0.22),
-                                                       lineWidth: isFocused ? 2.5 : 1))
+                        .background(Color.white.opacity(isFocused ? 0.32 : 0.12), in: Circle())
+                        .overlay(Circle().strokeBorder(Color.white.opacity(0.22), lineWidth: 1))
                         .scaleEffect(isFocused ? LineupStyle.controlLift : 1)
-                        .shadow(color: isFocused ? Color.white.opacity(0.22) : .clear, radius: isFocused ? 12 : 0)
+                        .lineupShadow(.lifted, on: isFocused)
                         .animation(.spring(response: 0.22, dampingFraction: 0.8), value: isFocused)
                 }
                 .lineupFlatButton()
@@ -411,43 +410,11 @@ struct MediaStreamBoard: View {
         let label = MediaStreamRow(source: source, tint: ambientTint)
         #if os(tvOS)
         let isFocused = focus == .source(source.id)
-        let focusShape = RoundedRectangle(cornerRadius: Style.rowRadius, style: .continuous)
         Button { choose(source) } label: {
             label
                 .environment(\.lineupTVSelectableFocused, isFocused)
                 .environment(\.lineupLiftedByParent, true)
-                .overlay {
-                    if isFocused {
-                        ZStack {
-                            focusShape.fill(
-                                LinearGradient(
-                                    stops: [
-                                        .init(color: Color.white.opacity(0.14), location: 0),
-                                        .init(color: Color.white.opacity(0.04), location: 0.45),
-                                        .init(color: .clear, location: 1)
-                                    ],
-                                    startPoint: .top,
-                                    endPoint: .bottom
-                                )
-                            )
-                            focusShape.strokeBorder(
-                                LinearGradient(
-                                    colors: [
-                                        Color.white.opacity(0.95),
-                                        Color.white.opacity(0.72),
-                                        Color.white.opacity(0.44)
-                                    ],
-                                    startPoint: .top,
-                                    endPoint: .bottom
-                                ),
-                                lineWidth: 3
-                            )
-                        }
-                        .allowsHitTesting(false)
-                    }
-                }
                 .scaleEffect(isFocused ? LineupStyle.cardLift : 1)
-                .shadow(color: isFocused ? Color.white.opacity(0.20) : .clear, radius: isFocused ? 12 : 0)
                 .lineupShadow(.lifted, on: isFocused)
                 .animation(.spring(response: 0.24, dampingFraction: 0.8), value: isFocused)
         }
@@ -725,12 +692,12 @@ struct MediaStreamTab: View {
         )
         .overlay(
             Capsule().strokeBorder(
-                active ? LineupStyle.highlight.opacity(0.85) : Color.white.opacity(focused ? 0.45 : 0.16),
+                active ? LineupStyle.highlight.opacity(0.85) : Color.white.opacity(0.16),
                 lineWidth: active ? 2 : 1.5
             )
         )
         .opacity(quiet && !active ? 0.55 : 1)
-        .lineupFocusLayer(focused && !active, in: Capsule(), lifts: false)
+        .lineupFocusLayer(focused, in: Capsule(), lifts: false)
         .scaleEffect(focused ? LineupStyle.controlLift : 1)
         .animation(.spring(response: 0.22, dampingFraction: 0.8), value: focused)
     }
@@ -775,6 +742,12 @@ struct MediaStreamRow: View {
     #else
     private let badgesAbove = false
     #endif
+    #if os(tvOS)
+    /// The row's quieter words come up with it, to read on the lit row.
+    @Environment(\.lineupTVSelectableFocused) private var focused
+    #else
+    private let focused = false
+    #endif
 
     private typealias Style = MediaStreamStyle
 
@@ -798,6 +771,7 @@ struct MediaStreamRow: View {
         .padding(.horizontal, Style.rowInsetH).padding(.vertical, Style.rowInsetV)
         .frame(maxWidth: .infinity, alignment: .leading)
         #if os(tvOS)
+        .lineupSelectableLight(in: RoundedRectangle(cornerRadius: Style.rowRadius, style: .continuous), over: .behind)
         .background {
             ZStack {
                 Color.black.opacity(0.58)
@@ -859,7 +833,7 @@ struct MediaStreamRow: View {
                     .fixedSize(horizontal: false, vertical: true)
                 Text(source.releaseName)
                     .font(.inter(Style.releaseSize))
-                    .foregroundStyle(LineupPresentationStyle.text.opacity(0.55))
+                    .foregroundStyle(LineupPresentationStyle.text.opacity(focused ? 0.8 : 0.55))
                     .lineLimit(1).truncationMode(.middle)
                 #if !os(tvOS)
                 // A phone is too narrow for a column of sizes beside the
@@ -969,7 +943,7 @@ struct MediaStreamRow: View {
                     Text(size).font(.interDigits(Style.sizeSize, .semibold))
                 }
                 if let rate {
-                    Text(rate).font(.interDigits(Style.rateSize)).opacity(0.55)
+                    Text(rate).font(.interDigits(Style.rateSize)).opacity(focused ? 0.8 : 0.55)
                 }
             }
             .lineLimit(1)

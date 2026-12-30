@@ -88,18 +88,19 @@ private struct TVServerLibraryChipFace: View {
         .padding(.horizontal, 26).frame(height: 60)
         .background(
             chosen
-                ? LineupStyle.highlight.opacity(focused ? 0.30 : 0.18)
-                : (focused ? Color.white.opacity(0.14) : Color.black.opacity(0.36)),
+                ? LineupStyle.highlight.opacity(0.18)
+                : Color.black.opacity(0.36),
             in: Capsule()
         )
         .overlay(
             Capsule().strokeBorder(
                 chosen
-                    ? LineupStyle.highlight.opacity(focused ? 0.92 : 0.58)
-                    : Color.white.opacity(focused ? 0.55 : 0.14),
-                lineWidth: (focused || chosen) ? 1.5 : 1
+                    ? LineupStyle.highlight.opacity(0.58)
+                    : Color.white.opacity(0.14),
+                lineWidth: chosen ? 1.5 : 1
             )
         )
+        .lineupFocusLight(focused, in: Capsule())
         .animation(.easeOut(duration: 0.12), value: focused)
     }
 }

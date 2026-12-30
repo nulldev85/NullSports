@@ -154,7 +154,7 @@ struct TVAccentPicker: View {
 
     private func swatch(_ hex: String, name: String) -> some View {
         let color = LineupAccent.accent(forHex: hex)
-        return TVSelectable(scale: 1.08, fillRadius: 18, action: { choose(hex) }) {
+        return TVSelectable(scale: 1.08, drawsFocusChrome: false, action: { choose(hex) }) {
             VStack(spacing: 10) {
                 Circle().fill(color.color).frame(width: 54, height: 54)
                     .padding(6)
@@ -168,6 +168,8 @@ struct TVAccentPicker: View {
                     .foregroundStyle(LineupPresentationStyle.secondary)
             }
             .frame(maxWidth: .infinity).padding(.vertical, 8)
+            // Behind it, so the colour being chosen is the colour shown.
+            .lineupSelectableLight(in: RoundedRectangle(cornerRadius: 18, style: .continuous), over: .behind)
         }
         .accessibilityLabel(name)
         .accessibilityAddTraits(draft == hex ? [.isButton, .isSelected] : .isButton)

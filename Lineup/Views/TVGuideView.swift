@@ -1335,8 +1335,8 @@ private struct TVGuideQuickCardFace: View {
                 )
             }
         }
-        .overlay(shape.strokeBorder(focused ? Color.white.opacity(0.65) : Color.white.opacity(0.09),
-                                    lineWidth: focused ? 2 : 1))
+        .overlay(shape.strokeBorder(Color.white.opacity(0.09), lineWidth: 1))
+        .lineupFocusLight(focused, in: shape)
         .animation(.easeOut(duration: 0.14), value: focused)
     }
 }
@@ -1376,8 +1376,8 @@ private struct TVGuideCategoryRow: View {
         .padding(.horizontal, 22)
         .frame(height: 82)
         .background(focused ? GuidePalette.raised : GuidePalette.surface, in: shape)
-        .overlay(shape.strokeBorder(focused ? Color.white.opacity(0.55) : Color.white.opacity(0.06),
-                                    lineWidth: focused ? 2 : 1))
+        .overlay(shape.strokeBorder(Color.white.opacity(0.06), lineWidth: 1))
+        .lineupFocusLight(focused, in: shape)
         .animation(.easeOut(duration: 0.14), value: focused)
     }
 }
@@ -1579,8 +1579,8 @@ private struct TVManageCategoryRow: View {
         .padding(.horizontal, 22)
         .frame(height: 80)
         .background(focused ? GuidePalette.raised : GuidePalette.surface.opacity(isShown ? 1 : 0.65), in: shape)
-        .overlay(shape.strokeBorder(focused ? Color.white.opacity(0.62) : Color.white.opacity(0.06),
-                                    lineWidth: focused ? 2 : 1))
+        .overlay(shape.strokeBorder(Color.white.opacity(0.06), lineWidth: 1))
+        .lineupFocusLight(focused, in: shape)
         .animation(.easeOut(duration: 0.14), value: focused)
     }
 }
@@ -1943,11 +1943,6 @@ struct GuideSidebarButton: View {
                 shape.fill(GuidePalette.surface)
             }
         }
-        .overlay {
-            if isFocused {
-                shape.strokeBorder(Color.white.opacity(0.95), lineWidth: 2)
-            }
-        }
         .overlay(alignment: .leading) {
             if selected {
                 Capsule().fill(GuidePalette.text).frame(width: 3, height: 22)
@@ -2209,7 +2204,7 @@ private struct GuideEmptyMessage: View {
             .foregroundStyle(isFocused ? GuidePalette.text : GuidePalette.secondary)
             .padding(.horizontal, 20).padding(.vertical, 12)
             .background { if isFocused { shape.fill(GuidePalette.raised) } }
-            .overlay { if isFocused { shape.strokeBorder(Color.white.opacity(0.65), lineWidth: 2) } }
+            .lineupFocusLight(isFocused, in: shape)
             // Reached from anywhere above it: the whole width of the guide,
             // as a row of channels is.
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -2760,7 +2755,7 @@ private func guideProgramWidth(_ program: CurrentProgram, anchor: Date, layout: 
 /// each has to say whether it is the one in focus. What it shows is a view
 /// of its own (`GuideProgramFace`) that only its programme and the time
 /// change, so a move costs each cell a comparison and the two that changed
-/// a border, not thirty titles and time ranges set again.
+/// a light, not thirty titles and time ranges set again.
 private struct GuideProgramCell: View {
     let program: CurrentProgram?
     let empty: String
@@ -2789,9 +2784,16 @@ private struct GuideProgramCell: View {
         GuideProgramFace(program: program, empty: empty, subtitle: subtitle, logoURL: logoURL, quality: quality, now: now, anchor: anchor,
                          showsTime: showsTime)
             .equatable()
+        // Cells sit edge to edge, so the one in focus can't rise. It lights up
+        // further than a row does, past the wash of a programme's elapsed
+        // time, with a hairline to say where it ends.
         .overlay {
             if isFocused {
-                shape.strokeBorder(Color.white, lineWidth: 3)
+                ZStack {
+                    shape.fill(LineupStyle.focusLightFlush)
+                    shape.strokeBorder(LineupStyle.focusHairline, lineWidth: LineupStyle.focusHairlineWidth)
+                }
+                .allowsHitTesting(false)
             }
         }
         .zIndex(isFocused ? 2 : 0)

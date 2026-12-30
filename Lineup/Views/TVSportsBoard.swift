@@ -931,7 +931,7 @@ struct TVSportsBoardScreen: View {
                     break
                 }
             }
-            .scaleEffect(focused ? 1.04 : 1.0)
+            .scaleEffect(focused ? LineupStyle.cardLift : 1.0)
             .zIndex(focused ? 10 : 0)
             .animation(.spring(response: 0.22, dampingFraction: 0.82), value: focused)
             .modifier(LiveGameMenu(game: game, isPrimary: isPrimary,
@@ -1121,15 +1121,11 @@ private struct TVDaySelectorPill: View {
         .background(
             selected
                 ? Self.activeRed
-                : (focused ? Color.white.opacity(0.26) : Color.white.opacity(0.14)),
+                : Color.white.opacity(0.14),
             in: Capsule()
         )
-        .overlay(
-            Capsule().strokeBorder(
-                focused ? Color.white.opacity(0.92) : Color.white.opacity(selected ? 0.25 : 0.14),
-                lineWidth: focused ? 2.2 : 1
-            )
-        )
+        .overlay(Capsule().strokeBorder(Color.white.opacity(selected ? 0.25 : 0.14), lineWidth: 1))
+        .lineupFocusLight(focused, in: Capsule())
         .scaleEffect(focused ? 1.06 : 1.0)
         .shadow(color: focused ? Color.black.opacity(0.35) : .clear, radius: 10, y: 4)
         .animation(.spring(response: 0.20, dampingFraction: 0.84), value: focused)
@@ -1159,15 +1155,11 @@ private struct TVOtherLeaguePill: View {
         .background(
             selected
                 ? Self.activeRed
-                : (focused ? Color.white.opacity(0.24) : Color.white.opacity(0.14)),
+                : Color.white.opacity(0.14),
             in: Capsule()
         )
-        .overlay(
-            Capsule().strokeBorder(
-                focused ? Color.white.opacity(0.92) : Color.white.opacity(0.16),
-                lineWidth: focused ? 2.2 : 1
-            )
-        )
+        .overlay(Capsule().strokeBorder(Color.white.opacity(0.16), lineWidth: 1))
+        .lineupFocusLight(focused, in: Capsule())
         .scaleEffect(focused ? 1.05 : 1.0)
         .animation(.spring(response: 0.20, dampingFraction: 0.84), value: focused)
     }
@@ -1313,10 +1305,17 @@ private struct TVSportsShelfCard: View, Equatable {
             .drawingGroup(opaque: true)
             .clipShape(shape)
         }
+        // A game's colours are its artwork, so they brighten a little rather
+        // than wear the full light.
+        .overlay {
+            if focused {
+                shape.fill(Color.white.opacity(0.12))
+            }
+        }
         .overlay(
             shape.strokeBorder(
-                focused ? Color.white.opacity(0.96) : Color.white.opacity(0.18),
-                lineWidth: focused ? 3.2 : 1.0
+                focused ? LineupStyle.focusHairline : Color.white.opacity(0.18),
+                lineWidth: focused ? LineupStyle.focusHairlineWidth : 1.0
             )
         )
         // The card is solid, so its shadow is its shape's. Cast by the shape

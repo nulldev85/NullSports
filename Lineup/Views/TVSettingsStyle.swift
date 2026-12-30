@@ -167,8 +167,8 @@ private struct TVSettingsRowFace: View {
         .padding(.horizontal, 18).padding(.vertical, 14)
         .frame(minHeight: 74)
         .background(focused ? TVSettingsPalette.focus : Color.white.opacity(0.03), in: shape)
-        .overlay(shape.strokeBorder(focused ? Color.white.opacity(0.55) : Color.white.opacity(0.06),
-                                    lineWidth: focused ? 2 : 1))
+        .overlay(shape.strokeBorder(Color.white.opacity(0.06), lineWidth: 1))
+        .lineupFocusLight(focused, in: shape)
         .opacity(enabled ? 1 : 0.36)
         .animation(.easeOut(duration: 0.15), value: focused)
     }

@@ -247,15 +247,13 @@ private struct TVTabStrip: View {
                     .padding(.horizontal, 26).padding(.vertical, 13)
                     .background {
                         if focused {
-                            Capsule().fill(Color.white.opacity(0.20))
+                            Capsule().fill(Color.white.opacity(0.24))
                         } else if chosen {
                             Capsule().fill(Color.white.opacity(0.11))
                         }
                     }
                     .overlay {
-                        if focused {
-                            Capsule().strokeBorder(Color.white.opacity(0.50), lineWidth: 1.5)
-                        } else if chosen {
+                        if chosen && !focused {
                             Capsule().strokeBorder(Color.white.opacity(0.14), lineWidth: 1)
                         }
                     }
