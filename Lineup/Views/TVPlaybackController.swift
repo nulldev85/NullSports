@@ -446,10 +446,20 @@ struct PlaybackClockReader<Content: View>: View {
         }
     }
 
+    /// Lets the stream go, and writes down what the engine had to say of it.
+    private func closeStream() {
+        backend.stop()
+        noteSound()
+    }
+
+    private func noteSound() {
+        for note in backend.takeSoundNotes() { log(note) }
+    }
+
     private func openCurrent() {
         liveQualityReporter.reset()
         chapters = []
-        if backend.isOpen { backend.stop() }
+        if backend.isOpen { closeStream() }
         mediaInfo = PlaybackMediaInfo()
         ambientGeneration = UUID()
         ambientPictureSize = .zero
@@ -717,7 +727,7 @@ struct PlaybackClockReader<Content: View>: View {
         restoreTrackChoices()
         holdScreenAwake()
         noteCondition()
-        for note in backend.takeSoundNotes() { log(note) }
+        noteSound()
         guard !pausedByUser, error == nil, !urls.isEmpty else { return }
         let now = uptime()
         guard UIApplication.shared.applicationState == .active else {
@@ -850,7 +860,7 @@ struct PlaybackClockReader<Content: View>: View {
             openCurrent()
             return
         }
-        backend.stop()
+        closeStream()
         // A recorded title goes back to where it was, not to its beginning:
         // reconnecting a film used to start it over.
         if !isLive, reopenPosition == nil, elapsed > 0 {
@@ -913,7 +923,7 @@ struct PlaybackClockReader<Content: View>: View {
     private func fallbackFromMPVToVLC(_ reason: String) {
         guard engineKind == .mpv, !urls.isEmpty else { return }
         log(reason + ". Switching to VLC")
-        backend.stop()
+        closeStream()
         backend = backendFactory(.vlc)
         engineKind = backend.kind
         mountBackend()
@@ -933,7 +943,7 @@ struct PlaybackClockReader<Content: View>: View {
     func switchEngine(to target: TVPlaybackEngine) {
         guard target != engineKind, !urls.isEmpty else { return }
         log("Switched playback engine to \(target.title) via iPhone remote")
-        backend.stop()
+        closeStream()
         backend = backendFactory(target)
         engineKind = backend.kind
         mountBackend()
@@ -1595,7 +1605,7 @@ struct PlaybackClockReader<Content: View>: View {
         if backend.isOpen {
             Self.lastStreamClosed = (uptime(), ObjectIdentifier(self))
         }
-        backend.stop()
+        closeStream()
         if !restarting {
             skipTask?.cancel()
             skipTarget = nil

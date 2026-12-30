@@ -1,47 +1,6 @@
 import SwiftUI
 
-// MARK: - Shared Team Logo Cluster & Floating Search Bar
-
-/// Crisp overlapping horizontal row of selected team logos, displayed right before
-/// the disclosure chevron on "Your teams" and "No spoilers by team".
-struct MobileFollowedTeamLogoCluster: View {
-    let teams: [FollowedTeam]
-    var maxVisible: Int = 8
-    var badgeSize: CGFloat = 24
-
-    var body: some View {
-        let visible = Array(teams.prefix(maxVisible))
-        let overflow = max(0, teams.count - visible.count)
-        HStack(spacing: 4) {
-            HStack(spacing: -5) {
-                ForEach(Array(visible.enumerated()), id: \.element.id) { index, team in
-                    teamLogo(team)
-                        .frame(width: badgeSize, height: badgeSize)
-                        .zIndex(Double(visible.count - index))
-                }
-            }
-            if overflow > 0 {
-                Text("+\(overflow)")
-                    .font(.interDigits(11, .bold))
-                    .foregroundStyle(Color.white.opacity(0.68))
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(Color.white.opacity(0.08), in: Capsule())
-            }
-        }
-        .accessibilityHidden(true)
-    }
-
-    @ViewBuilder
-    private func teamLogo(_ team: FollowedTeam) -> some View {
-        if let league = SportsLeague(rawValue: team.league.lowercased()),
-           league.isRacing || team.abbreviation == "TOUR" {
-            SportsMark(league: league, size: badgeSize)
-        } else {
-            TeamBadge(url: team.logo, fallback: team.abbreviation, size: badgeSize, tight: true)
-        }
-    }
-}
+// MARK: - Floating Search Bar
 
 /// Floating pill search bar pinned at the bottom of Sports picker screens,
 /// styled with Lineup's translucent card surface and hairline border.
@@ -223,7 +182,7 @@ struct MobileSportsSettingsPage: View {
                     if library.followedTeams.isEmpty {
                         valuePill("None")
                     } else {
-                        MobileFollowedTeamLogoCluster(teams: library.followedTeams.teams)
+                        FollowedTeamLogoCluster(teams: library.followedTeams.teams)
                     }
                 }
             }
@@ -304,7 +263,7 @@ struct MobileSportsSettingsPage: View {
                         tint: Color(red: 0.22, green: 0.78, blue: 0.68),
                         showsChevron: true) {
                     if !spoilerTeams.isEmpty {
-                        MobileFollowedTeamLogoCluster(teams: spoilerTeams, maxVisible: 4, badgeSize: 22)
+                        FollowedTeamLogoCluster(teams: spoilerTeams, maxVisible: 4, badgeSize: 22)
                     } else {
                         valuePill(count.formatted())
                     }

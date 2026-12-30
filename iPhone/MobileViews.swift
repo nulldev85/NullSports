@@ -1315,7 +1315,7 @@ struct MobileAccountView: View {
             NavigationLink(value: SettingsPage.playback) {
                 cardRow(title: "Playback", symbol: "play.rectangle.fill",
                         tint: LineupStyle.highlight, showsChevron: true) {
-                    PlaybackEngineText((MobilePlaybackPreference(rawValue: playbackEngine) ?? .aether).title, size: 12.5)
+                    PlaybackEngineText(engineLabel, size: 12.5)
                         .font(.inter(12.5, .semibold))
                         .foregroundStyle(Color.white.opacity(0.62))
                         .lineLimit(1)
@@ -1536,6 +1536,12 @@ struct MobileAccountView: View {
             .disabled(media.removableShelves.isEmpty && !media.showsCollectionsRow)
             .opacity(media.removableShelves.isEmpty && !media.showsCollectionsRow ? 0.42 : 1)
         }
+    }
+
+    /// AetherEngine is updated often enough that its version is worth seeing.
+    private var engineLabel: String {
+        let engine = MobilePlaybackPreference(rawValue: playbackEngine) ?? .aether
+        return engine == .aether ? "\(engine.title) \(engine.version)" : engine.title
     }
 
     private var appearanceSection: some View {

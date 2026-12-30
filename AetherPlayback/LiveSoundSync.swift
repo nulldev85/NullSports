@@ -29,6 +29,11 @@ struct LiveSoundSync {
     private var realignments: [TimeInterval] = []
     /// Seconds the sound is ahead of the picture on screen.
     private(set) var lead = 0.0
+    /// For the log: how long there was sound to compare, and the most it was
+    /// ever ahead, over everything played since the channel was chosen.
+    private(set) var checked: TimeInterval = 0
+    private(set) var mostLead = 0.0
+    private var lastLook: TimeInterval?
 
     /// A stretch of the channel's sound, in the order it plays. It arrives
     /// some seconds before it is played. `broken` is one that doesn't follow
@@ -51,10 +56,14 @@ struct LiveSoundSync {
     mutating func advance(to playhead: Double, now: TimeInterval) {
         guard playhead.isFinite else { return }
         self.playhead = playhead
+        // Past the last sound read, there is nothing to say about it.
+        if let heardTo, playhead <= heardTo + 1, let lastLook { checked += min(max(0, now - lastLook), 2) }
+        lastLook = now
         while let step = steps.first {
             if let amount = step.amount {
                 guard playhead >= step.at else { break }
                 lead += amount
+                mostLead = max(mostLead, lead)
                 lastHoleAt = now
             } else {
                 // The clock may have gone back, so being past the place is not
@@ -103,9 +112,22 @@ struct LiveSoundSync {
     /// The channel was opened again, which starts everything over but how
     /// often its sound has been put right.
     mutating func reopened() {
-        let kept = realignments
+        let kept = (realignments, checked, mostLead)
         self = LiveSoundSync()
-        realignments = kept
+        (realignments, checked, mostLead) = kept
+    }
+
+    /// What to say of the sound when the channel is left. Nil for one only
+    /// passed through.
+    func summary(watchedFor watched: TimeInterval) -> String? {
+        guard watched >= 15 else { return nil }
+        guard checked >= 5 else { return "The sound couldn't be checked on this channel" }
+        let seconds = Int(checked)
+        let time = seconds >= 3_600
+            ? String(format: "%d:%02d:%02d", seconds / 3_600, seconds / 60 % 60, seconds % 60)
+            : String(format: "%d:%02d", seconds / 60, seconds % 60)
+        return "Sound checked for " + time + (mostLead >= Self.smallestHole
+            ? String(format: ", never more than %.2f s off", mostLead) : ", in step the whole time")
     }
 }
 

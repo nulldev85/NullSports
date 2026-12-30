@@ -1241,6 +1241,10 @@ final class MobilePlaybackController: ObservableObject {
         }
     }
 
+    private func noteSound() {
+        for note in aetherSession?.takeSoundNotes() ?? [] { diag.record(note) }
+    }
+
     private func checkAetherPlayback() {
         guard engine == .aether, let session = aetherSession, retryAt == nil, error == nil else { return }
         if !inBackground { session.restoreForegroundVideo() }
@@ -1248,7 +1252,7 @@ final class MobilePlaybackController: ObservableObject {
             applyQualityCeiling(to: item)
         }
         session.refreshPictureInPicture()
-        for note in session.takeSoundNotes() { diag.record(note) }
+        noteSound()
         let possible = session.pictureInPicturePossible
         if pictureInPicturePossible != possible { pictureInPicturePossible = possible }
         refreshIsPlaying()
@@ -1478,6 +1482,7 @@ final class MobilePlaybackController: ObservableObject {
         presentation.beganRecovery()
         let neverPlayed = !health.hasShownPicture
         aetherSession?.stop()
+        noteSound()
         mpvSession?.stop()
         isPlaying = false
         // A title goes back to where it was, not to its beginning:
@@ -2346,6 +2351,7 @@ final class MobilePlaybackController: ObservableObject {
         retryAt = nil
         pausedByUser = false
         aetherSession?.stop()
+        noteSound()
         mpvSession?.stop()
         pictureInPictureActive = false
         pictureInPicturePossible = false

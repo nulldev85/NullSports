@@ -37,7 +37,7 @@ struct AccountView: View {
     @AppStorage(SportsShelfOrder.storageKey) private var sportsShelfOrder = ""
     @AppStorage(LineupFontChoice.storageKey) private var fontChoiceRaw = LineupFontChoice.sfRounded.rawValue
     @AppStorage(CollegeFootballRankings.Poll.storageKey) private var collegePoll = CollegeFootballRankings.Poll.ap.rawValue
-    @State private var choosingAccent = false
+    @State private var choosingTheme = false
     @State private var choosingEngineFor: TVPlaybackPlace?
     @State private var choosingExternalPlayer = false
     @AppStorage(LineupExternalPlayer.storageKey) private var externalPlayerRaw = LineupExternalPlayer.builtIn.rawValue
@@ -47,13 +47,14 @@ struct AccountView: View {
     @State private var reorderingShelves = false
     @State private var clearingHistory = false
     @State private var settingUpFromPhone = false
-    @State private var pendingAccent: String?
+    @State private var pendingTheme: TVThemeView.Choice?
     @AppStorage(TVPlaybackEngine.storageKey) private var playbackEngine = TVPlaybackEngine.vlc.rawValue
     @AppStorage(TVPlaybackPlace.sports.storageKey) private var sportsEngine = ""
     @AppStorage(TVPlaybackPlace.guide.storageKey) private var guideEngine = ""
     @AppStorage(TVPlaybackPlace.library.storageKey) private var libraryEngine = ""
     @AppStorage(TVPlaybackPlace.search.storageKey) private var searchEngine = ""
     @AppStorage(LineupAccent.storageKey) private var accentHex = LineupAccent.red.hex
+    @AppStorage(LineupBackgroundTheme.storageKey) private var backgroundThemeRaw = LineupBackgroundTheme.dynamic.rawValue
     @AppStorage(AppSearchGenre.visibilityKey) private var showsSearchGenres = true
 
     init(selectedTab: Binding<Int>, initialCategory: TVSettingsCategory = .sources) {
@@ -155,13 +156,13 @@ struct AccountView: View {
                     }
                 }
             }
-            .lineupFullScreenCover(isPresented: $choosingAccent, onDismiss: {
-                if let hex = pendingAccent {
-                    pendingAccent = nil
-                    choose(hex)
+            .lineupFullScreenCover(isPresented: $choosingTheme, onDismiss: {
+                if let theme = pendingTheme {
+                    pendingTheme = nil
+                    choose(theme)
                 }
             }) {
-                TVAccentPicker(hex: accentHex) { pendingAccent = $0 }
+                TVThemeView(.init(hex: accentHex, background: backgroundTheme)) { pendingTheme = $0 }
             }
         }
     }
@@ -500,7 +501,7 @@ struct AccountView: View {
             TVSettingsSection("Playback Engines")
             ForEach(TVPlaybackPlace.allCases) { place in
                 TVSettingsAction(symbol: place.symbol, title: place.title, detail: place.detail,
-                                 value: engine(for: place).title) { choosingEngineFor = place }
+                                 value: engineLabel(for: place)) { choosingEngineFor = place }
                     .accessibilityIdentifier("settings.engine.\(place.rawValue)")
             }
         }
@@ -579,7 +580,8 @@ struct AccountView: View {
             TVSettingsSection("Your Teams")
             TVSettingsAction(symbol: "star", title: "Follow Your Teams",
                              detail: "Follow teams in NFL, NBA, NHL, MLB and college football.",
-                             value: "\(library.followedTeams.count) following") { managingTeams = true }
+                             value: "\(library.followedTeams.count) following",
+                             teams: library.followedTeams.teams) { managingTeams = true }
             if library.activeProfile != nil {
                 TVSettingsAction(symbol: "star.square.on.square", title: "Preferred Channels",
                                  detail: "Manage the channels saved for your teams. Hold Select on a game to save a different channel.",
@@ -604,11 +606,13 @@ struct AccountView: View {
 
     private var appearanceRows: some View {
         let chosen = LineupAccent.accent(forHex: accentHex)
+        let chosenName = chosen.isPreset ? chosen.name : "#\(chosen.hex)"
         return Group {
-            TVSettingsSection("Color")
-            TVSettingsAction(symbol: "paintpalette", title: "Accent Color",
-                             detail: "Choose from presets, custom colors and My Colors.",
-                             value: chosen.isPreset ? chosen.name : "#\(chosen.hex)") { choosingAccent = true }
+            TVSettingsSection("Theme")
+            TVSettingsAction(symbol: "paintpalette", title: "Theme",
+                             detail: "Choose a color, and Black, that color or Dynamic behind every tab.",
+                             value: backgroundTheme == .tinted ? chosenName : "\(chosenName) · \(backgroundTheme.label(for: chosen))",
+                             swatch: chosen.color) { choosingTheme = true }
             TVSettingsLink(symbol: "textformat", title: "Font",
                            detail: "Choose between SF Pro Rounded, SF Pro, IBM Plex Sans + Mono, and IBM Plex Mono.",
                            value: (LineupFontChoice(rawValue: fontChoiceRaw) ?? .sfRounded).title) {
@@ -657,6 +661,7 @@ struct AccountView: View {
             TVSettingsSection("Lineup")
             TVSettingsInfo(symbol: "app", title: "Version", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "—")
             TVSettingsInfo(symbol: "number", title: "Build", value: Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "—")
+            TVSettingsInfo(symbol: "play.rectangle", title: "AetherEngine", value: PlaybackEngineVersions.aether)
             TVSettingsLink(symbol: "doc.text", title: "Playback Acknowledgements",
                            detail: "AetherEngine, MPVKit and decoder licenses.") { TVPlaybackLicensesView() }
         }
@@ -680,6 +685,12 @@ struct AccountView: View {
         return TVPlaybackEngine(rawValue: own) ?? TVPlaybackEngine(rawValue: playbackEngine) ?? .vlc
     }
 
+    /// AetherEngine is updated often enough that its version is worth seeing.
+    private func engineLabel(for place: TVPlaybackPlace) -> String {
+        let engine = self.engine(for: place)
+        return engine == .aether ? "\(engine.title) \(engine.version)" : engine.title
+    }
+
     private func setEngine(_ engine: TVPlaybackEngine, for place: TVPlaybackPlace) {
         switch place {
         case .sports: sportsEngine = engine.rawValue
@@ -689,9 +700,12 @@ struct AccountView: View {
         }
     }
 
-    private func choose(_ hex: String) {
-        guard hex != accentHex else { return }
-        accentHex = hex
+    private var backgroundTheme: LineupBackgroundTheme { LineupBackgroundTheme(rawValue: backgroundThemeRaw) ?? .dynamic }
+
+    private func choose(_ theme: TVThemeView.Choice) {
+        guard theme != .init(hex: accentHex, background: backgroundTheme) else { return }
+        accentHex = theme.hex
+        backgroundThemeRaw = theme.background.rawValue
         CloudSettingsSync.shared.localSettingsChanged()
     }
 }

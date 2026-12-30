@@ -1035,8 +1035,11 @@ struct TVSportsDynamicBackdrop: View {
         let home = game.flatMap { MobileTeamColor.readable($0.homeColor) ?? LineupStyle.leagueColor($0.league) }
             ?? Color(red: 0.04, green: 0.06, blue: 0.14)
 
+        // Dynamic takes the teams' colours; Black and a theme's own don't.
+        let followsGame = LineupBackgroundTheme.current == .dynamic
+
         ZStack {
-            SportsCardWash(away: away, home: home)
+            if followsGame { SportsCardWash(away: away, home: home) } else { LineupStyle.background }
 
             // Soft radial glow behind the focused matchup hero
             RadialGradient(
@@ -1073,17 +1076,19 @@ struct TVSportsDynamicBackdrop: View {
                     .allowsHitTesting(false)
             }
 
-            // Gentle bottom & top readability scrim
-            LinearGradient(
-                colors: [
-                    Color.black.opacity(0.32),
-                    Color.black.opacity(0.12),
-                    Color.black.opacity(0.28),
-                    Color.black.opacity(0.52)
-                ],
-                startPoint: .top,
-                endPoint: .bottom
-            )
+            // Gentle bottom & top readability scrim, for the teams' colours
+            if followsGame {
+                LinearGradient(
+                    colors: [
+                        Color.black.opacity(0.32),
+                        Color.black.opacity(0.12),
+                        Color.black.opacity(0.28),
+                        Color.black.opacity(0.52)
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            }
         }
         .animation(active ? .easeInOut(duration: 0.42) : nil, value: game?.id)
     }

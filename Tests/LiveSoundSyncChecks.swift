@@ -79,8 +79,28 @@ enum LiveSoundSyncChecks {
         sync.reopened()
         precondition(sync.lead == 0 && sync.realignmentDue(now: 60) == nil, "Opening again starts over")
 
+        summaries()
         breaks()
         print("Live sound sync checks passed")
+    }
+
+    static func summaries() {
+        var sync = LiveSoundSync()
+        _ = play(212, sync: &sync)
+        precondition(sync.summary(watchedFor: 212) == "Sound checked for 3:31, in step the whole time")
+        precondition(sync.summary(watchedFor: 9) == nil, "A channel passed through says nothing")
+        sync = LiveSoundSync()
+        _ = play(4_000, holes: [(100, 0.0213), (900, 0.34)], sync: &sync)
+        sync.reopened()
+        precondition(sync.summary(watchedFor: 4_000) == "Sound checked for 1:06:39, never more than 0.36 s off",
+                     "Kept through a repair and through opening again")
+        sync = LiveSoundSync()
+        for tick in 0..<100 { sync.advance(to: Double(tick), now: Double(tick)) }
+        precondition(sync.summary(watchedFor: 100) == "The sound couldn't be checked on this channel")
+        // Sound that stops being read stops counting as checked.
+        sync.heard(at: 100, seconds: 10, broken: true)
+        for tick in 100..<400 { sync.advance(to: Double(tick), now: Double(tick)) }
+        precondition(sync.checked >= 9 && sync.checked <= 13)
     }
 
     static func breaks() {

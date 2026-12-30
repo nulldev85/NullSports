@@ -468,12 +468,14 @@ enum LineupStyle {
     static var selected: Color { LineupPresentationStyle.row }
     static var focused: Color { LineupPresentationStyle.row }
     #else
-    static var background: Color { palette.background }
-    static var surface: Color { palette.surface }
-    static var raised: Color { palette.raised }
-    static var sidebarRow: Color { palette.sidebar }
-    static var selected: Color { palette.selected }
-    static var focused: Color { palette.focused }
+    /// Set by Black or a theme's colour; Dynamic is the palette's charcoal.
+    private static var grounds: LineupGrounds? { LineupAppearanceCache.shared.grounds }
+    static var background: Color { grounds?.background ?? palette.background }
+    static var surface: Color { grounds?.surface ?? palette.surface }
+    static var raised: Color { grounds?.surface ?? palette.raised }
+    static var sidebarRow: Color { grounds?.sidebar ?? palette.sidebar }
+    static var selected: Color { grounds?.selected ?? palette.selected }
+    static var focused: Color { grounds?.selected ?? palette.focused }
     #endif
     /// The accent the viewer chose, on the phone and the television alike.
     static var highlight: Color {

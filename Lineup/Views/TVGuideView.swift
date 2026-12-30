@@ -2914,7 +2914,8 @@ private struct TVGuideDynamicBackdrop: View {
     let fallbackStream: XtreamStream?
 
     var body: some View {
-        if browsing {
+        // Dynamic takes the channel's colour; Black and a theme's own don't.
+        if browsing || LineupBackgroundTheme.current != .dynamic {
             GuidePalette.background
         } else {
             let stream = focus.item?.stream ?? fallbackStream

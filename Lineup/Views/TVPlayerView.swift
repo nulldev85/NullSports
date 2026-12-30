@@ -196,7 +196,7 @@ private struct TVEpisodeTile: View {
                 .overlay(shape.strokeBorder(selected ? Color.white : Color.white.opacity(0.1),
                                             lineWidth: selected ? 4 : 1))
                 .overlay(alignment: .topLeading) { mark.padding(12) }
-                .shadow(color: .black.opacity(selected ? 0.5 : 0), radius: 22, y: 12)
+                .shadow(color: .black.opacity(selected ? 0.5 : 0), radius: selected ? 22 : 0, y: selected ? 12 : 0)
                 VStack(alignment: .leading, spacing: 3) {
                     let facts = [episode.code, episode.runtime].compactMap { $0 }
                     if !facts.isEmpty {
@@ -547,7 +547,9 @@ struct PlayerView: View {
     }
 
     private var showsLiveDrawerButton: Bool {
-        isLive && (!liveDrawerMatches.isEmpty || !library.favoriteStreams.isEmpty || !library.recentStreams.isEmpty)
+        // The matches last: finding them puts every live game to its channel,
+        // and this is asked each time the player is drawn.
+        isLive && (!library.recentStreams.isEmpty || !library.favoriteStreams.isEmpty || !liveDrawerMatches.isEmpty)
     }
 
     private var isCurrentChannelFavorite: Bool {
@@ -719,6 +721,11 @@ struct PlayerView: View {
                     focusedControl: $focusedControl, preferredFocus: preferredFocus,
                     lastChannelName: lastChannel?.name,
                     alert: visibleAlert, onInteraction: keepControlsVisible,
+                    // Moving from one control to the next is using the
+                    // controls. The countdown used to run from when they
+                    // appeared, so they went away under a viewer still
+                    // looking through them.
+                    onFocusMoved: { if controlsVisible { scheduleAutoHide() } },
                     onManualSeek: { recentlySkipped = nil },
                     onLastChannel: { if let lastChannel { tune(lastChannel) } },
                     onWatchAlert: { if let alert = visibleAlert { watch(alert.game) } },
@@ -1112,12 +1119,6 @@ struct PlayerView: View {
                     controlsVisible = true
                 }
             }
-        }
-        // Moving from one control to the next is using the controls. The
-        // countdown used to run from when they appeared, so they went away
-        // under a viewer still looking through them.
-        .onChange(of: focusedControl) { _, control in
-            if control != nil, controlsVisible { scheduleAutoHide() }
         }
         .onChange(of: skipFocused) { _, focused in
             if focused, controlsVisible { scheduleAutoHide() }
@@ -1942,6 +1943,7 @@ private struct TVPlayerChrome: View {
     /// An alert about another game, offered as a button while it is up.
     let alert: GameAlert?
     let onInteraction: () -> Void
+    let onFocusMoved: () -> Void
     let onManualSeek: () -> Void
     let onLastChannel: () -> Void
     let onWatchAlert: () -> Void
@@ -1966,8 +1968,7 @@ private struct TVPlayerChrome: View {
     let episodes: TVEpisodesShown?
     /// Up from the seek bar reaches the Skip or Next Episode offer.
     var onUpToPlaybackOffer: (() -> Void)? = nil
-    @State private var lastToolbarControl: TVPlayerControl?
-
+    @State private var lastToolbarControl = TVLastToolbarControl()
 
     /// Keep the first visible action consistent with the order in the row.
     private var firstAction: TVPlayerControl {
@@ -1975,14 +1976,8 @@ private struct TVPlayerChrome: View {
         return onShowEpisodes == nil ? .goLive : .episodes
     }
 
-    private var isToolbarControl: (TVPlayerControl) -> Bool {
-        { control in
-            switch control {
-            case .scrubber, .episode: return false
-            default: return true
-            }
-        }
-    }
+    /// Down from the timeline goes back to the button the remote was last on.
+    private func controlBelowTimeline() -> TVPlayerControl { lastToolbarControl.control ?? firstAction }
 
     /// The channel's timeline, while the provider records it: the programme
     /// on now, or the one a recording is playing.
@@ -2124,7 +2119,7 @@ private struct TVPlayerChrome: View {
                         if !isLive && controller.duration > 0 {
                             TVSeekBar(controller: controller, clock: controller.clock, preview: seekPreview,
                                       focus: focusedControl,
-                                      firstAction: lastToolbarControl ?? firstAction,
+                                      firstAction: { controlBelowTimeline() },
                                       onInteraction: onInteraction,
                                       onManualSeek: onManualSeek,
                                       chapters: chapters, onUp: onUpToPlaybackOffer)
@@ -2132,7 +2127,7 @@ private struct TVPlayerChrome: View {
                         }
                         if showsTimeline {
                             TVCatchUpBar(controller: controller, clock: controller.clock, focus: focusedControl,
-                                         firstAction: lastToolbarControl ?? firstAction, onInteraction: onInteraction)
+                                         firstAction: { controlBelowTimeline() }, onInteraction: onInteraction)
                                 .focusSection()
                         }
                     }
@@ -2232,11 +2227,54 @@ private struct TVPlayerChrome: View {
         }
         .ignoresSafeArea()
         .defaultFocus(focusedControl, preferredFocus ?? firstAction, priority: .userInitiated)
-        .onChange(of: focusedControl.wrappedValue) { _, next in
-            if let next, isToolbarControl(next) {
-                lastToolbarControl = next
+        .background(TVPlayerFocusWatch(focus: focusedControl, last: lastToolbarControl, onMove: onFocusMoved))
+    }
+}
+
+/// The button the remote was last on. Kept in a box because nothing is drawn
+/// from it: a plain state would draw all the controls again at every step.
+private final class TVLastToolbarControl {
+    var control: TVPlayerControl?
+}
+
+/// Follows the remote through the controls. It is a view of its own, drawing
+/// nothing, so that a step from one button to the next redraws those two and
+/// not the whole player: its title, its logo, its timeline and every button.
+private struct TVPlayerFocusWatch: View {
+    let focus: FocusState<TVPlayerControl?>.Binding
+    let last: TVLastToolbarControl
+    let onMove: () -> Void
+
+    var body: some View {
+        Color.clear
+            .onChange(of: focus.wrappedValue) { _, next in
+                guard let next else { return }
+                switch next {
+                case .scrubber, .episode: break
+                default: last.control = next
+                }
+                onMove()
             }
-        }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
+
+/// The light round the timeline the remote is on. A shadow gave it the same
+/// light, but a shadow is a blur the width of the screen, worked out again
+/// each time the timeline moves -- on every frame while scrubbing.
+private struct TVTimelineGlow: View {
+    let shown: Bool
+
+    var body: some View {
+        LinearGradient(colors: [LineupStyle.highlight.opacity(0), LineupStyle.highlight.opacity(0.26),
+                                LineupStyle.highlight.opacity(0)],
+                       startPoint: .top, endPoint: .bottom)
+            .frame(height: 38)
+            .clipShape(Capsule())
+            .opacity(shown ? 1 : 0)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 }
 
@@ -2250,7 +2288,7 @@ private struct TVCatchUpBar: View {
     @ObservedObject var controller: TVPlaybackController
     @ObservedObject var clock: PlaybackClock
     let focus: FocusState<TVPlayerControl?>.Binding
-    let firstAction: TVPlayerControl
+    let firstAction: () -> TVPlayerControl
     let onInteraction: () -> Void
 
     /// "12 MIN", "1 HR 5 MIN".
@@ -2293,7 +2331,7 @@ private struct TVCatchUpBar: View {
             // in translucent white, with the playback position in the selected accent.
             LineupProgressBar(value: place, reach: reached,
                               height: selected ? 10 : 7, tint: LineupStyle.highlight)
-                .shadow(color: selected ? LineupStyle.highlight.opacity(0.45) : .clear, radius: 10)
+                .background { TVTimelineGlow(shown: selected) }
             HStack {
                 Text(span.start.formatted(date: .omitted, time: .shortened))
                 Spacer(minLength: 0)
@@ -2314,7 +2352,7 @@ private struct TVCatchUpBar: View {
             switch direction {
             case .left: controller.skip(by: -PlaybackSeekPolicy.remoteTapSkip)
             case .right: controller.skip(by: PlaybackSeekPolicy.remoteTapSkip)
-            case .down, .up: focus.wrappedValue = firstAction
+            case .down, .up: focus.wrappedValue = firstAction()
             default: break
             }
             onInteraction()
@@ -2432,7 +2470,7 @@ private struct TVSeekBar: View {
     /// rides over the bar while it scrubs.
     let preview: MobileSeekPreviewStore
     let focus: FocusState<TVPlayerControl?>.Binding
-    let firstAction: TVPlayerControl
+    let firstAction: () -> TVPlayerControl
     let onInteraction: () -> Void
     var onManualSeek: () -> Void = {}
     /// Where Up goes when there is something above the seek bar to go to:
@@ -2468,12 +2506,19 @@ private struct TVSeekBar: View {
                                 Circle()
                                     .strokeBorder(LineupStyle.highlight, lineWidth: selected ? 3.5 : 2)
                             )
-                            .shadow(color: LineupStyle.highlight.opacity(selected ? 0.65 : 0.30), radius: selected ? 10 : 4)
+                            .background {
+                                let glow: CGFloat = selected ? 44 : 22
+                                Circle()
+                                    .fill(RadialGradient(colors: [LineupStyle.highlight.opacity(selected ? 0.7 : 0.35),
+                                                                  LineupStyle.highlight.opacity(0)],
+                                                         center: .center, startRadius: knobSize * 0.4, endRadius: glow / 2))
+                                    .frame(width: glow, height: glow)
+                            }
                             .position(x: x, y: bar.size.height / 2)
                     }
                     .allowsHitTesting(false)
                 }
-                .shadow(color: selected ? LineupStyle.highlight.opacity(0.42) : .clear, radius: 12)
+                .background { TVTimelineGlow(shown: selected) }
                 .overlay(alignment: .topLeading) {
                     if let target {
                         GeometryReader { bar in
@@ -2534,7 +2579,7 @@ private struct TVSeekBar: View {
                 onInteraction()
             case .down, .up:
                 finishScrubbing()
-                focus.wrappedValue = firstAction
+                focus.wrappedValue = firstAction()
                 onInteraction()
             default: break
             }
@@ -2657,9 +2702,8 @@ private struct TVSeekPreviewBubble: View {
             }
             .padding(8)
             .frame(width: Self.size.width, height: Self.size.height)
-            .background(Color.black.opacity(0.82), in: shape)
-            .overlay(shape.strokeBorder(Color.white.opacity(0.14), lineWidth: 1))
-            .lineupShadow(.overlay)
+            .background(Color.black.opacity(0.88), in: shape)
+            .overlay(shape.strokeBorder(Color.white.opacity(0.18), lineWidth: 1))
             .accessibilityHidden(true)
         }
     }
@@ -2711,17 +2755,23 @@ private struct TVPlayerControlGlyph: View {
             .symbolRenderingMode(.hierarchical)
             .foregroundStyle(active ? LineupStyle.highlight : LineupStyle.mediaText)
             .frame(width: 58, height: 56)
-            .lineupLiquidGlass(
-                shape,
-                fallback: active ? LineupStyle.highlight.opacity(0.24) : LineupStyle.surface.opacity(0.9),
-                border: active ? LineupStyle.highlight.opacity(0.75) : LineupStyle.line
-            )
-            .lineupFocusLayer(focused, in: shape, lifts: false)
             // Over a moving picture a small control's ordinary step up can't
             // be seen, so the one the remote is on rises well clear of the
-            // row, brightens, and casts a deep shadow -- still no frame.
-            .brightness(focused ? 0.18 : 0)
-            .lineupShadow(focused ? .lifted : .resting)
+            // row, brightens, and casts a shadow -- still no frame. The
+            // shadow is the button's own shape's and only that one's: every
+            // button used to cast one of all it held, and the one in hand
+            // two more and a filter, worked out again over every frame of
+            // the picture behind them.
+            .background {
+                ZStack {
+                    if focused {
+                        shape.fill(Color.black).shadow(color: .black.opacity(0.6), radius: 14, y: 9)
+                    }
+                    shape.fill(LineupPresentationStyle.card.opacity(0.98))
+                    shape.fill(Color.white.opacity(focused ? 0.38 : 0))
+                }
+            }
+            .overlay(shape.strokeBorder(LineupPresentationStyle.border, lineWidth: 1))
             .scaleEffect(focused ? Self.focusedScale : 1)
             .offset(y: focused ? -6 : 0)
             .overlay(alignment: .top) {

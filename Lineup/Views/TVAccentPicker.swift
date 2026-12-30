@@ -35,7 +35,7 @@ struct TVAccentPicker: View {
             HStack {
                 TVAccentButton("Cancel") { dismiss() }.frame(width: 170)
                 Spacer()
-                Text("Accent Color").font(.inter(36, .bold))
+                Text("Custom Theme").font(.inter(36, .bold))
                 Spacer()
                 TVAccentButton("Done", accent: accent, initialFocus: true) {
                     guard applyHex() else { return }

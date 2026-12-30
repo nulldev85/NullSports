@@ -23,6 +23,9 @@ struct TeamBadge: View {
     /// A rim just wide enough to keep a dark badge off a dark row, where a
     /// visible glow would be the loudest thing on the screen.
     var tight = false
+    /// Keep that rim on the television too, for the few badges of a row that
+    /// stays still. Everywhere else there it costs more than it shows.
+    var rimOnTelevision = false
 
     private var inset: CGFloat { tight ? max(1, size * 0.05) : max(2, size * 0.09) }
     private var rim: CGFloat { tight ? max(0.8, size * 0.035) : max(2, size * 0.1) }
@@ -50,7 +53,7 @@ struct TeamBadge: View {
                 // and an offscreen pass made the moment a card scrolled into
                 // view, two to a game, and a row of cards arriving at once
                 // was enough of them to hold up the frame.
-                art
+                if rimOnTelevision { art.background { halo(art) }.drawingGroup() } else { art }
                 #else
                 art.background { halo(art) }.drawingGroup()
                 #endif

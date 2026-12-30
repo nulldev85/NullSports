@@ -184,6 +184,8 @@ final class LineupAppearanceCache: @unchecked Sendable {
     private var cachedAccent: LineupAccent?
     private var cachedBackground: LineupBackgroundTheme?
     private var cachedFont: LineupFontChoice?
+    /// Outer nil until worked out; inner nil on Dynamic, which has none.
+    private var cachedGrounds: LineupGrounds??
 
     private init() {
         NotificationCenter.default.addObserver(
@@ -200,6 +202,7 @@ final class LineupAppearanceCache: @unchecked Sendable {
         cachedAccent = nil
         cachedBackground = nil
         cachedFont = nil
+        cachedGrounds = nil
         lock.unlock()
     }
 
@@ -228,6 +231,21 @@ final class LineupAppearanceCache: @unchecked Sendable {
             .flatMap(LineupBackgroundTheme.init(rawValue:)) ?? .dynamic
         lock.lock()
         cachedBackground = resolved
+        lock.unlock()
+        return resolved
+    }
+
+    /// Read for every panel of every screen, so it is worked out once.
+    var grounds: LineupGrounds? {
+        lock.lock()
+        if let cached = cachedGrounds {
+            lock.unlock()
+            return cached
+        }
+        lock.unlock()
+        let resolved = LineupGrounds.make(background, accent: accent)
+        lock.lock()
+        cachedGrounds = .some(resolved)
         lock.unlock()
         return resolved
     }
@@ -291,6 +309,38 @@ enum LineupRetiredChristmasTheme {
             }
         }
         for key in [enabledKey, previousAccentKey, previousBackgroundKey, snowfallKey] { defaults.removeObject(forKey: key) }
+    }
+}
+
+/// The television's page and what stands on it, for a background other than
+/// Dynamic. Its panels are opaque, so each is the ground a step lighter: the
+/// charcoal ones would sit on a coloured page as grey patches.
+struct LineupGrounds: Equatable, Sendable {
+    static let charcoal = Color(red: 28 / 255, green: 28 / 255, blue: 30 / 255)
+    let background: Color
+    let sidebar: Color
+    let surface: Color
+    let selected: Color
+
+    /// Nil on Dynamic, which keeps the television's own charcoal.
+    static func make(_ theme: LineupBackgroundTheme, accent: LineupAccent) -> LineupGrounds? {
+        switch theme {
+        case .dynamic: nil
+        case .black: LineupGrounds(.black)
+        case .tinted: LineupGrounds(UIColor(accent.tintedGround))
+        }
+    }
+
+    private init(_ ground: UIColor) {
+        var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0, alpha: CGFloat = 0
+        ground.getRed(&red, green: &green, blue: &blue, alpha: &alpha)
+        func lifted(_ amount: CGFloat) -> Color {
+            Color(red: red + (1 - red) * amount, green: green + (1 - green) * amount, blue: blue + (1 - blue) * amount)
+        }
+        background = lifted(0)
+        sidebar = lifted(0.04)
+        surface = lifted(0.085)
+        selected = lifted(0.15)
     }
 }
 

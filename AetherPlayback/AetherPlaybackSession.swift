@@ -374,6 +374,7 @@ public final class AetherPlaybackSession {
         seekTask?.cancel(); seekTask = nil
         soundTask?.cancel(); soundTask = nil
         soundRepair?.cancel(); soundRepair = nil
+        if let summary = soundWatch?.summary { soundNotes.append(summary) }
         soundWatch = nil
         pendingSeek = nil
         isOpen = false

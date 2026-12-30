@@ -29,6 +29,7 @@ final class LiveSoundMeter: @unchecked Sendable {
     /// The player started the sound over by itself.
     func startedOver() { locked { sync.startedOver() } }
     func soundEnded() { locked { sync.reopened() } }
+    func summary(watchedFor watched: TimeInterval) -> String? { locked { sync.summary(watchedFor: watched) } }
     func reopened() { locked { sync.reopened(); breaks.reopened(now: Self.now) } }
 }
 
@@ -79,6 +80,8 @@ final class AetherSoundWatch {
     private var readAgainAt: TimeInterval = 0
     private weak var item: AVPlayerItem?
     private var saidUncheckable = false
+    private var timedByEngine = false
+    private let startedAt = LiveSoundMeter.now
 
     init(engine: AetherEngine) {
         self.engine = engine
@@ -93,8 +96,10 @@ final class AetherSoundWatch {
     /// Looks at the sound now. `audible` is whether anyone would hear a
     /// repair's worth: until then the lead is only added up.
     func check(audible: Bool) -> Repair? {
+        guard engine.isSessionReady else { return nil }
         // The engine's other routes time each piece of sound themselves.
-        guard engine.isSessionReady, engine.videoRoute == .loopback else { return nil }
+        timedByEngine = engine.videoRoute != .loopback
+        guard !timedByEngine else { return nil }
         if reader == nil, LiveSoundMeter.now >= readAgainAt { read() }
         if let current = engine.currentAVPlayerItem, current !== item {
             if item != nil { meter.startedOver() }
@@ -112,6 +117,15 @@ final class AetherSoundWatch {
         guard !saidUncheckable, engine.liveTelemetry?.audioBridgeBitrateMbps != nil else { return false }
         saidUncheckable = true
         return true
+    }
+
+    /// What to say of the sound as the channel is left, so that a log with no
+    /// repairs in it still shows whether anything was looking.
+    var summary: String? {
+        guard !saidUncheckable else { return nil }
+        let watched = LiveSoundMeter.now - startedAt
+        if timedByEngine { return watched >= 15 ? "AetherEngine timed this channel's sound itself" : nil }
+        return meter.summary(watchedFor: watched)
     }
 
     /// Puts the sound back at the picture. False if the player has no place

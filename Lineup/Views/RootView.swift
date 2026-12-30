@@ -369,6 +369,7 @@ struct MainView: View {
     /// The accent chosen on the phone, which iCloud brings here: the tabs
     /// are drawn again in it when it changes, as the phone's are.
     @AppStorage(LineupAccent.storageKey) private var accent = LineupAccent.red.hex
+    @AppStorage(LineupBackgroundTheme.storageKey) private var backgroundTheme = LineupBackgroundTheme.dynamic.rawValue
     @AppStorage(LineupFontChoice.storageKey) private var fontChoiceRaw = LineupFontChoice.sfRounded.rawValue
 
     private static let tabs = [
@@ -416,7 +417,7 @@ struct MainView: View {
                 sportsUnderTabs: sportsUnderTabs,
                 libraryUnderTabs: libraryUnderTabs,
                 guideUnderTabs: guideUnderTabs,
-                accent: accent,
+                theme: "\(accent)|\(backgroundTheme)",
                 fontChoiceRaw: fontChoiceRaw,
                 activeProfileID: library.activeProfile?.id,
                 selectedTabBinding: $selectedTab
@@ -633,7 +634,7 @@ private struct TVTabPagesHost: View, Equatable {
     let sportsUnderTabs: Bool
     let libraryUnderTabs: Bool
     let guideUnderTabs: Bool
-    let accent: String
+    let theme: String
     let fontChoiceRaw: String
     let activeProfileID: UUID?
     @Binding var selectedTabBinding: Int
@@ -642,7 +643,7 @@ private struct TVTabPagesHost: View, Equatable {
     nonisolated static func == (lhs: TVTabPagesHost, rhs: TVTabPagesHost) -> Bool {
         lhs.selectedTab == rhs.selectedTab && lhs.opened == rhs.opened && lhs.stripHeight == rhs.stripHeight
             && lhs.sportsUnderTabs == rhs.sportsUnderTabs && lhs.libraryUnderTabs == rhs.libraryUnderTabs
-            && lhs.guideUnderTabs == rhs.guideUnderTabs && lhs.accent == rhs.accent
+            && lhs.guideUnderTabs == rhs.guideUnderTabs && lhs.theme == rhs.theme
             && lhs.fontChoiceRaw == rhs.fontChoiceRaw && lhs.activeProfileID == rhs.activeProfileID
     }
 
@@ -668,7 +669,7 @@ private struct TVTabPagesHost: View, Equatable {
         case 0:
             LiveView(isActive: selectedTab == 0)
                 .environment(\.tvPlaybackPlace, .sports)
-                .lineupAccentScope("\(accent)|\(fontChoiceRaw)")
+                .lineupAccentScope("\(theme)|\(fontChoiceRaw)")
                 .padding(.top, sportsUnderTabs ? -stripHeight : 0)
                 .environment(\.tvTabStripInset, sportsUnderTabs ? stripHeight : 0)
                 .tvBackToTabs()
@@ -676,14 +677,14 @@ private struct TVTabPagesHost: View, Equatable {
             GuideView(isActive: selectedTab == 1)
                 .id(activeProfileID)
                 .environment(\.tvPlaybackPlace, .guide)
-                .lineupAccentScope("\(accent)|\(fontChoiceRaw)")
+                .lineupAccentScope("\(theme)|\(fontChoiceRaw)")
                 .padding(.top, guideUnderTabs ? -stripHeight : 0)
                 .environment(\.tvTabStripInset, guideUnderTabs ? stripHeight : 0)
         case 2:
             MediaServersView()
                 .environment(\.tvTabIsActive, selectedTab == 2)
                 .environment(\.tvPlaybackPlace, .library)
-                .lineupAccentScope("\(accent)|\(fontChoiceRaw)")
+                .lineupAccentScope("\(theme)|\(fontChoiceRaw)")
                 // Up under the tab bar while its shelves' artwork fills the
                 // screen, told how far down to start its own content.
                 .padding(.top, libraryUnderTabs ? -stripHeight : 0)
@@ -693,10 +694,10 @@ private struct TVTabPagesHost: View, Equatable {
             // each result saying which of the other tabs it lives in.
             AppSearchView()
                 .environment(\.tvPlaybackPlace, .search)
-                .lineupAccentScope("\(accent)|\(fontChoiceRaw)")
+                .lineupAccentScope("\(theme)|\(fontChoiceRaw)")
         default:
-            // Not rebuilt for a new accent: the accent is chosen here, and
-            // rebuilding would throw the remote off the swatch it is on.
+            // Not rebuilt for a new theme: the theme is chosen here, and
+            // rebuilding would throw the remote off the row it is on.
             AccountView(selectedTab: $selectedTabBinding)
                 .environment(\.tvTabIsActive, selectedTab == 3)
                 .environment(\.tvPlaybackPlace, .library)

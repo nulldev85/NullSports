@@ -155,9 +155,10 @@ struct PlaybackOptionsPanel: View {
         .foregroundStyle(LineupStyle.mediaText)
         #if os(tvOS)
         .background {
+            // No material: what little of it showed through was a blur of the
+            // playing picture, made again for every frame of it.
             ZStack {
-                shape.fill(.ultraThinMaterial)
-                shape.fill(Color(red: 0.055, green: 0.060, blue: 0.078).opacity(0.86))
+                shape.fill(Color(red: 0.055, green: 0.060, blue: 0.078).opacity(0.95))
                 VStack(spacing: 0) {
                     LinearGradient(colors: [Color.white.opacity(0.09), .clear],
                                    startPoint: .top, endPoint: .bottom)
@@ -176,7 +177,7 @@ struct PlaybackOptionsPanel: View {
             .allowsHitTesting(false)
         }
         .clipShape(shape)
-        .lineupShadow(.overlay)
+        .background { shape.fill(Color.black.opacity(0.95)).lineupShadow(.overlay) }
         #else
         .background {
             ZStack {
@@ -957,22 +958,38 @@ struct PlaybackSeekTrack: View {
         LineupProgressBar(value: value, reach: reach, height: height, track: .white.opacity(0.24), tint: tint)
             .overlay {
                 if duration.isFinite, duration > 0, !chapters.isEmpty {
-                    Canvas { context, size in
-                        let half = (height + 12) / 2
-                        var marks = Path()
-                        for chapter in chapters where chapter.start > 0 && chapter.start < duration {
-                            let x = size.width * (chapter.start / duration)
-                            marks.move(to: CGPoint(x: x, y: size.height / 2 - half))
-                            marks.addLine(to: CGPoint(x: x, y: size.height / 2 + half))
-                        }
-                        context.stroke(marks, with: .color(.black.opacity(0.65)), style: StrokeStyle(lineWidth: 5, lineCap: .round))
-                        context.stroke(marks, with: .color(.white.opacity(0.94)), style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
-                    }
-                    .frame(height: height + 16)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
+                    PlaybackChapterMarks(duration: duration, chapters: chapters, height: height).equatable()
                 }
             }
+    }
+}
+
+/// The chapters' places on a seek bar, drawn again only when they change
+/// rather than each time the bar moves.
+private struct PlaybackChapterMarks: View, Equatable {
+    let duration: Double
+    let chapters: [PlaybackChapter]
+    let height: CGFloat
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.duration == rhs.duration && lhs.height == rhs.height && lhs.chapters == rhs.chapters
+    }
+
+    var body: some View {
+        Canvas { context, size in
+            let half = (height + 12) / 2
+            var marks = Path()
+            for chapter in chapters where chapter.start > 0 && chapter.start < duration {
+                let x = size.width * (chapter.start / duration)
+                marks.move(to: CGPoint(x: x, y: size.height / 2 - half))
+                marks.addLine(to: CGPoint(x: x, y: size.height / 2 + half))
+            }
+            context.stroke(marks, with: .color(.black.opacity(0.65)), style: StrokeStyle(lineWidth: 5, lineCap: .round))
+            context.stroke(marks, with: .color(.white.opacity(0.94)), style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+        }
+        .frame(height: height + 16)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 
