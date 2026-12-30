@@ -349,7 +349,8 @@ final class MobilePlaybackController: ObservableObject {
     /// How long a live stream may stay without a picture before it is
     /// judged dead: shorter for a game, which has other channels to try.
     /// Whether this open has been noted in `LiveStartMemory`: its first
-    /// picture, and a stall soon after it.
+    /// picture, when that was moving, and a stall soon after it.
+    private var notedPicture = false
     private var notedStart = false
     private var notedEarlyStall = false
     /// The address opened first for this channel, once it has given no picture.
@@ -1110,6 +1111,7 @@ final class MobilePlaybackController: ObservableObject {
         engine = selected
         health = LivePlaybackHealth(now: ProcessInfo.processInfo.systemUptime, stallLimit: isLive ? 20 : 30,
                                     neverPlayedLimit: startupLimit)
+        notedPicture = false
         notedStart = false
         notedEarlyStall = false
         diag.record("openNext \(url.lastPathComponent) engine=\(engine.rawValue) remaining=\(candidates.count)")
@@ -1132,13 +1134,16 @@ final class MobilePlaybackController: ObservableObject {
     /// Learns how this provider's channels start, from the one on screen.
     private func noteLiveStart(now: TimeInterval, lost: Bool) {
         guard isPlainLive, let url = currentURL else { return }
-        if !notedStart, let seconds = health.timeToPicture {
-            notedStart = true
+        if !notedPicture, let seconds = health.timeToPicture {
+            notedPicture = true
             diag.record(String(format: "picture after %.1fs over %@", seconds, LiveStartMemory.kind(url)))
             if let failed = firstAddressFailed, failed != url {
                 LiveStartMemory.passOver(failed, engine: engine.rawValue, defaults: defaults)
             }
             firstAddressFailed = nil
+        }
+        if !notedStart, let seconds = health.timeToMotion {
+            notedStart = true
             if retries.attempts == 0 {
                 LiveStartMemory.noteStart(url, engine: engine.rawValue, seconds: seconds, defaults: defaults)
             }
@@ -1241,8 +1246,8 @@ final class MobilePlaybackController: ObservableObject {
         }
     }
 
-    private func noteSound() {
-        for note in aetherSession?.takeSoundNotes() ?? [] { diag.record(note) }
+    private func logEngineNotes() {
+        for note in aetherSession?.takeNotes() ?? [] { diag.record(note) }
     }
 
     private func checkAetherPlayback() {
@@ -1252,7 +1257,7 @@ final class MobilePlaybackController: ObservableObject {
             applyQualityCeiling(to: item)
         }
         session.refreshPictureInPicture()
-        noteSound()
+        logEngineNotes()
         let possible = session.pictureInPicturePossible
         if pictureInPicturePossible != possible { pictureInPicturePossible = possible }
         refreshIsPlaying()
@@ -1296,7 +1301,7 @@ final class MobilePlaybackController: ObservableObject {
             return
         }
         guard !inBackground || pictureInPictureActive else { return }
-        let recover = health.observe(now: now, playing: session.isPlaying, video: session.hasPicture,
+        let recover = health.observe(now: now, playing: session.isPlaying, video: session.hasPicture, moving: session.isMoving,
             time: LivePlaybackHealth.milliseconds(session.position), frames: nil, bytes: session.bytesReceived,
             bufferedAhead: session.forwardBufferSeconds, failed: session.phase == .failed || session.phase == .ended)
         noteLiveStart(now: now, lost: recover)
@@ -1482,7 +1487,7 @@ final class MobilePlaybackController: ObservableObject {
         presentation.beganRecovery()
         let neverPlayed = !health.hasShownPicture
         aetherSession?.stop()
-        noteSound()
+        logEngineNotes()
         mpvSession?.stop()
         isPlaying = false
         // A title goes back to where it was, not to its beginning:
@@ -2351,7 +2356,7 @@ final class MobilePlaybackController: ObservableObject {
         retryAt = nil
         pausedByUser = false
         aetherSession?.stop()
-        noteSound()
+        logEngineNotes()
         mpvSession?.stop()
         pictureInPictureActive = false
         pictureInPicturePossible = false

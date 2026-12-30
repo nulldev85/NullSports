@@ -77,6 +77,28 @@ enum LiveStartMemoryChecks {
             _ = waiting.observe(now: Double(second), playing: true, video: true, time: 0, frames: 0, failed: false)
         }
         precondition(waiting.timeToPicture == nil && !waiting.stalledEarly(within: 120, lostAt: 6), "No picture, no start to judge")
+
+        // A first picture held still while the rest arrives has not stopped.
+        func hold(until moving: Double, then clock: [Int32]) -> LivePlaybackHealth {
+            var health = LivePlaybackHealth(now: 0)
+            _ = health.observe(now: 1, playing: true, video: false, moving: false, time: 0, frames: nil, failed: false)
+            // The clock leaps to where the channel is, and stays there.
+            for second in 2..<Int(moving) {
+                _ = health.observe(now: Double(second), playing: true, video: true, moving: false, time: 9_000, frames: nil, failed: false)
+            }
+            for (index, time) in clock.enumerated() {
+                _ = health.observe(now: moving + Double(index), playing: true, video: true, moving: true, time: time, frames: nil, failed: false)
+            }
+            return health
+        }
+        let held = hold(until: 8, then: [10_000, 11_000, 12_000])
+        precondition(held.timeToPicture == 2 && held.timeToMotion == 8)
+        precondition(!held.stalledEarly(within: 120), "Held on its first picture is not a stall")
+        precondition(held.stalledEarly(within: 120, lostAt: 20), "Being lost still is")
+        precondition(hold(until: 8, then: [10_000, 11_000, 11_000, 11_000, 11_000]).stalledEarly(within: 120),
+                     "And so is stopping once it has run")
+        precondition(hold(until: 8, then: []).stalledEarly(within: 120, lostAt: 14), "A picture that never ran did badly")
+        precondition(smooth.timeToMotion == smooth.timeToPicture, "Other engines show a picture only when it runs")
         print("Live start memory checks passed")
     }
 }

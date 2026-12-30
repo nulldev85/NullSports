@@ -28,6 +28,8 @@ struct LivePlaybackHealth {
     /// When the first picture was seen, and when one that had been moving
     /// first stood still for a couple of seconds.
     private var firstPicture: TimeInterval?
+    /// When the picture first ran, which can be well after it first showed.
+    private var firstMotion: TimeInterval?
     private var heldSince: TimeInterval?
     private var lastObserved: TimeInterval?
     private(set) var firstHold: TimeInterval?
@@ -69,6 +71,9 @@ struct LivePlaybackHealth {
     /// How long the stream took to show its first picture.
     var timeToPicture: TimeInterval? { firstPicture.map { $0 - started } }
 
+    /// How long it took until that picture was running.
+    var timeToMotion: TimeInterval? { firstMotion.map { $0 - started } }
+
     /// Whether the picture stood still, or was lost, within `window` of first
     /// appearing.
     func stalledEarly(within window: TimeInterval, lostAt: TimeInterval? = nil) -> Bool {
@@ -81,7 +86,10 @@ struct LivePlaybackHealth {
 
     /// Byte counters can wrap. Engines without a counter can report how much
     /// playable data they are adding to their forward buffer.
-    mutating func observe(now: TimeInterval, playing: Bool, video: Bool,
+    ///
+    /// `moving` is false while an engine holds the first picture still. It has
+    /// come, but it cannot be said to have stopped before it ever ran.
+    mutating func observe(now: TimeInterval, playing: Bool, video: Bool, moving: Bool = true,
                           time: Int32, frames: Int?, bytes: Int? = nil, bufferedAhead: Double? = nil,
                           failed: Bool) -> Bool {
         // Nothing was watched while it was paused or in the background, so a
@@ -114,6 +122,7 @@ struct LivePlaybackHealth {
         if video && progress {
             hadVideo = true
             if firstPicture == nil { firstPicture = now }
+            if moving, firstMotion == nil { firstMotion = now }
             heldSince = nil
             lastProgress = now
             lastData = now
@@ -121,7 +130,7 @@ struct LivePlaybackHealth {
         } else if now - lastProgress > 3 {
             healthySince = nil
         }
-        if hadVideo, !(video && progress) {
+        if firstMotion != nil, !(video && progress) {
             if let heldSince {
                 if firstHold == nil, now - heldSince >= 2 { firstHold = heldSince }
             } else {

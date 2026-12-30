@@ -449,11 +449,11 @@ struct PlaybackClockReader<Content: View>: View {
     /// Lets the stream go, and writes down what the engine had to say of it.
     private func closeStream() {
         backend.stop()
-        noteSound()
+        logEngineNotes()
     }
 
-    private func noteSound() {
-        for note in backend.takeSoundNotes() { log(note) }
+    private func logEngineNotes() {
+        for note in backend.takeNotes() { log(note) }
     }
 
     private func openCurrent() {
@@ -478,6 +478,7 @@ struct PlaybackClockReader<Content: View>: View {
         backend.setOpeningLanguages(isLive ? PlaybackLanguages() : openingLanguages)
         backend.styleSubtitles(isLive ? PlaybackSubtitleStyle() : subtitleStyle)
         onlineSubtitlesToAdd = onlineSubtitles
+        notedPicture = false
         notedStart = false
         notedEarlyStall = false
         steadyStart = opensSteadily(urls[urlIndex])
@@ -496,7 +497,8 @@ struct PlaybackClockReader<Content: View>: View {
     }
 
     /// Whether this open has been noted in `LiveStartMemory`: its first
-    /// picture, and a stall soon after it.
+    /// picture, when that was moving, and a stall soon after it.
+    private var notedPicture = false
     private var notedStart = false
     private var notedEarlyStall = false
     private var steadyStart = true
@@ -516,10 +518,13 @@ struct PlaybackClockReader<Content: View>: View {
     private func noteLiveStart(now: TimeInterval, lost: Bool) {
         guard isPlainLive, urls.indices.contains(urlIndex) else { return }
         let url = urls[urlIndex], engine = engineKind.rawValue
-        if !notedStart, let seconds = health.timeToPicture {
-            notedStart = true
+        if !notedPicture, let seconds = health.timeToPicture {
+            notedPicture = true
             log(String(format: "Picture after %.1f seconds", seconds)
                 + (LiveStartMemory.kind(url) == "m3u8" ? " over HLS" : "") + (steadyStart ? ", full buffer" : ""))
+        }
+        if !notedStart, let seconds = health.timeToMotion {
+            notedStart = true
             if retries.attempts == 0 {
                 LiveStartMemory.noteStart(url, engine: engine, seconds: seconds, defaults: defaults)
             }
@@ -727,7 +732,7 @@ struct PlaybackClockReader<Content: View>: View {
         restoreTrackChoices()
         holdScreenAwake()
         noteCondition()
-        noteSound()
+        logEngineNotes()
         guard !pausedByUser, error == nil, !urls.isEmpty else { return }
         let now = uptime()
         guard UIApplication.shared.applicationState == .active else {
@@ -762,7 +767,7 @@ struct PlaybackClockReader<Content: View>: View {
         }
         // What has been read from the server tells a feed VLC is catching up
         // on from one that has stopped coming.
-        let recover = health.observe(now: now, playing: playing, video: hasVideo,
+        let recover = health.observe(now: now, playing: playing, video: hasVideo, moving: backend.isMoving,
             time: LivePlaybackHealth.milliseconds(time),
             frames: backend.frames,
             bytes: backend.bytes, bufferedAhead: backend.forwardBufferSeconds, failed: failed)

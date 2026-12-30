@@ -72,7 +72,9 @@ struct LiveStartRecord: Codable, Equatable {
 /// known by a hash of its host; no address or account is written down.
 @MainActor
 enum LiveStartMemory {
-    static let storageKey = "Lineup.liveStart.v1"
+    /// The first version is not read: it took a first picture held still for a
+    /// stall, and had good providers down as bad ones.
+    static let storageKey = "Lineup.liveStart.v2"
     /// How long after its first picture a stall still counts against the way
     /// a channel was started, rather than against the channel.
     static let earlyStallWindow: TimeInterval = 120

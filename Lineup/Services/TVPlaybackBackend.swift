@@ -87,13 +87,18 @@ protocol TVPlaybackBackend: AnyObject {
     /// A subtitle file added to what is playing, and chosen. False if the
     /// engine would not take it.
     func addSubtitle(file: URL, title: String, language: String) -> Bool
-    /// What the engine did about a channel's sound since this was last asked.
-    func takeSoundNotes() -> [String]
+    /// Whether the picture is running, for an engine that shows a channel's
+    /// first frame and holds it still while the rest arrives.
+    var isMoving: Bool { get }
+    /// What the engine did about a channel's start and its sound since this was
+    /// last asked.
+    func takeNotes() -> [String]
 }
 
 extension TVPlaybackBackend {
     func setSteadyStart(_ steady: Bool) {}
-    func takeSoundNotes() -> [String] { [] }
+    var isMoving: Bool { true }
+    func takeNotes() -> [String] { [] }
     var chapters: [PlaybackChapter] { [] }
     var forwardBufferSeconds: Double? { nil }
     var droppedFrames: Int? { nil }
@@ -481,7 +486,8 @@ final class TVAetherBackend: TVPlaybackBackend {
     }
     func play() { session?.play() }
     func pause() { session?.pause() }
-    func takeSoundNotes() -> [String] { session?.takeSoundNotes() ?? [] }
+    var isMoving: Bool { session?.isMoving == true }
+    func takeNotes() -> [String] { session?.takeNotes() ?? [] }
     func stop() { releaseFrameOutput(); session?.stop() }
     func seek(to seconds: TimeInterval) { session?.seek(to: seconds) }
     func selectSubtitle(index: Int?) { session?.selectSubtitle(index: index) }

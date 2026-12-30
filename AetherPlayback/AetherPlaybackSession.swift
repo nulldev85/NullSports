@@ -44,7 +44,8 @@ public final class AetherPlaybackSession {
     private var soundWatch: AetherSoundWatch?
     private var soundTask: Task<Void, Never>?
     private var soundRepair: Task<Void, Never>?
-    private var soundNotes: [String] = []
+    private var startTask: Task<Void, Never>?
+    private var notes: [String] = []
     public private(set) var isOpen = false
     /// A User-Agent for every request the engine makes for the next load --
     /// its own fetches and, on native HLS, the AVURLAsset's. Nil or empty is
@@ -197,6 +198,7 @@ public final class AetherPlaybackSession {
     deinit {
         loadTask?.cancel()
         seekTask?.cancel()
+        startTask?.cancel()
         soundTask?.cancel()
         soundRepair?.cancel()
         // Aether's stop tears down its decode work asynchronously. Keep that
@@ -324,6 +326,7 @@ public final class AetherPlaybackSession {
         // Lineup's provider-backed catch-up is shared by both players. Do not
         // silently enable a second DVR window with different pause semantics.
         options.dvrWindowSeconds = nil
+        if isLive { watchStart(token, patient: steadyStart) }
         loadTask = Task { [weak self] in
             guard let self else { return }
             do {
@@ -372,9 +375,10 @@ public final class AetherPlaybackSession {
         generation = UUID()
         loadTask?.cancel(); loadTask = nil
         seekTask?.cancel(); seekTask = nil
+        startTask?.cancel(); startTask = nil
         soundTask?.cancel(); soundTask = nil
         soundRepair?.cancel(); soundRepair = nil
-        if let summary = soundWatch?.summary { soundNotes.append(summary) }
+        if let summary = soundWatch?.summary { notes.append(summary) }
         soundWatch = nil
         pendingSeek = nil
         isOpen = false
@@ -387,11 +391,34 @@ public final class AetherPlaybackSession {
         engine.stop()
         canvas.display(cues: [], at: 0, videoSize: .zero)
     }
-    /// What was done about a channel's sound since this was last asked, for
-    /// the playback log.
-    public func takeSoundNotes() -> [String] {
-        defer { soundNotes = [] }
-        return soundNotes
+    /// What was done about a channel's start and its sound since this was last
+    /// asked, for the playback log.
+    public func takeNotes() -> [String] {
+        defer { notes = [] }
+        return notes
+    }
+
+    /// Whether the picture is running, rather than held on its first frame.
+    public var isMoving: Bool { engine.playbackPhase == .playing }
+
+    /// Sees a channel from its first frame to moving. A minute is longer than
+    /// any channel is waited for.
+    private func watchStart(_ token: UUID, patient: Bool) {
+        let start = AetherLiveStart(engine: engine, patient: patient)
+        startTask = Task { [weak self] in
+            for _ in 0..<600 {
+                do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
+                guard let self, self.generation == token else { return }
+                // Paused before it moved: how long it stands still is up to the viewer.
+                guard self.loading || self.wantsToPlay else { return }
+                let done = await start.look(ready: !self.loading)
+                guard self.generation == token else { return }
+                if done {
+                    if let note = start.note { self.notes.append(note) }
+                    return
+                }
+            }
+        }
     }
 
     /// Checks a channel's sound against its picture for as long as it is open.
@@ -409,7 +436,7 @@ public final class AetherPlaybackSession {
     private func checkSound(_ token: UUID) {
         guard let soundWatch, isOpen, !loading, soundRepair == nil else { return }
         if soundWatch.uncheckable() {
-            soundNotes.append("This channel's sound is converted as it plays, so its timing can't be checked")
+            notes.append("This channel's sound is converted as it plays, so its timing can't be checked")
         }
         guard let repair = soundWatch.check(audible: soundCanBeRepaired) else { return }
         soundRepair = Task { [weak self] in
@@ -417,9 +444,9 @@ public final class AetherPlaybackSession {
             switch repair {
             case .realign(let lead):
                 guard await soundWatch.realign(), let self, self.generation == token else { return }
-                self.soundNotes.append(String(format: "The sound had got %.2f s ahead of the picture. Put back in step", lead))
+                self.notes.append(String(format: "The sound had got %.2f s ahead of the picture. Put back in step", lead))
             case .reopen:
-                self?.soundNotes.append("The channel's clock broke and took the sound with it. Opening it again")
+                self?.notes.append("The channel's clock broke and took the sound with it. Opening it again")
                 do {
                     try await soundWatch.reopen()
                 } catch is CancellationError { return } catch {
