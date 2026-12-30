@@ -908,7 +908,7 @@ private struct GuideBackAction: ViewModifier {
     let action: (Bool) -> (() -> Void)?
 
     func body(content: Content) -> some View {
-        content.onExitCommand(perform: action(focus.belowTop) ?? showTabs)
+        content.onExitCommand(perform: action(focus.belowTop) ?? showTabs?.handler)
     }
 }
 
@@ -977,10 +977,10 @@ private struct GuideHeader: View {
                     now: now
                 )
                 .frame(height: GuidePreviewPanel.height)
-                // The video reaches the screen's left edge; the info
-                // pane keeps the Guide's readable inset on the right.
-                .padding(.leading, -GuideLayout.margin)
-                .padding(.trailing, GuideLayout.inset)
+                // In line with the channels below. It ran to the screen's
+                // left edge for the video it once held, which cut into the
+                // first letters.
+                .padding(.horizontal, GuideLayout.inset)
                 .transition(.opacity.combined(with: .move(edge: .top)))
             } else {
                 controls.padding(.horizontal, GuideLayout.inset)

@@ -1618,7 +1618,8 @@ struct MediaCatalogsScreen: View {
             .shadow(color: .black.opacity(0.55), radius: 10, y: 2)
             ScrollViewReader { proxy in
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(alignment: .top, spacing: itemSpacing) {
+                    HStack(alignment: .top, spacing: Self.usesWatchingCards(shelf.id)
+                           ? ContinueWatchingCard.shelfSpacing : itemSpacing) {
                         // Slots by position, so a change of shelf refills
                         // them and the one the remote is on stays put.
                         ForEach(Array(shelf.items.enumerated()), id: \.offset) { slot, item in
@@ -1626,6 +1627,10 @@ struct MediaCatalogsScreen: View {
                                 .frame(width: Self.usesWatchingCards(shelf.id)
                                        ? ContinueWatchingCard.shelfWidth : cardWidth(shape))
                                 .id(slot)
+                                // Said here, on what the row lays out: the
+                                // card's own is lost inside the frame, and the
+                                // next card was drawn over the raised one.
+                                .zIndex(tvFocus == .card(slot) ? 10 : 0)
                         }
                         if let catalog = shelf.catalog {
                             seeAllTile(catalog, slot: shelf.items.count, shape: shape)

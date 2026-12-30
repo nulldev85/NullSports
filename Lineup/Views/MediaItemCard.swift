@@ -939,6 +939,9 @@ struct ContinueWatchingCard: View {
     /// About two posters wide, and a little shorter than one: the same
     /// footprint as the posters around it, turned landscape.
     static let shelfWidth: CGFloat = 380
+    /// Between two of them. Wider than between posters: a card this wide
+    /// grows by more when the remote is on it, and reached its neighbours.
+    static let shelfSpacing: CGFloat = 34
     private static let radius: CGFloat = 18
     private static let inset: CGFloat = 16
     private static let barHeight: CGFloat = 6

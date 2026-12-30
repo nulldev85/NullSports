@@ -5,6 +5,22 @@ import UIKit
 
 @MainActor
 final class TVNavigationRenderingTests: XCTestCase {
+    func testARaisedContinueWatchingCardClearsItsNeighbours() {
+        let raised = ContinueWatchingCard.shelfWidth * LineupStyle.cardLift * LineupFocusLift.scale
+        let reach = (raised - ContinueWatchingCard.shelfWidth) / 2
+        XCTAssertLessThan(reach + 4, ContinueWatchingCard.shelfSpacing,
+                          "The next card must not cover the focused one's edge")
+    }
+
+    func testNoScreenIsBroughtUpBetweenTwoQuickPressesAlongTheTabs() {
+        for press in [0.08, 0.12, 0.16, 0.2] {
+            XCTAssertGreaterThan(TVTabSettle.milliseconds(sinceLastMove: press), Int(press * 1000))
+        }
+        XCTAssertEqual(TVTabSettle.milliseconds(sinceLastMove: 5), TVTabSettle.resting,
+                       "A single move opens its tab sooner")
+        XCTAssertLessThan(TVTabSettle.gap, TVTabSettle.resting)
+    }
+
     func testFocusLightsAControlEvenlyAndLeavesArtworkAlone() throws {
         let width = 400, height = 120
         /// Brightness down the middle of a black card, top edge to bottom.
