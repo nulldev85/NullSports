@@ -699,7 +699,8 @@ struct MobilePlayerView: View {
                 HStack { Spacer(); postCreditsNotice }
             }
             HStack(alignment: .bottom, spacing: 12) {
-                titleBlock
+                // All the room the button leaves it, and no more than that.
+                titleBlock.layoutPriority(1)
                 Spacer(minLength: 0)
                 if discoveryItem != nil, playOther != nil {
                     Button(action: openDiscovery) {
@@ -783,7 +784,7 @@ struct MobilePlayerView: View {
             if let titleLogoItem {
                 let episode = episodeLine(after: titleLogoItem.name)
                 LineupTitleLogo(item: titleLogoItem, width: 240, height: 64, alignment: .bottomLeading,
-                                collapsesWhenMissing: true) {
+                                collapsesWhenMissing: true, shrinksToFit: true) {
                     if episode == nil { heading } else { headingText(titleLogoItem.name) }
                 }
                 // An episode keeps its number and name under its show's logo.
