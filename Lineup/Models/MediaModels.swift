@@ -267,6 +267,26 @@ struct MediaItem: Codable, Identifiable, Hashable, Sendable {
         return copy
     }
 
+    /// What `LibraryMetadataIdentity.requestKey` is made from, beside the id
+    /// and server it is kept under: the source's own fields, never the
+    /// metadata laid over them.
+    struct MetadataIdentity: Equatable {
+        let type: String
+        let name: String
+        let year: Int?
+        let ids: [String: String]?
+        let seriesID: String?
+        let seriesName: String?
+        let season: Int?
+        let number: Int?
+    }
+
+    var metadataIdentity: MetadataIdentity {
+        MetadataIdentity(type: type, name: providerName, year: providerYear, ids: originalProviderIDs,
+                         seriesID: seriesID, seriesName: seriesName,
+                         season: parentIndexNumber, number: indexNumber)
+    }
+
     /// The connected server this came from. Lineup's own, like the artwork
     /// above: every item a server hands back is marked with it on arrival,
     /// because with several servers connected an item id only means something

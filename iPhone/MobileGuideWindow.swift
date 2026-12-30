@@ -1,5 +1,30 @@
 import Foundation
 
+/// Where a programme's words sit in its cell as the grid scrolls sideways:
+/// held at the leading edge while the cell runs out under the channel column.
+enum MobileGuideCellInset {
+    /// How far the grid scrolls between two readings of the coarse position.
+    static let stride = 248.0
+
+    static func step(of x: Double) -> Int { Int((x / stride).rounded(.down)) }
+
+    /// The words' distance into the cell at `x`.
+    static func inset(x: Double, cellX: Double, maxInset: Double) -> Double {
+        min(max(0, x - cellX), maxInset)
+    }
+
+    /// The same distance where it is one value for the whole of a step, so a
+    /// cell nowhere near the leading edge needn't follow the scroll at all;
+    /// nil for a cell the edge can be inside of.
+    static func settled(step: Int, cellX: Double, maxInset: Double) -> Double? {
+        guard maxInset > 0 else { return 0 }
+        let from = Double(step) * stride
+        if from + stride <= cellX { return 0 }
+        if from >= cellX + maxInset { return maxInset }
+        return nil
+    }
+}
+
 /// An hour of history followed by eight hours of listings.
 ///
 /// The history is what makes a program's elapsed shading readable. When the

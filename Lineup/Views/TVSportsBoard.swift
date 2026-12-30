@@ -1319,11 +1319,17 @@ private struct TVSportsShelfCard: View, Equatable {
                 lineWidth: focused ? 3.2 : 1.0
             )
         )
-        .shadow(
-            color: focused ? Color.black.opacity(0.45) : Color.black.opacity(0.22),
-            radius: focused ? 22 : 10,
-            y: focused ? 10 : 4
-        )
+        // The card is solid, so its shadow is its shape's. Cast by the shape
+        // alone behind it, it looks the same, and the badges, scores and
+        // words of every card on screen are not blurred to find an outline.
+        .background {
+            shape.inset(by: 0.5).fill(Color.black)
+                .shadow(
+                    color: focused ? Color.black.opacity(0.45) : Color.black.opacity(0.22),
+                    radius: focused ? 22 : 10,
+                    y: focused ? 10 : 4
+                )
+        }
         .accessibilityElement(children: .combine)
     }
 

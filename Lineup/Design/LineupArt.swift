@@ -304,25 +304,58 @@ enum LineupArt {
     /// difference between paying for it off the main thread and paying for it
     /// during a scroll. ImageIO produces the reduced image directly from the
     /// file, so the full-size one is never built at all.
+    ///
+    /// A few at a time, those on screen first. A shelf arriving used to start
+    /// every one of its pictures at once, on every core the device has, and
+    /// the main thread was left to scroll with what remained.
     private static func decode(_ data: Data, to pixels: Int) async -> UIImage? {
-        await Task.detached(priority: .utility) { () -> UIImage? in
-            guard let source = CGImageSourceCreateWithData(data as CFData, [
-                kCGImageSourceShouldCache: false
-            ] as CFDictionary) else { return nil }
-            let options = [
-                kCGImageSourceCreateThumbnailFromImageAlways: true,
-                kCGImageSourceCreateThumbnailWithTransform: true,
-                // The decoded pixels are produced now, on this thread, rather
-                // than lazily the first time the image is drawn.
-                kCGImageSourceShouldCacheImmediately: true,
-                kCGImageSourceThumbnailMaxPixelSize: pixels
-            ] as CFDictionary
-            if let reduced = CGImageSourceCreateThumbnailAtIndex(source, 0, options) {
-                return UIImage(cgImage: reduced)
+        // A picture somebody is waiting to see, rather than one fetched ahead.
+        let waitedFor = Task.currentPriority >= .medium
+        return await withCheckedContinuation { continuation in
+            let operation = BlockOperation {
+                continuation.resume(returning: decoded(data, to: pixels))
             }
-            // Whatever ImageIO could not read, UIKit still might.
-            return UIImage(data: data)
-        }.value
+            operation.queuePriority = waitedFor ? .high : .low
+            operation.qualityOfService = waitedFor ? .userInitiated : .utility
+            decoding.addOperation(operation)
+        }
+    }
+
+    /// Never cancelled: every caller of `decode` is owed an answer.
+    private static let decoding: OperationQueue = {
+        let queue = OperationQueue()
+        queue.name = "Lineup.art.decoding"
+        queue.maxConcurrentOperationCount = max(2, ProcessInfo.processInfo.activeProcessorCount - 2)
+        return queue
+    }()
+
+    private static func decoded(_ data: Data, to pixels: Int) -> UIImage? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, [
+            kCGImageSourceShouldCache: false
+        ] as CFDictionary) else { return nil }
+        let options = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            // The decoded pixels are produced now, on this thread, rather
+            // than lazily the first time the image is drawn.
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: pixels
+        ] as CFDictionary
+        if let reduced = CGImageSourceCreateThumbnailAtIndex(source, 0, options) {
+            return displayReady(UIImage(cgImage: reduced))
+        }
+        // Whatever ImageIO could not read, UIKit still might.
+        return UIImage(data: data).map(displayReady)
+    }
+
+    /// Decoded is not yet drawable. Pixels laid out the way the file had them
+    /// are copied into the screen's own layout the first time they are shown,
+    /// on the main thread, in the frame the card arrives. That copy is made
+    /// here instead. A picture that can't be prepared is used as it was, and
+    /// so is one that comes back without the pixels the tints read.
+    private static func displayReady(_ image: UIImage) -> UIImage {
+        guard let prepared = image.preparingForDisplay(), prepared.cgImage != nil else { return image }
+        return prepared
     }
 }
 

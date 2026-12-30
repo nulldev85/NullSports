@@ -73,6 +73,53 @@ final class TVNavigationRenderingTests: XCTestCase {
         XCTAssertEqual(key(LibraryShelfOrder.continueWatching).continueIDs.count, 20)
     }
 
+    func testMovingFocusLeavesTheRowsOtherCardsAloneAndEveryRealChangeDrawsOne() {
+        struct Row: View {
+            let make: (FocusState<TVLibraryFocus?>.Binding) -> Void
+            @FocusState var focus: TVLibraryFocus?
+            var body: some View { let _ = make($focus); return Color.clear.frame(width: 1, height: 1) }
+        }
+        let profile = UUID(), actions = TVLibraryCardActions()
+        var binding: FocusState<TVLibraryFocus?>.Binding?
+        let host = UIHostingController(rootView: Row { binding = $0 })
+        host.view.frame = CGRect(x: 0, y: 0, width: 10, height: 10)
+        host.view.layoutIfNeeded()
+        guard let focus = binding else { return XCTFail("The row was not drawn") }
+        func card(_ name: String = "Movie", slot: Int = 3, focused: Bool = false, deferred: Bool = false,
+                  drawn: Bool = true, opensPages: Bool = false, watching: Bool = false) -> TVLibraryCard {
+            TVLibraryCard(item: item("movie", name: name, profile: profile), slot: slot, shape: .poster,
+                          watching: watching, opensPages: opensPages, focused: focused, deferred: deferred,
+                          drawn: drawn, focus: focus, actions: actions)
+        }
+        XCTAssertEqual(card(), card())
+        for changed in [card("Renamed"), card(slot: 4), card(focused: true), card(deferred: true),
+                        card(drawn: false), card(opensPages: true), card(watching: true)] {
+            XCTAssertNotEqual(card(), changed)
+        }
+    }
+
+    func testAnEpisodesRecordIsFoundByItsPlaceAfterItsServerRenumbersIt() throws {
+        let suite = "TVEpisodePlace.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let profile = MediaServerProfile(name: "Server", serverURL: "http://server.invalid", username: "viewer", userID: "viewer")
+        defaults.set(try JSONEncoder().encode([profile]), forKey: "NullSports.mediaServers")
+        let media = MediaLibrary(defaults: defaults, metadataCredentials: .init(tmdb: "", tvdb: ""), trackingKey: { nil })
+        func episode(_ id: String, _ number: Int, series: String = "show") -> MediaItem {
+            MediaItem(id: id, name: "Episode \(number)", type: "Episode", overview: nil, productionYear: nil,
+                primaryImageAspectRatio: nil, childCount: nil, indexNumber: number, parentIndexNumber: 1,
+                seriesName: "Show", seriesID: series, serverID: profile.id)
+        }
+        for number in 1...3 {
+            media.trackPlayback(of: episode("old-\(number)", number), position: Double(number) * 100, duration: 3_600)
+            media.flushLocalPlayback()
+        }
+        XCTAssertEqual(media.localPlaybackRecord(for: episode("old-2", 2))?.position, 200)
+        XCTAssertEqual(media.localPlaybackRecord(for: episode("new-2", 2))?.position, 200)
+        XCTAssertNil(media.localPlaybackRecord(for: episode("new-9", 9)))
+        XCTAssertNil(media.localPlaybackRecord(for: episode("new-2", 2, series: "another")))
+    }
+
     func testSuspendedFocusedPreviewCanFinishItsDetailsAfterReturning() async throws {
         let preview = TVMediaPreviewState(), profile = UUID()
         let plain = item("movie", name: "Plain", profile: profile)

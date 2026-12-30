@@ -26,6 +26,35 @@ final class LibraryMetadataTests: XCTestCase {
         super.tearDown()
     }
 
+    @MainActor
+    func testKeptRequestKeysAlwaysMatchTheOnesTheyStandInFor() {
+        let memo = LibraryMetadataKeyMemo(), server = UUID()
+        func title(_ name: String, type: String = "Movie", year: Int? = 1999, ids: [String: String]? = ["Imdb": "tt0133093"],
+                   series: String? = nil, season: Int? = nil, number: Int? = nil) -> MediaItem {
+            MediaItem(id: "one", name: name, type: type, overview: nil, productionYear: year,
+                      primaryImageAspectRatio: nil, childCount: nil, indexNumber: number, parentIndexNumber: season,
+                      seriesName: series, seriesID: series, providerIDs: ids, serverID: server)
+        }
+        var described = title("The Matrix")
+        described.metadata = LibraryMetadata(source: .tmdb, title: "Another Name", year: 2003,
+                                             externalIDs: ["tvdb": "169"])
+        // The same id each time: only what a key is made from tells them apart.
+        let titles = [title("The Matrix"), title("The Matrix"), described, title("Matrix"), title("The Matrix", year: nil),
+                      title("The Matrix", ids: nil), title("The Matrix", ids: ["Tmdb": "603"]), title("tt0133093", ids: nil),
+                      title("The Matrix", type: "Series"),
+                      title("Pilot", type: "Episode", series: "show", season: 1, number: 1),
+                      title("Pilot", type: "Episode", series: "show", season: 1, number: 2),
+                      title("Pilot", type: "Episode", series: "other", season: 1, number: 2)]
+        for source in [LibraryMetadataSource.tmdb, .tvdb] {
+            for item in titles + titles.reversed() {
+                XCTAssertEqual(memo.key(for: item, source: source),
+                               LibraryMetadataIdentity.requestKey(item, source: source))
+            }
+        }
+        XCTAssertEqual(memo.key(for: described, source: .tmdb), memo.key(for: title("The Matrix"), source: .tmdb),
+                       "Metadata laid over a title must not change what it is asked for by")
+    }
+
     func testCastCreditsUseExactMovieIdentityAndCoalesceWithoutSearchingForPeople() async {
         MetadataTestProtocol.install { request in
             XCTAssertEqual(request.url?.path, "/3/movie/603/credits")

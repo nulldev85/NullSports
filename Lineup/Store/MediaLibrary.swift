@@ -276,6 +276,17 @@ final class MediaLibrary {
             Task { @MainActor [weak self] in self?.warmContinueWatchingArtwork() }
         }
     }
+    /// Kept keys and names, which nothing drawn depends on by themselves.
+    @ObservationIgnored private let metadataKeys = LibraryMetadataKeyMemo()
+    @ObservationIgnored private let titleNames = MediaTitleNameMemo()
+
+    /// One episode's place in one show on one source.
+    private struct EpisodePlace: Hashable {
+        let show: String
+        let season: Int
+        let number: Int
+    }
+
     private struct PlaybackRows {
         let revision: Int
         let connected: Set<UUID>
@@ -285,6 +296,10 @@ final class MediaLibrary {
         let positions: [String: Int]
         let episodesBySeriesID: [String: [Int]]
         let episodesBySeriesName: [String: [Int]]
+        /// The same episodes by their own id, and by their place in the show:
+        /// one episode's records without reading the whole show's.
+        let episodesByID: [String: [Int]]
+        let episodesByPlace: [EpisodePlace: [Int]]
     }
     @ObservationIgnored private var cachedPlaybackRows: PlaybackRows?
     @ObservationIgnored private var batchingPlaybackWrites = false
@@ -1669,7 +1684,7 @@ final class MediaLibrary {
     func metadataRequestKey(for item: MediaItem) -> String {
         let source = metadataSourceUsed(for: item)
         if source == .provider { return "provider|" + item.libraryKey }
-        return LibraryMetadataIdentity.requestKey(item, source: source)
+        return metadataKeys.key(for: item, source: source)
     }
 
     func displayItem(_ item: MediaItem) -> MediaItem {
@@ -2271,12 +2286,22 @@ final class MediaLibrary {
         if let exact = rows.positions[prefix + item.id], seen.insert(exact).inserted {
             candidateIndices.append(exact)
         }
-        if let seriesID = item.seriesID, let indices = rows.episodesBySeriesID[prefix + seriesID] {
-            for idx in indices where seen.insert(idx).inserted { candidateIndices.append(idx) }
+        // Straight to the records `samePlaybackItem` can accept, in the order
+        // the show's own list has them. Reading the whole list for each
+        // episode made a long show's card cost its history many times over.
+        let sameID = rows.episodesByID[prefix + item.id] ?? []
+        if let seriesID = item.seriesID, !seriesID.isEmpty {
+            var matches = Set(sameID.filter { rows.records[$0].item.seriesID == seriesID })
+            if let season = item.parentIndexNumber, let number = item.indexNumber {
+                matches.formUnion(rows.episodesByPlace[EpisodePlace(show: prefix + seriesID, season: season,
+                                                                    number: number)] ?? [])
+            }
+            for idx in matches.sorted() where seen.insert(idx).inserted { candidateIndices.append(idx) }
         }
-        if let seriesName = item.seriesName.map(MediaTitleMatch.normalized), !seriesName.isEmpty,
-           let indices = rows.episodesBySeriesName[prefix + seriesName] {
-            for idx in indices where seen.insert(idx).inserted { candidateIndices.append(idx) }
+        if sameID.contains(where: { !seen.contains($0) }),
+           let seriesName = item.seriesName.map({ titleNames.normalized($0) }), !seriesName.isEmpty {
+            for idx in sameID where rows.records[idx].item.seriesName.map({ titleNames.normalized($0) }) == seriesName
+                && seen.insert(idx).inserted { candidateIndices.append(idx) }
         }
         var records: [LocalMediaPlayback] = []
         for idx in candidateIndices {
@@ -2313,7 +2338,7 @@ final class MediaLibrary {
         let rows = playbackRows
         let prefix = profileID.uuidString + "|"
         var candidateIndices = rows.episodesBySeriesID[prefix + item.id] ?? []
-        let normalizedName = MediaTitleMatch.normalized(item.name)
+        let normalizedName = titleNames.normalized(item.name)
         let byName = normalizedName.isEmpty ? [] : (rows.episodesBySeriesName[prefix + normalizedName] ?? [])
         if !byName.isEmpty {
             if candidateIndices.isEmpty {
@@ -3118,7 +3143,7 @@ final class MediaLibrary {
         let rows = playbackRows
         let prefix = profileID.uuidString + "|"
         var indices = rows.episodesBySeriesID[prefix + series.id] ?? []
-        let normalizedName = MediaTitleMatch.normalized(series.name)
+        let normalizedName = titleNames.normalized(series.name)
         let byName = normalizedName.isEmpty ? [] : (rows.episodesBySeriesName[prefix + normalizedName] ?? [])
         if !byName.isEmpty {
             if indices.isEmpty {
@@ -3488,19 +3513,27 @@ final class MediaLibrary {
         }
         var episodesBySeriesID: [String: [Int]] = [:]
         var episodesBySeriesName: [String: [Int]] = [:]
+        var episodesByID: [String: [Int]] = [:]
+        var episodesByPlace: [EpisodePlace: [Int]] = [:]
         for (idx, record) in records.enumerated() where record.item.type == "Episode" {
             let prefix = record.profileID.uuidString + "|"
+            episodesByID[prefix + record.item.id, default: []].append(idx)
             if let seriesID = record.item.seriesID, !seriesID.isEmpty {
                 episodesBySeriesID[prefix + seriesID, default: []].append(idx)
+                if let season = record.item.parentIndexNumber, let number = record.item.indexNumber {
+                    episodesByPlace[EpisodePlace(show: prefix + seriesID, season: season, number: number),
+                                    default: []].append(idx)
+                }
             }
-            if let seriesName = record.item.seriesName.map(MediaTitleMatch.normalized), !seriesName.isEmpty {
+            if let seriesName = record.item.seriesName.map({ titleNames.normalized($0) }), !seriesName.isEmpty {
                 episodesBySeriesName[prefix + seriesName, default: []].append(idx)
             }
         }
         let rows = PlaybackRows(revision: playbackRowsRevision, connected: connected, usesMDB: usesMDB,
                                 playing: active, records: records, positions: positions,
                                 episodesBySeriesID: episodesBySeriesID,
-                                episodesBySeriesName: episodesBySeriesName)
+                                episodesBySeriesName: episodesBySeriesName,
+                                episodesByID: episodesByID, episodesByPlace: episodesByPlace)
         cachedPlaybackRows = rows
         return rows
     }
