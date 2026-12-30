@@ -143,9 +143,10 @@ enum LineupFontChoice: String, CaseIterable, Identifiable, Sendable {
         case .largeTitle, .title: 68
         case .title2: 51
         case .title3: 43
-        case .headline, .subheadline: 34
+        case .headline: 34
         case .callout: 28
-        case .body: 27
+        // tvOS draws a subheadline at body's size, not a headline's.
+        case .subheadline, .body: 27
         case .caption: 23
         case .footnote, .caption2: 21
         @unknown default: 27
