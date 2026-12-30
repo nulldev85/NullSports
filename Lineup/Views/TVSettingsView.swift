@@ -906,7 +906,9 @@ private struct TVPlaybackJournalRow: View {
         }
         .padding(.horizontal, 20).padding(.vertical, 12)
         .background(LineupPresentationStyle.card, in: shape)
-        .lineupFocusLayer(focused, in: shape)
+        // As wide as its page, so it lights up where it is: growing pushed
+        // both its ends past the edge of the list, which cut them off.
+        .lineupFocusLight(focused, in: shape)
         .contentShape(shape)
         .focusable().focused($focused).focusEffectDisabled()
         .accessibilityElement(children: .combine)
@@ -977,7 +979,7 @@ private struct MatchDiagnosticsRow: View {
         .padding(20)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(LineupPresentationStyle.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .lineupFocusLayer(focused, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .lineupFocusLight(focused, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .focusable().focused($focused).focusEffectDisabled()
         .accessibilityElement(children: .combine)

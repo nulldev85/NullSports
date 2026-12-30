@@ -252,7 +252,7 @@ struct TVTeamPage: View {
                 }
                 .padding(.horizontal, 26).padding(.vertical, 12)
                 .background(ours ? LineupStyle.highlight.opacity(0.18) : Color.clear)
-                .lineupRowFocus()
+                .lineupRowFocus(lifts: false)
                 .accessibilityElement(children: .combine)
             }
             Color.clear.frame(height: 12)
@@ -403,7 +403,7 @@ struct TVTeamPage: View {
                 if index > 0 {
                     Rectangle().fill(LineupPresentationStyle.divider).frame(height: 1).padding(.leading, 26)
                 }
-                row(item).lineupRowFocus()
+                row(item).lineupRowFocus(lifts: false)
             }
             Color.clear.frame(height: 10)
         }
