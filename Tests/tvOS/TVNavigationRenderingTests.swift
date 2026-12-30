@@ -5,6 +5,75 @@ import UIKit
 
 @MainActor
 final class TVNavigationRenderingTests: XCTestCase {
+    func testARaisedContinueWatchingCardClearsItsNeighbours() {
+        let raised = ContinueWatchingCard.shelfWidth * LineupStyle.cardLift * LineupFocusLift.scale
+        let reach = (raised - ContinueWatchingCard.shelfWidth) / 2
+        XCTAssertLessThan(reach + 4, ContinueWatchingCard.shelfSpacing,
+                          "The next card must not cover the focused one's edge")
+        let still = MediaEpisodeCard.tvWidth
+        let stillReach = still * (LineupStyle.cardLift * LineupFocusLift.artworkScale - 1) / 2
+        XCTAssertLessThan(stillReach + 4, MediaEpisodeCard.tvSpacing)
+    }
+
+    func testBundledFacesReadFromTheCouchAndTakeNoMoreRoomThanTheSystems() throws {
+        LineupFonts.registerBundledFonts()
+        let styles: [(Font.TextStyle, UIFont.TextStyle)] = [
+            (.title, .title1), (.title2, .title2), (.title3, .title3), (.headline, .headline),
+            (.subheadline, .subheadline), (.callout, .callout), (.body, .body),
+            (.caption, .caption1), (.caption2, .caption2)
+        ]
+        for (style, system) in styles {
+            let size = LineupFontChoice.pointSize(for: style)
+            XCTAssertGreaterThanOrEqual(size, 21, "\(style) is at a phone's size")
+            let plex = try XCTUnwrap(UIFont(name: "IBMPlexMono-Regular", size: size))
+            XCTAssertLessThanOrEqual(plex.lineHeight, UIFont.preferredFont(forTextStyle: system).lineHeight * 1.06,
+                                     "\(style) is taller than the screens allow for")
+        }
+    }
+
+    func testNoScreenIsBroughtUpBetweenTwoQuickPressesAlongTheTabs() {
+        for press in [0.08, 0.12, 0.16, 0.2] {
+            XCTAssertGreaterThan(TVTabSettle.milliseconds(sinceLastMove: press), Int(press * 1000))
+        }
+        XCTAssertEqual(TVTabSettle.milliseconds(sinceLastMove: 5), TVTabSettle.resting,
+                       "A single move opens its tab sooner")
+        XCTAssertLessThan(TVTabSettle.gap, TVTabSettle.resting)
+    }
+
+    func testFocusLightsAControlEvenlyAndLeavesArtworkAlone() throws {
+        let width = 400, height = 120
+        /// Brightness down the middle of a black card, top edge to bottom.
+        func column(_ focused: Bool, over surface: LineupFocusSurface) throws -> [UInt8] {
+            let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+            let renderer = ImageRenderer(content: Color.black
+                .frame(width: CGFloat(width), height: CGFloat(height))
+                .lineupFocusLight(focused, in: shape, over: surface))
+            renderer.scale = 1
+            let image = try XCTUnwrap(renderer.cgImage)
+            var pixels = [UInt8](repeating: 0, count: width * height * 4)
+            try pixels.withUnsafeMutableBytes { bytes in
+                let context = try XCTUnwrap(CGContext(
+                    data: bytes.baseAddress, width: width, height: height, bitsPerComponent: 8,
+                    bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+                context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+            }
+            return [0, 30, 60, 90, height - 1].map { pixels[($0 * width + width / 2) * 4] }
+        }
+
+        let control = try column(true, over: .control)
+        XCTAssertGreaterThan(control[2], 25, "A focused control must be plainly lit")
+        for value in control {
+            XCTAssertEqual(Int(value), Int(control[2]), accuracy: 1, "The light has no bright edge and no fade")
+        }
+        XCTAssertEqual(try column(false, over: .control), [0, 0, 0, 0, 0])
+
+        let artwork = try column(true, over: .artwork)
+        XCTAssertEqual(Array(artwork[1...3]), [0, 0, 0], "Nothing is drawn over a poster")
+        XCTAssertGreaterThan(artwork[0], 0)
+        XCTAssertGreaterThan(artwork[4], 0)
+    }
+
     func testScrollingPosterRowsReusesTrackingCredentialsAndSeesNewProgress() throws {
         let suite = "TVPosterProgress.\(UUID())"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -71,6 +140,53 @@ final class TVNavigationRenderingTests: XCTestCase {
         XCTAssertNotEqual(key("large"), original)
         XCTAssertTrue(key("large").continueIDs.isEmpty)
         XCTAssertEqual(key(LibraryShelfOrder.continueWatching).continueIDs.count, 20)
+    }
+
+    func testMovingFocusLeavesTheRowsOtherCardsAloneAndEveryRealChangeDrawsOne() {
+        struct Row: View {
+            let make: (FocusState<TVLibraryFocus?>.Binding) -> Void
+            @FocusState var focus: TVLibraryFocus?
+            var body: some View { let _ = make($focus); return Color.clear.frame(width: 1, height: 1) }
+        }
+        let profile = UUID(), actions = TVLibraryCardActions()
+        var binding: FocusState<TVLibraryFocus?>.Binding?
+        let host = UIHostingController(rootView: Row { binding = $0 })
+        host.view.frame = CGRect(x: 0, y: 0, width: 10, height: 10)
+        host.view.layoutIfNeeded()
+        guard let focus = binding else { return XCTFail("The row was not drawn") }
+        func card(_ name: String = "Movie", slot: Int = 3, focused: Bool = false, deferred: Bool = false,
+                  drawn: Bool = true, opensPages: Bool = false, watching: Bool = false) -> TVLibraryCard {
+            TVLibraryCard(item: item("movie", name: name, profile: profile), slot: slot, shape: .poster,
+                          watching: watching, opensPages: opensPages, focused: focused, deferred: deferred,
+                          drawn: drawn, focus: focus, actions: actions)
+        }
+        XCTAssertEqual(card(), card())
+        for changed in [card("Renamed"), card(slot: 4), card(focused: true), card(deferred: true),
+                        card(drawn: false), card(opensPages: true), card(watching: true)] {
+            XCTAssertNotEqual(card(), changed)
+        }
+    }
+
+    func testAnEpisodesRecordIsFoundByItsPlaceAfterItsServerRenumbersIt() throws {
+        let suite = "TVEpisodePlace.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let profile = MediaServerProfile(name: "Server", serverURL: "http://server.invalid", username: "viewer", userID: "viewer")
+        defaults.set(try JSONEncoder().encode([profile]), forKey: "NullSports.mediaServers")
+        let media = MediaLibrary(defaults: defaults, metadataCredentials: .init(tmdb: "", tvdb: ""), trackingKey: { nil })
+        func episode(_ id: String, _ number: Int, series: String = "show") -> MediaItem {
+            MediaItem(id: id, name: "Episode \(number)", type: "Episode", overview: nil, productionYear: nil,
+                primaryImageAspectRatio: nil, childCount: nil, indexNumber: number, parentIndexNumber: 1,
+                seriesName: "Show", seriesID: series, serverID: profile.id)
+        }
+        for number in 1...3 {
+            media.trackPlayback(of: episode("old-\(number)", number), position: Double(number) * 100, duration: 3_600)
+            media.flushLocalPlayback()
+        }
+        XCTAssertEqual(media.localPlaybackRecord(for: episode("old-2", 2))?.position, 200)
+        XCTAssertEqual(media.localPlaybackRecord(for: episode("new-2", 2))?.position, 200)
+        XCTAssertNil(media.localPlaybackRecord(for: episode("new-9", 9)))
+        XCTAssertNil(media.localPlaybackRecord(for: episode("new-2", 2, series: "another")))
     }
 
     func testSuspendedFocusedPreviewCanFinishItsDetailsAfterReturning() async throws {

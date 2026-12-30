@@ -6,8 +6,6 @@ import UIKit
 struct MobileThemeSettingsView: View {
     @AppStorage(LineupAccent.storageKey) private var accentHex = LineupAccent.red.hex
     @AppStorage(LineupBackgroundTheme.storageKey) private var backgroundRaw = LineupBackgroundTheme.dynamic.rawValue
-    @AppStorage(LineupHolidayTheme.enabledKey) private var christmasEnabled = false
-    @AppStorage(LineupHolidayTheme.snowfallKey) private var christmasSnowfall = true
     @State private var selectedIndex: Int = 0
     @State private var showingCustomPicker = false
     @Namespace private var segmentNamespace
@@ -27,7 +25,7 @@ struct MobileThemeSettingsView: View {
     }
 
     private var isPreviewApplied: Bool {
-        !christmasEnabled && previewAccent.hex == activeAccent.hex
+        previewAccent.hex == activeAccent.hex
     }
 
     private var backgroundMode: LineupBackgroundTheme {
@@ -130,8 +128,6 @@ struct MobileThemeSettingsView: View {
 
                     backgroundSegmentedControl(accent: accent)
 
-                    christmasHolidayCard
-
                     Button {
                         showingCustomPicker = true
                     } label: {
@@ -176,9 +172,6 @@ struct MobileThemeSettingsView: View {
         }
         .lineupSheet(isPresented: $showingCustomPicker) {
             MobileAccentPicker(hex: accentHex) { chosen in
-                if christmasEnabled {
-                    UserDefaults.standard.set(false, forKey: LineupHolidayTheme.enabledKey)
-                }
                 accentHex = chosen
                 if backgroundMode == .dynamic {
                     backgroundRaw = LineupBackgroundTheme.tinted.rawValue
@@ -192,9 +185,6 @@ struct MobileThemeSettingsView: View {
     }
 
     private func applyTheme(_ chosen: LineupAccent) {
-        if christmasEnabled {
-            UserDefaults.standard.set(false, forKey: LineupHolidayTheme.enabledKey)
-        }
         accentHex = chosen.hex
         // Selecting a solid color theme switches away from Dynamic artwork mode
         // so Library immediately reflects the chosen theme color too (while Black
@@ -206,98 +196,15 @@ struct MobileThemeSettingsView: View {
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
     }
 
-    private var christmasHolidayCard: some View {
-        VStack(spacing: 10) {
-            HStack(spacing: 12) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(LineupHolidayTheme.evergreenGround)
-                    Image(systemName: "snowflake")
-                        .font(.system(size: 16, weight: .bold))
-                        .foregroundStyle(LineupHolidayTheme.gold)
-                }
-                .frame(width: 36, height: 36)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .strokeBorder(LineupHolidayTheme.gold.opacity(0.45), lineWidth: 1)
-                )
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Christmas Theme")
-                        .font(.inter(15, .bold))
-                        .foregroundStyle(.white)
-                    Text("Evergreen canvas, crimson & gold accents")
-                        .font(.inter(11.5, .medium))
-                        .foregroundStyle(Color.white.opacity(0.62))
-                }
-
-                Spacer(minLength: 8)
-
-                Toggle("Christmas Theme", isOn: Binding(
-                    get: { christmasEnabled },
-                    set: { next in
-                        withAnimation(.easeInOut(duration: 0.25)) {
-                            LineupHolidayTheme.setEnabled(next)
-                        }
-                        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                    }
-                ))
-                .labelsHidden()
-                .tint(LineupHolidayTheme.crimson)
-            }
-
-            if christmasEnabled {
-                Rectangle()
-                    .fill(Color.white.opacity(0.08))
-                    .frame(height: 0.7)
-                HStack {
-                    Label("Falling Snow", systemImage: "snow")
-                        .font(.inter(13.5, .semibold))
-                        .foregroundStyle(Color.white.opacity(0.86))
-                    Spacer()
-                    Toggle("Falling Snow", isOn: $christmasSnowfall)
-                        .labelsHidden()
-                        .tint(LineupHolidayTheme.gold)
-                }
-            }
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 12)
-        .background(
-            christmasEnabled
-                ? LineupHolidayTheme.evergreenGround.opacity(0.85)
-                : Color.white.opacity(0.07),
-            in: RoundedRectangle(cornerRadius: 16, style: .continuous)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .strokeBorder(
-                    christmasEnabled ? LineupHolidayTheme.gold.opacity(0.45) : Color.white.opacity(0.10),
-                    lineWidth: 1
-                )
-        )
-        .overlay(alignment: .top) {
-            if christmasEnabled {
-                LineupChristmasLightsString(bulbCount: 10, swagDepth: 4.5, bulbScale: 0.78)
-                    .padding(.horizontal, 12)
-                    .offset(y: -3)
-            }
-        }
-    }
-
     @ViewBuilder
     private func themeBackdrop(accent: LineupAccent) -> some View {
-        if christmasEnabled && backgroundMode != .black {
-            LineupChristmasBackdrop()
-        } else {
-            switch backgroundMode {
-            case .black:
-                Color.black
-            case .tinted:
-                accent.tintedGround
-            case .dynamic:
-                accent.dynamicGuideGround
-            }
+        switch backgroundMode {
+        case .black:
+            Color.black
+        case .tinted:
+            accent.tintedGround
+        case .dynamic:
+            accent.dynamicGuideGround
         }
     }
 
@@ -388,26 +295,21 @@ private struct ThemeIconShowcase: View {
 }
 
 /// Shared background canvas for Sports, TV Guide, and Search that honors
-/// Black, <Theme>, Dynamic, and the opt-in Christmas theme.
+/// Black, <Theme> and Dynamic.
 struct MobileThemeBackdrop: View {
     @AppStorage(LineupBackgroundTheme.storageKey) private var backgroundRaw = LineupBackgroundTheme.dynamic.rawValue
     @AppStorage(LineupAccent.storageKey) private var accentHex = LineupAccent.red.hex
-    @AppStorage(LineupHolidayTheme.enabledKey) private var christmasEnabled = false
 
     var body: some View {
         let mode = LineupBackgroundTheme(rawValue: backgroundRaw) ?? .dynamic
         let accent = LineupAccent.accent(forHex: accentHex)
-        if christmasEnabled && mode != .black {
-            LineupChristmasBackdrop()
-        } else {
-            switch mode {
-            case .black:
-                Color.black
-            case .tinted:
-                accent.tintedGround
-            case .dynamic:
-                accent.dynamicGuideGround
-            }
+        switch mode {
+        case .black:
+            Color.black
+        case .tinted:
+            accent.tintedGround
+        case .dynamic:
+            accent.dynamicGuideGround
         }
     }
 }

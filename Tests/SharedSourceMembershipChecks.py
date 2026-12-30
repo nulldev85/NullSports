@@ -30,6 +30,8 @@ SHARED = (
     "Lineup/Views/SeerrViews.swift",
     "Lineup/Views/SiloViews.swift",
     "Lineup/Services/LiveSourceQuality.swift",
+    # How each provider's channels start, for both players.
+    "Lineup/Services/LiveStartMemory.swift",
     "Lineup/Services/M3UPlaylist.swift",
     "Lineup/Services/MediaPlaybackRequest.swift",
     "Lineup/Services/SportsIndexFacts.swift",

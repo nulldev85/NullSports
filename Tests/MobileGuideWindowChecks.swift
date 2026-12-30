@@ -46,6 +46,23 @@ struct MobileGuideWindowChecks {
         let nextWindow = MobileGuideWindow(now: window.anchor.addingTimeInterval(1800))
         check(nextWindow.anchor == window.anchor.addingTimeInterval(1800), "Following live advances at each half-hour boundary")
         check(nextWindow.start == origin.addingTimeInterval(1800), "History advances with the window")
+        // A programme's words may skip following the scroll only where that
+        // leaves them exactly where following it would.
+        for cellX in stride(from: 0.0, through: window.width, by: 31) {
+            for width in [1.0, 30, 48, 58, 120, 244, 612, 2228] {
+                let maxInset = max(0, width - min(width, 48))
+                for x in stride(from: 0.0, through: window.width, by: 3.7) {
+                    let followed = MobileGuideCellInset.inset(x: x, cellX: cellX, maxInset: maxInset)
+                    if let settled = MobileGuideCellInset.settled(step: MobileGuideCellInset.step(of: x),
+                                                                  cellX: cellX, maxInset: maxInset) {
+                        check(settled == followed, "Settled words must sit where the scroll would put them")
+                    }
+                }
+            }
+        }
+        check(MobileGuideCellInset.settled(step: 0, cellX: 600, maxInset: 200) == 0, "A cell far ahead stays put")
+        check(MobileGuideCellInset.settled(step: 4, cellX: 100, maxInset: 200) == 200, "A cell long gone stays put")
+        check(MobileGuideCellInset.settled(step: 0, cellX: 100, maxInset: 200) == nil, "A cell at the edge follows")
         print("Mobile guide timeline checks passed")
     }
 }

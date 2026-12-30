@@ -262,7 +262,7 @@ private struct TVSiloCalendar: View {
                 TVSiloStatus(message: "No Silo calendar entries for this day.")
             } else {
                 ForEach(events) { event in
-                    TVSelectable(scale: 1.02, action: { openEvent(event) }) {
+                    TVSelectable(scale: 1.02, fillRadius: 14, action: { openEvent(event) }) {
                         HStack(spacing: 18) {
                             LineupArtView(url: event.posterURL, width: 60) { image in
                                 if let image { image.resizable().scaledToFill() }

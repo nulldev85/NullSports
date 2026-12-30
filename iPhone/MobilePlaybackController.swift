@@ -348,6 +348,13 @@ final class MobilePlaybackController: ObservableObject {
     private var retries = LivePlaybackRetry()
     /// How long a live stream may stay without a picture before it is
     /// judged dead: shorter for a game, which has other channels to try.
+    /// Whether this open has been noted in `LiveStartMemory`: its first
+    /// picture, when that was moving, and a stall soon after it.
+    private var notedPicture = false
+    private var notedStart = false
+    private var notedEarlyStall = false
+    /// The address opened first for this channel, once it has given no picture.
+    private var firstAddressFailed: URL?
     private var startupLimit: TimeInterval { isLive && failover != nil ? 15 : 30 }
     #if targetEnvironment(simulator)
     private static var hasOpenedMPV = false
@@ -825,6 +832,13 @@ final class MobilePlaybackController: ObservableObject {
         case .mpv: mpvSession?.isMuted = audioMuted
         }
         videoView?.holdPicture(false)
+        // The spinner goes with the cover, not at the monitor's next look.
+        let waiting: Bool
+        switch engine {
+        case .aether: waiting = aetherSession.map { $0.phase == .loading || $0.phase == .buffering } ?? true
+        case .mpv: waiting = mpvSession.map { $0.phase == .loading || $0.phase == .buffering } ?? true
+        }
+        if loading, !waiting, retryAt == nil { loading = false }
         notePresentedVideo()
     }
 
@@ -951,9 +965,14 @@ final class MobilePlaybackController: ObservableObject {
                 let hls = ordered.filter { $0.pathExtension.lowercased() == "m3u8" }
                 ordered = ts + hls
             case .auto:
-                break
+                // Where this provider's other address has shown a picture
+                // sooner, or the first has shown none, the other goes first.
+                if let first = ordered.first, let starting = MobileEngineSelection.engine(for: first, preference: preference) {
+                    ordered = LiveStartMemory.ordered(ordered, engine: starting.rawValue, defaults: defaults)
+                }
             }
         }
+        firstAddressFailed = nil
         candidates = ordered
         guard let first = candidates.first else {
             openNext()
@@ -1092,12 +1111,55 @@ final class MobilePlaybackController: ObservableObject {
         engine = selected
         health = LivePlaybackHealth(now: ProcessInfo.processInfo.systemUptime, stallLimit: isLive ? 20 : 30,
                                     neverPlayedLimit: startupLimit)
+        notedPicture = false
+        notedStart = false
+        notedEarlyStall = false
         diag.record("openNext \(url.lastPathComponent) engine=\(engine.rawValue) remaining=\(candidates.count)")
         loading = true
         switch engine {
         case .aether: openAether(url)
         case .mpv: openMPV(url)
         }
+    }
+
+    private var isPlainLive: Bool { isLive && !sourceIsRecording && catchUp == nil }
+
+    /// A channel opens as soon as there is enough to show, except a stream
+    /// being reopened and a provider whose channels have stalled.
+    private func opensSteadily(_ url: URL) -> Bool {
+        guard isPlainLive, retries.attempts == 0 else { return true }
+        return LiveStartMemory.needsSteadyStart(url, engine: engine.rawValue, defaults: defaults)
+    }
+
+    /// Learns how this provider's channels start, from the one on screen.
+    private func noteLiveStart(now: TimeInterval, lost: Bool) {
+        guard isPlainLive, let url = currentURL else { return }
+        if !notedPicture, let seconds = health.timeToPicture {
+            notedPicture = true
+            diag.record(String(format: "picture after %.1fs over %@", seconds, LiveStartMemory.kind(url)))
+            if let failed = firstAddressFailed, failed != url {
+                LiveStartMemory.passOver(failed, engine: engine.rawValue, defaults: defaults)
+            }
+            firstAddressFailed = nil
+        }
+        if !notedStart, let seconds = health.timeToMotion {
+            notedStart = true
+            if retries.attempts == 0 {
+                LiveStartMemory.noteStart(url, engine: engine.rawValue, seconds: seconds, defaults: defaults)
+            }
+        }
+        if !notedEarlyStall, health.stalledEarly(within: LiveStartMemory.earlyStallWindow, lostAt: lost ? now : nil) {
+            notedEarlyStall = true
+            diag.record("picture stopped soon after it started")
+            LiveStartMemory.noteEarlyStall(url, engine: engine.rawValue, defaults: defaults)
+        }
+    }
+
+    /// Whether a channel's first address has had long enough to show
+    /// something, with its other address still to try.
+    private func shouldTryOtherAddress(now: TimeInterval) -> Bool {
+        isPlainLive && !health.hasShownPicture && retries.attempts == 0 && firstAddressFailed == nil
+            && !candidates.isEmpty && health.age(now: now) >= 8
     }
 
     private func openAether(_ url: URL) {
@@ -1132,7 +1194,8 @@ final class MobilePlaybackController: ObservableObject {
                          isLive: isLive && !sourceIsRecording, expectedDuration: nil,
                          primary: isPrimaryOutput, matchContent: false,
                          preferredSubtitleLanguages: preferredSubtitleLanguages,
-                         preferredAudioLanguages: preferredAudioLanguages)
+                         preferredAudioLanguages: preferredAudioLanguages,
+                         steadyStart: opensSteadily(url))
             session.setPlaybackSpeed(isLive ? 1 : playbackSpeed)
             applyVideoAspect()
             session.setSubtitlesAtTop(subtitlesAtTop)
@@ -1183,6 +1246,10 @@ final class MobilePlaybackController: ObservableObject {
         }
     }
 
+    private func logEngineNotes() {
+        for note in aetherSession?.takeNotes() ?? [] { diag.record(note) }
+    }
+
     private func checkAetherPlayback() {
         guard engine == .aether, let session = aetherSession, retryAt == nil, error == nil else { return }
         if !inBackground { session.restoreForegroundVideo() }
@@ -1190,6 +1257,7 @@ final class MobilePlaybackController: ObservableObject {
             applyQualityCeiling(to: item)
         }
         session.refreshPictureInPicture()
+        logEngineNotes()
         let possible = session.pictureInPicturePossible
         if pictureInPicturePossible != possible { pictureInPicturePossible = possible }
         refreshIsPlaying()
@@ -1233,11 +1301,12 @@ final class MobilePlaybackController: ObservableObject {
             return
         }
         guard !inBackground || pictureInPictureActive else { return }
-        let recover = health.observe(now: now, playing: session.isPlaying, video: session.hasPicture,
+        let recover = health.observe(now: now, playing: session.isPlaying, video: session.hasPicture, moving: session.isMoving,
             time: LivePlaybackHealth.milliseconds(session.position), frames: nil, bytes: session.bytesReceived,
             bufferedAhead: session.forwardBufferSeconds, failed: session.phase == .failed || session.phase == .ended)
+        noteLiveStart(now: now, lost: recover)
         if health.isStable(now: now) { retries.reset() }
-        if recover {
+        if recover || shouldTryOtherAddress(now: now) {
             if !health.hasShownPicture { advanceAfterEngineFailure() }
             else { scheduleRecovery(now: now) }
         }
@@ -1285,8 +1354,9 @@ final class MobilePlaybackController: ObservableObject {
         let recover = health.observe(now: now, playing: session.isPlaying, video: session.hasVideoOut,
             time: LivePlaybackHealth.milliseconds(session.position), frames: nil,
             bufferedAhead: session.forwardBufferSeconds, failed: session.phase == .failed || session.phase == .ended)
+        noteLiveStart(now: now, lost: recover)
         if health.isStable(now: now) { retries.reset() }
-        if recover {
+        if recover || shouldTryOtherAddress(now: now) {
             if !health.hasShownPicture { advanceAfterEngineFailure() }
             else { scheduleRecovery(now: now) }
         }
@@ -1304,6 +1374,10 @@ final class MobilePlaybackController: ObservableObject {
         guard let url = currentURL else { return }
         if isLive && !health.hasShownPicture {
             Task { await LiveQualityVerifier.shared.forgetPlayback(url: url) }
+            if isPlainLive, retries.attempts == 0, firstAddressFailed == nil, let other = candidates.first {
+                firstAddressFailed = url
+                LiveStartMemory.noteFirstFailed(url, other: other, engine: engine.rawValue, defaults: defaults)
+            }
         }
         failedEngines[url, default: []].insert(engine)
         if let next = MobileEngineSelection.engine(for: url, preference: preference, failed: failedEngines[url] ?? []) {
@@ -1413,6 +1487,7 @@ final class MobilePlaybackController: ObservableObject {
         presentation.beganRecovery()
         let neverPlayed = !health.hasShownPicture
         aetherSession?.stop()
+        logEngineNotes()
         mpvSession?.stop()
         isPlaying = false
         // A title goes back to where it was, not to its beginning:
@@ -1845,6 +1920,12 @@ final class MobilePlaybackController: ObservableObject {
             picture: startGateOpen && !loading)
         if isLive && !sourceIsRecording && isPlaying && startGateOpen && !loading,
            let width = videoWidth, let height = videoHeight, width > 0, height > 0 {
+            // A quicker address is no better if its picture is smaller.
+            if originalURLs.count == 2, let url = currentURL, LiveStartMemory.kind(url) == "ts",
+               let other = originalURLs.first(where: { $0 != url }),
+               let best = ChannelQualityStore.shared.measuredHeight(of: other), best > height {
+                LiveStartMemory.passOver(url, engine: engine.rawValue, defaults: defaults)
+            }
             ChannelQualityStore.shared.record(url: currentURL, width: width, height: height, mediaInfo: next)
         }
     }
@@ -2275,6 +2356,7 @@ final class MobilePlaybackController: ObservableObject {
         retryAt = nil
         pausedByUser = false
         aetherSession?.stop()
+        logEngineNotes()
         mpvSession?.stop()
         pictureInPictureActive = false
         pictureInPicturePossible = false

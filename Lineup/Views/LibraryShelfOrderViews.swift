@@ -197,7 +197,8 @@ struct LibraryShelfOrderSheet: View {
             .background(isCarried ? LineupStyle.focused : LineupPresentationStyle.card, in: shape)
             .overlay(shape.strokeBorder(isCarried ? LineupStyle.focusEdge : LineupStyle.line,
                                         lineWidth: isCarried ? 2 : 1))
-            .lineupFocusLayer(isFocused && !isCarried, in: shape)
+            // Lights up without growing, which cut off its ends.
+            .lineupFocusLight(isFocused && !isCarried, in: shape)
             .opacity(carrying == nil || isCarried ? 1 : 0.45)
             .contentShape(shape)
             // While a row is carried it is the only thing that can hold

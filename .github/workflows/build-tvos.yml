@@ -136,6 +136,9 @@ jobs:
             "Lineup/Services/SubtitlePreferences.swift Lineup/Services/TrackMemory.swift Tests/MobileTrackMemoryChecks.swift|/tmp/lineup-track-memory-checks"
             "Lineup/Services/XtreamDownload.swift Lineup/Services/NetworkActivity.swift Tests/XtreamDownloadChecks.swift|/tmp/lineup-download-checks"
             "Lineup/Services/LivePlaybackHealth.swift Tests/LivePlaybackHealthChecks.swift|/tmp/lineup-playback-health-checks"
+            "AetherPlayback/LiveSoundSync.swift Tests/LiveSoundSyncChecks.swift|/tmp/lineup-live-sound-checks"
+            "AetherPlayback/LiveStartHold.swift Tests/LiveStartHoldChecks.swift|/tmp/lineup-live-hold-checks"
+            "Lineup/Services/LiveStartMemory.swift Lineup/Services/LivePlaybackHealth.swift Tests/LiveStartMemoryChecks.swift|/tmp/lineup-live-start-checks"
             "Lineup/Services/ProfessionalChannelMatcher.swift Lineup/Services/EventChannelEvidence.swift Tests/ProfessionalChannelMatcherChecks.swift|/tmp/lineup-professional-match-checks"
             "Lineup/Services/ProviderRefreshPolicy.swift Tests/ProviderRefreshPolicyChecks.swift|/tmp/lineup-provider-refresh-checks"
           )

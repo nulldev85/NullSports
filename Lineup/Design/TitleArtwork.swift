@@ -138,6 +138,9 @@ struct LineupTitleLogo<Fallback: View>: View {
     /// than the logo's height -- a player's title line, say, which the logo
     /// replaces when there is one.
     var collapsesWhenMissing = false
+    /// Gives up width where there is less of it, beside a button say. A logo
+    /// with a width of its own there pushes everything off the screen.
+    var shrinksToFit = false
     /// The soft shadow that lifts a logo off a picture. A card that already
     /// darkens behind its logo turns it off: redrawn for every card in a
     /// row being scrolled, it is what made the row stutter.
@@ -151,10 +154,11 @@ struct LineupTitleLogo<Fallback: View>: View {
     @StateObject private var artwork = LineupTitleArtwork()
 
     init(item: MediaItem, width: CGFloat, height: CGFloat, alignment: Alignment = .leading,
-         collapsesWhenMissing: Bool = false, shadowed: Bool = true, keepsFirst: Bool = false,
+         collapsesWhenMissing: Bool = false, shrinksToFit: Bool = false, shadowed: Bool = true, keepsFirst: Bool = false,
          keepKey: String? = nil, @ViewBuilder fallback: @escaping () -> Fallback) {
         self.item = item; self.width = width; self.height = height
         self.alignment = alignment; self.collapsesWhenMissing = collapsesWhenMissing
+        self.shrinksToFit = shrinksToFit
         self.shadowed = shadowed; self.keepsFirst = keepsFirst; self.keepKey = keepKey
         self.fallback = fallback
     }
@@ -171,14 +175,20 @@ struct LineupTitleLogo<Fallback: View>: View {
             ?? LineupArt.ready(media.logoURL(for: item), pixels: LineupTitleArtwork.pixels)
         // Once a logo has shown, it is the one: no second change.
         let image = keepsFirst ? (LineupTitleArtwork.settled(for: keepKey ?? cacheKey) ?? found) : found
+        let least = shrinksToFit ? 0 : width
+        let shownHeight = collapsesWhenMissing && image == nil ? nil : height
         ZStack(alignment: alignment) {
             fallback().opacity(image == nil ? 1 : 0)
             if let image {
-                Image(uiImage: image).resizable().scaledToFit().frame(width: width, height: height, alignment: alignment)
+                Image(uiImage: image).resizable().scaledToFit()
+                    .frame(minWidth: least, idealWidth: width, maxWidth: width,
+                           minHeight: height, idealHeight: height, maxHeight: height, alignment: alignment)
                     .shadow(color: .black.opacity(shadowed ? 0.65 : 0), radius: shadowed ? 8 : 0, y: shadowed ? 3 : 0)
                     .id(ObjectIdentifier(image)).transition(.opacity)
             }
-        }.frame(width: width, height: collapsesWhenMissing && image == nil ? nil : height, alignment: alignment)
+        }
+        .frame(minWidth: least, idealWidth: width, maxWidth: width,
+               minHeight: shownHeight, idealHeight: shownHeight, maxHeight: shownHeight, alignment: alignment)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: image.map { ObjectIdentifier($0) })
         .onChange(of: image.map { ObjectIdentifier($0) }, initial: true) {
             if keepsFirst, let image { LineupTitleArtwork.settle(image, for: keepKey ?? cacheKey) }

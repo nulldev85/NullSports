@@ -848,10 +848,11 @@ enum MobileTeamColor {
 extension View {
     /// On the television, a row the remote can rest on, so a list of them
     /// scrolls under it; Select on it runs `onSelect`, where there is one.
-    /// On the phone, the row as it is.
-    func lineupRowFocus(onSelect: (() -> Void)? = nil) -> some View {
+    /// On the phone, the row as it is. `lifts` is off where the list is cut
+    /// off at the row's own edges, so that growing would lose its ends.
+    func lineupRowFocus(lifts: Bool = true, onSelect: (() -> Void)? = nil) -> some View {
         #if os(tvOS)
-        return modifier(LineupRowFocus(onSelect: onSelect))
+        return modifier(LineupRowFocus(lifts: lifts, onSelect: onSelect))
         #else
         return self
         #endif
@@ -860,6 +861,7 @@ extension View {
 
 #if os(tvOS)
 private struct LineupRowFocus: ViewModifier {
+    let lifts: Bool
     let onSelect: (() -> Void)?
     @FocusState private var focused: Bool
 
@@ -867,7 +869,7 @@ private struct LineupRowFocus: ViewModifier {
         let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
         content
             .contentShape(shape)
-            .lineupFocusLayer(focused, in: shape)
+            .lineupFocusLayer(focused, in: shape, lifts: lifts)
             .focusable()
             .focused($focused)
             .focusEffectDisabled()

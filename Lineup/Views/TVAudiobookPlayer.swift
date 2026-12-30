@@ -930,9 +930,9 @@ struct TVAudiobookPlayerView: View {
                     .foregroundStyle(isFocused ? Color.black : .white)
             }
             .frame(width: size, height: size)
-            .overlay(Circle().strokeBorder(Color.white.opacity(isFocused ? 0.9 : 0.18), lineWidth: isFocused ? 3 : 1))
+            .overlay(Circle().strokeBorder(Color.white.opacity(0.18), lineWidth: 1))
             .scaleEffect(isFocused ? 1.12 : 1.0)
-            .shadow(color: isFocused ? Color.white.opacity(0.35) : Color.black.opacity(0.4), radius: isFocused ? 20 : 10, y: 6)
+            .shadow(color: Color.black.opacity(isFocused ? 0.55 : 0.4), radius: isFocused ? 20 : 10, y: isFocused ? 12 : 6)
             .animation(.spring(response: 0.22, dampingFraction: 0.78), value: isFocused)
         }
         .lineupFlatButton()
@@ -973,7 +973,7 @@ struct TVAudiobookPlayerView: View {
                 isFocused ? Color.white : (active ? LineupStyle.highlight.opacity(0.18) : Color.white.opacity(0.09)),
                 in: Capsule()
             )
-            .overlay(Capsule().strokeBorder(Color.white.opacity(isFocused ? 0.9 : 0.14), lineWidth: isFocused ? 2 : 1))
+            .overlay(Capsule().strokeBorder(Color.white.opacity(0.14), lineWidth: 1))
             .scaleEffect(isFocused ? 1.06 : 1.0)
             .animation(.easeOut(duration: 0.14), value: isFocused)
         }

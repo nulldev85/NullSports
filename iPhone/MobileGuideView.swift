@@ -1784,7 +1784,16 @@ enum MobileGuideSearchPolicy {
 /// follow it; see `MobileGuideView.gridScroll`.
 @Observable
 final class MobileGuideGridScroll {
-    var x: CGFloat = 0
+    var x: CGFloat = 0 {
+        didSet {
+            let now = MobileGuideCellInset.step(of: x)
+            if now != step { step = now }
+        }
+    }
+    /// Roughly where `x` is, changing only every 248 points of scroll. Every
+    /// programme on screen followed `x` itself, and was drawn again for each
+    /// frame of a sideways scroll to come out exactly where it was.
+    private(set) var step = 0
 }
 
 /// Something held at the grid's leading edge while the grid scrolls sideways
@@ -1810,7 +1819,8 @@ private struct MobileGuideCellText<Content: View>: View {
     var body: some View {
         let releaseMargin = min(width, 48)
         let maxInset = max(0, width - releaseMargin)
-        let textInset = min(max(0, scroll.x - cellX), maxInset)
+        let textInset = MobileGuideCellInset.settled(step: scroll.step, cellX: cellX, maxInset: maxInset)
+            ?? MobileGuideCellInset.inset(x: scroll.x, cellX: cellX, maxInset: maxInset)
         let textWidth = max(1, min(width, viewportWidth))
         content
             .padding(.horizontal, 10)

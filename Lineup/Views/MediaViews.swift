@@ -818,7 +818,13 @@ struct MediaCatalogsScreen: View {
     @Environment(\.mobileLibraryTint) private var libraryTint
     #endif
     #if os(tvOS)
-    @StateObject private var tvPreview = TVMediaPreviewState()
+    /// Held, not observed: the artwork and the words over it watch it
+    /// themselves. Observed here, each title the remote rested on drew the
+    /// whole Library again, twice, for a change none of its cards show.
+    @State private var tvPreview = TVMediaPreviewState()
+    /// What the cards in the row do, for cards that are not drawn again with
+    /// the screen (`TVLibraryCard`).
+    @State private var cardActions = TVLibraryCardActions()
     @StateObject private var browseRows = TVLibraryBrowseRows()
     @Environment(\.tvTabIsActive) private var tabIsActive
     @Environment(\.tvTabBar) private var tabBar
@@ -877,12 +883,12 @@ struct MediaCatalogsScreen: View {
                 VStack(spacing: 0) {
                     HStack(spacing: 14) {
                         VStack(alignment: .leading, spacing: 3) {
-                            Text("SEARCH RESULTS").font(.inter(10, .bold)).tracking(1.3).opacity(0.48)
+                            Text("SEARCH RESULTS").font(.inter(phone: 10, tv: 18, .bold)).tracking(1.3).opacity(0.48)
                             Text(submittedQuery).font(.inter(sectionTitleFontSize, .semibold)).lineLimit(1)
                         }
                         Spacer(minLength: 12)
                         #if os(tvOS)
-                        TVSelectable(scale: LineupStyle.controlLift, action: clearSearch) {
+                        TVSelectable(scale: LineupStyle.controlLift, drawsFocusChrome: false, action: clearSearch) {
                             MediaChromeLabel { Label("Back to Library", systemImage: "xmark") }
                         }
                         #else
@@ -1145,14 +1151,14 @@ struct MediaCatalogsScreen: View {
                             MediaServerLogo(brand: brand).frame(width: 11, height: 11)
                         }
                         Text(server.uppercased())
-                            .font(.inter(10, .bold)).tracking(1.2)
+                            .font(.inter(phone: 10, tv: 18, .bold)).tracking(1.2)
                             .foregroundStyle(LineupStyle.lightPurple.opacity(0.42))
                             .lineLimit(1)
                     }
                 }
                 Spacer()
                 #if os(tvOS)
-                TVSelectable(scale: LineupStyle.controlLift, action: { pushed = catalog.root }) {
+                TVSelectable(scale: LineupStyle.controlLift, drawsFocusChrome: false, action: { pushed = catalog.root }) {
                     MediaChromeLabel {
                         Label("See All", systemImage: "chevron.right")
                             .font(.inter(14, .semibold))
@@ -1385,6 +1391,7 @@ struct MediaCatalogsScreen: View {
         let rowShape = shelves.indices.contains(index) ? MediaArtShape.forItems(shelves[index].items, landscape: media.landscapePosters) : .poster
         let blockHeight = shelves.isEmpty ? 0
             : tvShelfBlockHeight(for: rowShape, watching: Self.usesWatchingCards(shelves[index].id))
+        refreshCardActions()
         return GeometryReader { bounds in
             let heroHeight = max(0, bounds.size.height - blockHeight)
             let compact = heroHeight < 560
@@ -1392,7 +1399,7 @@ struct MediaCatalogsScreen: View {
                 VStack(alignment: .leading, spacing: compact ? 12 : 24) {
                     // Lineup's Library, or one server's own.
                     TVServerLibrarySwitcher()
-                    TVMediaLibraryPreview(item: tvPreview.item, steady: true, compact: compact)
+                    TVMediaLibraryWords(preview: tvPreview, compact: compact)
                         .allowsHitTesting(false)
                 }
                 .padding(.vertical, 16)
@@ -1596,7 +1603,7 @@ struct MediaCatalogsScreen: View {
                             MediaServerLogo(brand: brand).frame(width: 16, height: 16)
                         }
                         Text(label.uppercased())
-                            .font(.inter(10, .bold)).tracking(1.2)
+                            .font(.inter(phone: 10, tv: 18, .bold)).tracking(1.2)
                             .foregroundStyle(LineupStyle.lightPurple.opacity(0.42))
                             .lineLimit(1)
                     }
@@ -1611,7 +1618,8 @@ struct MediaCatalogsScreen: View {
             .shadow(color: .black.opacity(0.55), radius: 10, y: 2)
             ScrollViewReader { proxy in
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(alignment: .top, spacing: itemSpacing) {
+                    HStack(alignment: .top, spacing: Self.usesWatchingCards(shelf.id)
+                           ? ContinueWatchingCard.shelfSpacing : itemSpacing) {
                         // Slots by position, so a change of shelf refills
                         // them and the one the remote is on stays put.
                         ForEach(Array(shelf.items.enumerated()), id: \.offset) { slot, item in
@@ -1619,6 +1627,10 @@ struct MediaCatalogsScreen: View {
                                 .frame(width: Self.usesWatchingCards(shelf.id)
                                        ? ContinueWatchingCard.shelfWidth : cardWidth(shape))
                                 .id(slot)
+                                // Said here, on what the row lays out: the
+                                // card's own is lost inside the frame, and the
+                                // next card was drawn over the raised one.
+                                .zIndex(tvFocus == .card(slot) ? 10 : 0)
                         }
                         if let catalog = shelf.catalog {
                             seeAllTile(catalog, slot: shelf.items.count, shape: shape)
@@ -1652,30 +1664,40 @@ struct MediaCatalogsScreen: View {
 
 
     private func tvCard(_ item: MediaItem, slot: Int, shelf: TVLibraryShelf, shape: MediaArtShape) -> some View {
-        let focused = tvFocus == .card(slot)
-        return Group {
-            if Self.usesWatchingCards(shelf.id) {
-                ContinueWatchingCard(item: item, width: ContinueWatchingCard.shelfWidth)
-            } else {
-                MediaItemCard(item: item, shape: shape)
-            }
-        }
-            // Every card in the row is built, so focus can land on any of
-            // them; only those near where the remote is fetch their art.
-            .environment(\.lineupArtDeferred, !Self.artWindow(around: column(in: shelf)).contains(slot))
-            .id(item.libraryKey)
-            .environment(\.lineupTVSelectableFocused, focused)
-            .contentShape(Rectangle())
-            .focusable()
-            .focused($tvFocus, equals: .card(slot))
-            .focusEffectDisabled()
-            .tvSelectAction { activate(item, in: shelf) }
-            .tvRemoteTrackFocus(focused, select: { activate(item, in: shelf) }, move: { remoteMoveTV($0, from: .card(slot)) })
-            .onMoveCommand { moveTV($0, from: .card(slot)) }
-            .scaleEffect(focused ? LineupStyle.cardLift : 1)
-            .zIndex(focused ? 10 : 0)
-            .animation(.spring(response: 0.24, dampingFraction: 0.8), value: focused)
-            .tvHoldMenu(item.name, symbol: item.type == "Episode" ? "tv" : "film") { media.tvCardChoices(for: item) }
+        let column = column(in: shelf)
+        return TVLibraryCard(item: item, slot: slot, shape: shape,
+                             watching: Self.usesWatchingCards(shelf.id), opensPages: shelf.opensPages,
+                             focused: tvFocus == .card(slot),
+                             // Every slot in the row is there, so focus can land
+                             // on any of them; only those near where the remote
+                             // is fetch their art, and a little further out, are
+                             // drawn at all.
+                             deferred: !Self.artWindow(around: column).contains(slot),
+                             drawn: Self.drawnWindow(around: column).contains(slot)
+                                || Self.drawnWindow(around: shelfColumns[shelf.id] ?? 0).contains(slot),
+                             focus: $tvFocus, actions: cardActions)
+            // Drawn again when its title, its place or its focus changes, not
+            // each time the remote moves between two other cards.
+            .equatable()
+    }
+
+    /// The cards that are drawn: everything that can be on screen from the
+    /// column, and a good few past it either side.
+    private static func drawnWindow(around column: Int) -> ClosedRange<Int> {
+        max(0, column - 12)...(column + 14)
+    }
+
+    /// Hands the cards this screen's actions as they are now. The copy that
+    /// is handed over has a holder of its own in place of the one it is put
+    /// in, or the two would keep each other alive for good.
+    private func refreshCardActions() {
+        var copy = self
+        copy._cardActions = State(initialValue: TVLibraryCardActions())
+        let screen = copy
+        cardActions.activate = { screen.activate($0, opensPages: $1) }
+        cardActions.move = { screen.moveTV($0, from: $1) }
+        cardActions.remoteMove = { screen.remoteMoveTV($0, from: $1) }
+        cardActions.choices = { screen.media.tvCardChoices(for: $0) }
     }
 
     /// The end of a catalog's row: the whole catalog, and holding Select to
@@ -1832,10 +1854,14 @@ struct MediaCatalogsScreen: View {
             lastFocusedCard = item
             preview(item, when: true)
             // The titles either side, so the artwork is made before the
-            // remote gets there.
-            for neighbour in [slot - 1, slot + 1] where shelf.items.indices.contains(neighbour) {
-                if let art = backdropArt(for: shelf.items[neighbour]) {
-                    LineupArt.prefetch(art.url, pixels: art.pixels)
+            // remote gets there -- once it has stopped. Asked for at every
+            // card of a swipe, a full-screen picture was fetched and made for
+            // each title passed, and pushed the posters out of memory.
+            tvPreview.whenRested {
+                for neighbour in [slot - 1, slot + 1] where shelf.items.indices.contains(neighbour) {
+                    if let art = backdropArt(for: shelf.items[neighbour]) {
+                        LineupArt.prefetch(art.url, pixels: art.pixels)
+                    }
                 }
             }
         case .hero?:
@@ -1847,8 +1873,8 @@ struct MediaCatalogsScreen: View {
         }
     }
 
-    private func activate(_ item: MediaItem, in shelf: TVLibraryShelf) {
-        if let page = pageItem(for: item, opensPages: shelf.opensPages) { pushed = page }
+    private func activate(_ item: MediaItem, opensPages: Bool) {
+        if let page = pageItem(for: item, opensPages: opensPages) { pushed = page }
         else { play(item) }
     }
 
@@ -1984,14 +2010,14 @@ struct MediaCatalogsScreen: View {
                 .font(.inter(24))
                 .onSubmit { submitSearch() }
             HStack(spacing: 14) {
-                TVSelectable(scale: LineupStyle.controlLift, action: {
+                TVSelectable(scale: LineupStyle.controlLift, drawsFocusChrome: false, action: {
                     submitSearch()
                 }) {
                     Text("Done").font(.inter(17, .semibold))
                         .padding(.horizontal, 22).frame(height: 52)
                         .modifier(MediaChromeSurface(prominent: true, radius: 12))
                 }
-                TVSelectable(scale: LineupStyle.controlLift, action: {
+                TVSelectable(scale: LineupStyle.controlLift, drawsFocusChrome: false, action: {
                     clearSearch()
                     searchPresented = false
                 }) {

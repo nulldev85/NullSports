@@ -78,20 +78,34 @@ enum TVSettingsPalette {
     static var focus: Color { LineupStyle.focused }
 }
 
+/// Settings is not rebuilt for a new theme, so its ground and its panel each
+/// watch for one.
 struct TVSettingsBackdrop: View {
+    @AppStorage(LineupAccent.storageKey) private var accentHex = LineupAccent.red.hex
+    @AppStorage(LineupBackgroundTheme.storageKey) private var backgroundRaw = LineupBackgroundTheme.dynamic.rawValue
     var body: some View {
-        LineupStyle.background
-        .accessibilityHidden(true)
+        ground.accessibilityHidden(true)
+    }
+
+    private var ground: Color {
+        LineupGrounds.make(LineupBackgroundTheme(rawValue: backgroundRaw) ?? .dynamic,
+                           accent: .accent(forHex: accentHex))?.background ?? LineupGrounds.charcoal
     }
 }
 
 struct TVSettingsGlass: ViewModifier {
+    @AppStorage(LineupAccent.storageKey) private var accentHex = LineupAccent.red.hex
+    @AppStorage(LineupBackgroundTheme.storageKey) private var backgroundRaw = LineupBackgroundTheme.dynamic.rawValue
+    private var surface: Color {
+        LineupGrounds.make(LineupBackgroundTheme(rawValue: backgroundRaw) ?? .dynamic,
+                           accent: .accent(forHex: accentHex))?.surface ?? LineupStyle.surface
+    }
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: 40, style: .continuous)
         content
             // The charcoal surface covered almost all of a live material
             // blur. Draw that surface directly, without sampling the screen.
-            .background(shape.fill(LineupStyle.surface))
+            .background(shape.fill(surface))
             .overlay(shape.strokeBorder(LineupStyle.line, lineWidth: 1))
             .shadow(color: .black.opacity(0.15), radius: 30, y: 16)
     }
@@ -121,6 +135,9 @@ private struct TVSettingsRowFace: View {
     var brand: MediaServerBrand? = nil
     let title: String
     var value: String? = nil
+    /// Shown in place of `value`, which is still what is read out.
+    var teams: [FollowedTeam] = []
+    var swatch: Color? = nil
     var chevron = true
     var destructive = false
 
@@ -148,11 +165,16 @@ private struct TVSettingsRowFace: View {
             }
             Text(title).font(.inter(24, .medium)).lineLimit(1).minimumScaleFactor(0.8)
             Spacer(minLength: 20)
-            if let value {
-                Text(value)
-                    .font(.inter(19, .semibold))
-                    .lineLimit(1)
-                    .multilineTextAlignment(.trailing)
+            if !teams.isEmpty {
+                FollowedTeamLogoCluster(teams: teams, badgeSize: 42, overlap: 8, countSize: 19)
+            } else if let value {
+                HStack(spacing: 10) {
+                    if let swatch { Circle().fill(swatch).frame(width: 16, height: 16) }
+                    Text(value)
+                        .font(.inter(19, .semibold))
+                        .lineLimit(1)
+                        .multilineTextAlignment(.trailing)
+                }
                     .foregroundStyle(focused ? Color.white.opacity(0.92) : TVSettingsPalette.secondary)
                     .padding(.horizontal, 14).padding(.vertical, 6)
                     .background(Color.white.opacity(focused ? 0.14 : 0.06), in: Capsule())
@@ -167,8 +189,8 @@ private struct TVSettingsRowFace: View {
         .padding(.horizontal, 18).padding(.vertical, 14)
         .frame(minHeight: 74)
         .background(focused ? TVSettingsPalette.focus : Color.white.opacity(0.03), in: shape)
-        .overlay(shape.strokeBorder(focused ? Color.white.opacity(0.55) : Color.white.opacity(0.06),
-                                    lineWidth: focused ? 2 : 1))
+        .overlay(shape.strokeBorder(Color.white.opacity(0.06), lineWidth: 1))
+        .lineupFocusLight(focused, in: shape)
         .opacity(enabled ? 1 : 0.36)
         .animation(.easeOut(duration: 0.15), value: focused)
     }
@@ -180,11 +202,14 @@ struct TVSettingsAction: View {
     let title: String
     let detail: String
     var value: String? = nil
+    var teams: [FollowedTeam] = []
+    var swatch: Color? = nil
     var destructive = false
     let action: () -> Void
     var body: some View {
         TVSelectable(scale: 1, drawsFocusChrome: false, action: action) {
-            TVSettingsRowFace(symbol: symbol, brand: brand, title: title, value: value, destructive: destructive)
+            TVSettingsRowFace(symbol: symbol, brand: brand, title: title, value: value, teams: teams,
+                              swatch: swatch, destructive: destructive)
         }
         .accessibilityLabel(value.map { "\(title), \($0)" } ?? title)
         .accessibilityHint(detail)

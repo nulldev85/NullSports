@@ -82,7 +82,6 @@ struct MobileLiveView: View {
     @AppStorage(SportsCompetitionVisibility.storageKey) private var hiddenCompetitionsRaw = ""
     @AppStorage(SportsSpoilerSettings.hideAllKey) private var noSpoilers = false
     @AppStorage(SportsSpoilerSettings.teamsKey) private var noSpoilerTeamsRaw = ""
-    @AppStorage(LineupHolidayTheme.enabledKey) private var christmasEnabled = false
     @State private var choosingSports = false
     private var hiddenLeagues: Set<SportsLeague> { SportsVisibility.hidden(hiddenLeaguesRaw) }
     private var hiddenCompetitions: Set<String> { SportsCompetitionVisibility.hidden(hiddenCompetitionsRaw) }
@@ -769,13 +768,8 @@ struct MobileLiveView: View {
                     .frame(width: 28, height: 28)
                     .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                 VStack(alignment: .leading, spacing: 1) {
-                    HStack(spacing: 6) {
-                        Text("LINEUP").font(.inter(20, .black)).tracking(-0.5)
-                            .foregroundStyle(LineupStyle.text.opacity(0.95))
-                        if christmasEnabled {
-                            LineupChristmasSparkle(size: 13)
-                        }
-                    }
+                    Text("LINEUP").font(.inter(20, .black)).tracking(-0.5)
+                        .foregroundStyle(LineupStyle.text.opacity(0.95))
                     Text(Date().formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day()).uppercased())
                         .font(.inter(10, .bold)).tracking(0.8).lineLimit(1)
                         .foregroundStyle(LineupStyle.secondary.opacity(0.76))

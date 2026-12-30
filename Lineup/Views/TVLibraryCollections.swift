@@ -75,7 +75,7 @@ struct TVCollectionsScreen: View {
                         .font(.inter(20)).foregroundStyle(LineupPresentationStyle.secondary).padding(.vertical, 10)
                 }
                 ForEach(media.personalCollections) { collection in
-                    TVSelectable(scale: LineupStyle.cardLift, fillRadius: LineupPanelStyle.radius,
+                    TVSelectable(scale: LineupStyle.cardLift, drawsFocusChrome: false,
                                  action: { openedPersonal = collection.id }) {
                         TVCollectionRow(name: collection.name, detail: Self.count(collection.items.count),
                                         symbol: "folder.fill", covers: Array(collection.items.prefix(7)))
@@ -91,7 +91,7 @@ struct TVCollectionsScreen: View {
                     Text("FROM YOUR SERVERS").font(.inter(17, .heavy)).tracking(1)
                         .foregroundStyle(LineupPanelStyle.caption).padding(.top, 22)
                     ForEach(media.collections, id: \.libraryKey) { collection in
-                        TVSelectable(scale: LineupStyle.cardLift, fillRadius: LineupPanelStyle.radius,
+                        TVSelectable(scale: LineupStyle.cardLift, drawsFocusChrome: false,
                                      action: { openedServer = collection }) {
                             TVCollectionRow(name: collection.name,
                                             detail: media.profiles.first { $0.id == collection.serverID }?.name
@@ -158,6 +158,7 @@ private struct TVCollectionRow: View {
                 .foregroundStyle(LineupPresentationStyle.secondary)
         }
         .padding(20)
+        .lineupSelectableLight(in: LineupPanelStyle.shape, over: .behind)
         .background(LineupPresentationStyle.card, in: LineupPanelStyle.shape)
         .task(id: server?.libraryKey) {
             guard let server, let key = cacheKey, directURLs.isEmpty else { return }

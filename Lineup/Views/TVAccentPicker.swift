@@ -35,7 +35,7 @@ struct TVAccentPicker: View {
             HStack {
                 TVAccentButton("Cancel") { dismiss() }.frame(width: 170)
                 Spacer()
-                Text("Accent Color").font(.inter(36, .bold))
+                Text("Custom Theme").font(.inter(36, .bold))
                 Spacer()
                 TVAccentButton("Done", accent: accent, initialFocus: true) {
                     guard applyHex() else { return }
@@ -154,7 +154,7 @@ struct TVAccentPicker: View {
 
     private func swatch(_ hex: String, name: String) -> some View {
         let color = LineupAccent.accent(forHex: hex)
-        return TVSelectable(scale: 1.08, fillRadius: 18, action: { choose(hex) }) {
+        return TVSelectable(scale: 1.08, drawsFocusChrome: false, action: { choose(hex) }) {
             VStack(spacing: 10) {
                 Circle().fill(color.color).frame(width: 54, height: 54)
                     .padding(6)
@@ -168,6 +168,8 @@ struct TVAccentPicker: View {
                     .foregroundStyle(LineupPresentationStyle.secondary)
             }
             .frame(maxWidth: .infinity).padding(.vertical, 8)
+            // Behind it, so the colour being chosen is the colour shown.
+            .lineupSelectableLight(in: RoundedRectangle(cornerRadius: 18, style: .continuous), over: .behind)
         }
         .accessibilityLabel(name)
         .accessibilityAddTraits(draft == hex ? [.isButton, .isSelected] : .isButton)
@@ -179,7 +181,7 @@ struct TVAccentPicker: View {
                 Rectangle().fill(accent.color).frame(width: 5, height: 50)
                 VStack(alignment: .leading, spacing: 5) {
                     Text("LINEUP").font(.inter(30, .heavy))
-                    Text("LIVE SPORTS").font(.inter(12, .bold)).tracking(3)
+                    Text("LIVE SPORTS").font(.inter(17, .bold)).tracking(3)
                         .foregroundStyle(LineupPresentationStyle.secondary)
                 }
                 Spacer()

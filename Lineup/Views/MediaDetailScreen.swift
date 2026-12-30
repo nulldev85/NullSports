@@ -869,12 +869,12 @@ struct MediaDetailScreen: View {
             } else {
                 #if os(tvOS)
                 ScrollView(.horizontal, showsIndicators: false) {
-                    LazyHStack(alignment: .top, spacing: 22) {
+                    LazyHStack(alignment: .top, spacing: MediaEpisodeCard.tvSpacing) {
                         ForEach(episodes) { episode in
                             MediaEpisodeCard(episode: episode,
                                              onPlay: { choosePlayback(episode) },
                                              onSummary: { summaryItem = episode })
-                            .frame(width: 420, alignment: .topLeading)
+                            .frame(width: MediaEpisodeCard.tvWidth, alignment: .topLeading)
                         }
                     }
                     .padding(.vertical, 8)
@@ -924,7 +924,7 @@ struct MediaDetailScreen: View {
                     LazyHStack(spacing: 14) {
                         ForEach(trailers.indices, id: \.self) { index in
                             #if os(tvOS)
-                            TVSelectable(action: { openTVTrailer(trailers[index].1) }) {
+                            TVSelectable(drawsFocusChrome: false, action: { openTVTrailer(trailers[index].1) }) {
                                 trailerCard(title: trailers[index].0, thumbnail: trailers[index].2)
                             }
                             #else
@@ -958,6 +958,9 @@ struct MediaDetailScreen: View {
             }
             .frame(width: trailerWidth, height: trailerWidth * 9 / 16)
             .clipShape(RoundedRectangle(cornerRadius: 12))
+            #if os(tvOS)
+            .lineupSelectableLight(in: RoundedRectangle(cornerRadius: 12), over: .artwork)
+            #endif
             Text(title).font(.inter(.subheadline, .semibold)).lineLimit(1)
         }
         .frame(width: trailerWidth, alignment: .leading)
@@ -976,13 +979,13 @@ struct MediaDetailScreen: View {
             VStack(alignment: .leading, spacing: 14) {
                 detailSectionTitle("Cast", symbol: "person.2")
                 ScrollView(.horizontal, showsIndicators: false) {
-                    LazyHStack(alignment: .top, spacing: 14) {
+                    LazyHStack(alignment: .top, spacing: castSpacing) {
                         ForEach(cast) { person in
                             let portrait = VStack(alignment: .leading, spacing: 6) {
                                 ZStack {
                                     #if os(tvOS)
                                     RoundedRectangle(cornerRadius: 12).fill(LineupStyle.surface)
-                                    LineupArtView(url: media.personImageURL(for: person, of: subject), width: 112) { loaded in
+                                    LineupArtView(url: media.personImageURL(for: person, of: subject), width: castPortraitWidth) { loaded in
                                         if let image = loaded {
                                             image.resizable().scaledToFill()
                                         } else {
@@ -997,6 +1000,9 @@ struct MediaDetailScreen: View {
                                 }
                                 .frame(width: castPortraitWidth, height: castPortraitHeight)
                                 .clipShape(RoundedRectangle(cornerRadius: 12))
+                                #if os(tvOS)
+                                .lineupSelectableLight(in: RoundedRectangle(cornerRadius: 12), over: .artwork)
+                                #endif
                                 Text(person.name).font(.inter(.caption, .semibold)).lineLimit(2)
                                 if let role = person.role, !role.isEmpty {
                                     Text(role).font(.inter(.caption2)).lineLimit(2)
@@ -1006,7 +1012,7 @@ struct MediaDetailScreen: View {
                             .frame(width: castPortraitWidth, alignment: .leading)
                             #if os(tvOS)
                             if siloExtras?.people[person.name] != nil {
-                                TVSelectable(action: { openSiloPerson(named: person.name) }) { portrait }
+                                TVSelectable(drawsFocusChrome: false, action: { openSiloPerson(named: person.name) }) { portrait }
                             } else {
                                 portrait
                             }
@@ -1126,7 +1132,7 @@ struct MediaDetailScreen: View {
             #if os(tvOS)
             // A Menu renders through tvOS's own chrome, which is the bulk this
             // screen had left. Same treatment as Add Shelf: no Menu.
-            TVSelectable(scale: LineupStyle.controlLift, action: { choosingSeason = true }) {
+            TVSelectable(scale: LineupStyle.controlLift, drawsFocusChrome: false, action: { choosingSeason = true }) {
                 HStack(spacing: 7) {
                     Text(selectedSeason?.name ?? "Episodes").font(sectionTitleFont)
                     Image(systemName: "chevron.down").font(.system(size: 14, weight: .bold, design: .rounded))
@@ -1302,15 +1308,24 @@ struct MediaDetailScreen: View {
 
     private var castPortraitWidth: CGFloat {
         #if os(tvOS)
-        112
+        // A name and a part under it, in type read from the couch.
+        176
         #else
         96
         #endif
     }
 
+    private var castSpacing: CGFloat {
+        #if os(tvOS)
+        24
+        #else
+        14
+        #endif
+    }
+
     private var castPortraitHeight: CGFloat {
         #if os(tvOS)
-        150
+        235
         #else
         128
         #endif
@@ -1406,21 +1421,21 @@ struct MediaDetailScreen: View {
 
 #if os(tvOS)
 /// Detail actions keep their pill silhouette at all times and communicate
-/// focus with a clean fill, never with a second rectangular frame around the
-/// button's bounds.
+/// focus with an even light and a rise, never with a frame. Play is white
+/// already, so it waits a shade down and comes up to full white.
 private struct TVMediaActionSurface: ViewModifier {
     @Environment(\.lineupTVSelectableFocused) private var focused
     let prominent: Bool
     let selected: Bool
 
     func body(content: Content) -> some View {
-        let fill = prominent ? Color.white : Color.black.opacity(focused ? 0.78 : 0.55)
+        let fill = prominent ? Color.white.opacity(focused ? 1 : 0.82) : Color.black.opacity(focused ? 0.78 : 0.55)
         let glyph = prominent ? Color.black : selected ? LineupStyle.highlight : Color.white
         content
             .foregroundStyle(glyph)
             .background(fill, in: Capsule())
-            .overlay(Capsule().strokeBorder(Color.white.opacity(focused ? 0.64 : 0.20), lineWidth: 1))
-            .lineupFocusLayer(focused, in: Capsule())
+            .overlay(Capsule().strokeBorder(Color.white.opacity(0.20), lineWidth: 1))
+            .lineupFocusLayer(focused && !prominent, in: Capsule())
             .lineupShadow(.lifted, on: focused)
             .animation(.spring(response: 0.22, dampingFraction: 0.8), value: focused)
     }
@@ -1436,6 +1451,26 @@ struct MediaEpisodeCard: View {
     #endif
     #if os(tvOS)
     @State private var artworkFocused = false
+
+    /// Three to a screen, wide enough for words read from the couch.
+    static let tvWidth: CGFloat = 560
+    /// Clear of the still beside it when the remote raises one.
+    static let tvSpacing: CGFloat = 40
+    // Sizes of its own rather than text styles, which some of the app's
+    // fonts draw at the phone's size here.
+    private static var codeFont: Font { .inter(25, .semibold) }
+    private static var nameFont: Font { .inter(32, .bold) }
+    private static var footerFont: Font { .inter(27, .medium) }
+    private static let codeOpacity = 0.75
+    private static let footerOpacity = 0.8
+    private static let lineGap: CGFloat = 8
+    #else
+    private static var codeFont: Font { .inter(.caption, .semibold) }
+    private static var nameFont: Font { .inter(.subheadline, .bold) }
+    private static var footerFont: Font { .inter(.caption2) }
+    private static let codeOpacity = 0.55
+    private static let footerOpacity = 0.45
+    private static let lineGap: CGFloat = 4
     #endif
     private let originalEpisode: MediaItem
     private var episode: MediaItem { media.displayItem(originalEpisode) }
@@ -1455,7 +1490,7 @@ struct MediaEpisodeCard: View {
             TVSelectable(drawsFocusChrome: false, action: onPlay,
                          onFocusChange: { artworkFocused = $0 }) {
                 artwork(playback: playback)
-                    .frame(height: 236.25)
+                    .frame(height: Self.tvWidth * 9 / 16)
             }
             .tvHoldMenu(episode.name, symbol: "tv") { media.tvEpisodeChoices(for: episode) }
             .accessibilityLabel("Play \(episode.name)")
@@ -1464,26 +1499,26 @@ struct MediaEpisodeCard: View {
                 .aspectRatio(16 / 9, contentMode: .fit)
             #endif
             if let label = episode.episodeCode ?? episode.episodeLabel {
-                Text(label).font(.inter(.caption, .semibold))
-                    .foregroundStyle(LineupStyle.lightPurple.opacity(0.55))
+                Text(label).font(Self.codeFont)
+                    .foregroundStyle(LineupStyle.lightPurple.opacity(Self.codeOpacity))
             }
             // The name, and right under it when it aired and how long it
             // runs. Room is kept for a two-line name and that line together,
             // so a short name keeps its date beside it and the summaries
             // below still line up from card to card.
-            VStack(alignment: .leading, spacing: 4) {
-                Text("A\nA").font(.inter(.subheadline, .bold)).lineLimit(2, reservesSpace: true)
-                Text(" ").font(.inter(.caption2))
+            VStack(alignment: .leading, spacing: Self.lineGap) {
+                Text("A\nA").font(Self.nameFont).lineLimit(2, reservesSpace: true)
+                Text(" ").font(Self.footerFont)
             }
             .hidden()
             .accessibilityHidden(true)
             .frame(maxWidth: .infinity, alignment: .leading)
             .overlay(alignment: .topLeading) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(episode.name).font(.inter(.subheadline, .bold)).lineLimit(2)
+                VStack(alignment: .leading, spacing: Self.lineGap) {
+                    Text(episode.name).font(Self.nameFont).lineLimit(2)
                     if !footer.isEmpty {
-                        Text(footer).font(.inter(.caption2))
-                            .foregroundStyle(LineupStyle.lightPurple.opacity(0.45))
+                        Text(footer).font(Self.footerFont).lineLimit(1).minimumScaleFactor(0.8)
+                            .foregroundStyle(LineupStyle.lightPurple.opacity(Self.footerOpacity))
                     }
                 }
             }
@@ -1513,7 +1548,7 @@ struct MediaEpisodeCard: View {
                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .stroke(LineupStyle.line, lineWidth: 1))
-                .lineupFocusLayer(episodeArtworkIsFocused, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .lineupFocusLayer(episodeArtworkIsFocused, in: RoundedRectangle(cornerRadius: 12, style: .continuous), over: .artwork)
                 .overlay(alignment: .topLeading) {
                     if playback?.watched == true {
                         Image(systemName: "checkmark").font(.system(size: 12, weight: .bold, design: .rounded))
@@ -1554,7 +1589,7 @@ struct MediaEpisodeCard: View {
             LinearGradient(colors: [LineupStyle.raised, LineupStyle.surface],
                 startPoint: .topLeading, endPoint: .bottomTrailing)
             #if os(tvOS)
-            LineupArtView(url: media.imageURL(for: episode, width: 640), width: 360) { loaded in
+            LineupArtView(url: media.imageURL(for: episode, width: Int(Self.tvWidth * 2)), width: Self.tvWidth) { loaded in
                 if let image = loaded { image.resizable().scaledToFill() }
                 else { Image(systemName: "film.fill").font(.inter(.largeTitle)) }
             }

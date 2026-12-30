@@ -48,7 +48,7 @@ struct SoccerCompetitionFilter: View {
 
     var body: some View {
         #if os(tvOS)
-        TVSelectable(scale: LineupStyle.controlLift, action: { choosing = true }) {
+        TVSelectable(scale: LineupStyle.controlLift, fillRadius: 24, action: { choosing = true }) {
             label.padding(.horizontal, 16).frame(height: 48)
                 .background(LineupPanelStyle.well, in: Capsule())
         }

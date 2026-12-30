@@ -35,21 +35,16 @@ struct MobileLibraryTintFill: View {
     let tint: MobileLibraryTint?
     @AppStorage(LineupBackgroundTheme.storageKey) private var backgroundRaw = LineupBackgroundTheme.dynamic.rawValue
     @AppStorage(LineupAccent.storageKey) private var accentHex = LineupAccent.red.hex
-    @AppStorage(LineupHolidayTheme.enabledKey) private var christmasEnabled = false
 
     var body: some View {
         let mode = LineupBackgroundTheme(rawValue: backgroundRaw) ?? .dynamic
-        if christmasEnabled && mode != .black {
-            LineupChristmasBackdrop()
-        } else {
-            switch mode {
-            case .black:
-                Rectangle().fill(Color.black)
-            case .tinted:
-                Rectangle().fill(LineupAccent.accent(forHex: accentHex).tintedGround)
-            case .dynamic:
-                Rectangle().fill(tint?.shown ?? LineupAccent.accent(forHex: accentHex).dynamicGuideGround)
-            }
+        switch mode {
+        case .black:
+            Rectangle().fill(Color.black)
+        case .tinted:
+            Rectangle().fill(LineupAccent.accent(forHex: accentHex).tintedGround)
+        case .dynamic:
+            Rectangle().fill(tint?.shown ?? LineupAccent.accent(forHex: accentHex).dynamicGuideGround)
         }
     }
 }

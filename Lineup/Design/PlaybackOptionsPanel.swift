@@ -98,7 +98,7 @@ struct PlaybackOptionsPanel: View {
         #if os(tvOS)
         15
         #else
-        10.5
+        9
         #endif
     }
 
@@ -139,11 +139,11 @@ struct PlaybackOptionsPanel: View {
                 Spacer(minLength: 0)
                 Capsule()
                     .fill(Color.white.opacity(0.26))
-                    .frame(width: 36, height: 4.5)
+                    .frame(width: 36, height: 4)
                 Spacer(minLength: 0)
             }
-            .padding(.top, 5)
-            .padding(.bottom, 7)
+            .padding(.top, 4)
+            .padding(.bottom, 6)
             .contentShape(Rectangle())
             .gesture(iOSDismissDragGesture)
             #endif
@@ -155,9 +155,10 @@ struct PlaybackOptionsPanel: View {
         .foregroundStyle(LineupStyle.mediaText)
         #if os(tvOS)
         .background {
+            // No material: what little of it showed through was a blur of the
+            // playing picture, made again for every frame of it.
             ZStack {
-                shape.fill(.ultraThinMaterial)
-                shape.fill(Color(red: 0.055, green: 0.060, blue: 0.078).opacity(0.86))
+                shape.fill(Color(red: 0.055, green: 0.060, blue: 0.078).opacity(0.95))
                 VStack(spacing: 0) {
                     LinearGradient(colors: [Color.white.opacity(0.09), .clear],
                                    startPoint: .top, endPoint: .bottom)
@@ -176,7 +177,7 @@ struct PlaybackOptionsPanel: View {
             .allowsHitTesting(false)
         }
         .clipShape(shape)
-        .lineupShadow(.overlay)
+        .background { shape.fill(Color.black.opacity(0.95)).lineupShadow(.overlay) }
         #else
         .background {
             ZStack {
@@ -328,7 +329,7 @@ struct PlaybackOptionsPanel: View {
             HStack(spacing: 2) {
                 ForEach(tabs) { item in iOSTabButton(item) }
             }
-            .padding(3.5)
+            .padding(3)
             .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 15, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 15, style: .continuous)
@@ -339,7 +340,7 @@ struct PlaybackOptionsPanel: View {
         }
         .padding(.horizontal, 12)
         .padding(.top, verticalSizeClass == .compact ? 6 : -8)
-        .padding(.bottom, 8)
+        .padding(.bottom, 6)
         .contentShape(Rectangle())
         .gesture(iOSDismissDragGesture)
         #endif
@@ -417,9 +418,8 @@ struct PlaybackOptionsPanel: View {
                 .font(.system(size: iconSize, weight: .bold, design: .rounded))
                 .foregroundStyle(isFocused ? Color.white : Color.white.opacity(0.84))
                 .frame(width: visualSize, height: visualSize)
-                .background(isFocused ? Color.white.opacity(0.24) : Color.white.opacity(0.10), in: Circle())
-                .overlay(Circle().strokeBorder(isFocused ? Color.white.opacity(0.75) : Color.white.opacity(0.14),
-                                               lineWidth: isFocused ? 2 : 1))
+                .background(isFocused ? Color.white.opacity(0.30) : Color.white.opacity(0.10), in: Circle())
+                .overlay(Circle().strokeBorder(Color.white.opacity(0.14), lineWidth: 1))
                 .frame(width: hitWidth, height: hitHeight)
                 .contentShape(Circle())
             #if os(tvOS)
@@ -439,7 +439,9 @@ struct PlaybackOptionsPanel: View {
 
     private var panelHeight: CGFloat {
         #if os(iOS)
-        verticalSizeClass == .compact ? 176 : 218
+        // Two rows of stats, or about three of anything else, and the edge of
+        // the next to say that it scrolls: the picture keeps the screen.
+        verticalSizeClass == .compact ? 140 : 156
         #else
         560
         #endif
@@ -454,9 +456,9 @@ struct PlaybackOptionsPanel: View {
                 tab = item
             }
         } label: {
-            VStack(spacing: 4) {
+            VStack(spacing: 3) {
                 Image(systemName: item.symbol)
-                    .font(.system(size: 14.5, weight: .semibold, design: .rounded))
+                    .font(.system(size: 13, weight: .semibold, design: .rounded))
                     .foregroundStyle(selected ? LineupStyle.highlight : Color.white.opacity(0.58))
                 Text(item.rawValue)
                     .font(.inter(10, selected ? .bold : .semibold))
@@ -465,7 +467,7 @@ struct PlaybackOptionsPanel: View {
                     .minimumScaleFactor(0.72)
             }
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 8)
+            .padding(.vertical, 5)
             .padding(.horizontal, 2)
             .background {
                 if selected {
@@ -516,8 +518,7 @@ struct PlaybackOptionsPanel: View {
             .padding(.vertical, vPad)
             .background {
                 if isFocused {
-                    Capsule().fill(Color.white.opacity(0.22))
-                        .overlay(Capsule().strokeBorder(Color.white.opacity(0.75), lineWidth: 2))
+                    Capsule().fill(Color.white.opacity(0.28))
                 } else if selected {
                     Capsule().fill(Color.white.opacity(0.15))
                         .overlay(Capsule().strokeBorder(Color.white.opacity(0.22), lineWidth: 1))
@@ -563,9 +564,9 @@ struct PlaybackOptionsPanel: View {
             GridItem(.flexible(), spacing: spacing)
         ]
         #else
-        let spacing: CGFloat = 8
-        let padding: CGFloat = 12
+        let spacing: CGFloat = 6
         let columns = [
+            GridItem(.flexible(), spacing: spacing),
             GridItem(.flexible(), spacing: spacing),
             GridItem(.flexible(), spacing: spacing)
         ]
@@ -576,30 +577,78 @@ struct PlaybackOptionsPanel: View {
                     ForEach(compact) { row in statTile(row) }
                 }
             }
+            #if os(tvOS)
             ForEach(wide) { row in statTile(row) }
+            #else
+            ForEach(wide) { row in statLine(row) }
+            #endif
         }
+        #if os(tvOS)
         .padding(padding)
+        #else
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        #endif
     }
 
     private static func isWideStat(_ row: PlaybackOptionRow) -> Bool {
         let title = row.title.lowercased()
         if title == "formats" || title == "source" { return true }
+        #if os(tvOS)
         return (row.detail?.count ?? 0) > 22
+        #else
+        return (row.detail?.count ?? 0) > 16
+        #endif
     }
+
+    #if os(iOS)
+    /// A stat too long for a tile: its name and value on one line.
+    private func statLine(_ row: PlaybackOptionRow) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        return HStack(spacing: 6) {
+            if let symbol = row.symbol ?? Self.defaultStatSymbol(for: row.title) {
+                Image(systemName: symbol)
+                    .font(.system(size: 10, weight: .semibold, design: .rounded))
+                    .foregroundStyle(Color.white.opacity(0.48))
+            }
+            Text(row.title.uppercased())
+                .font(.inter(statLabelSize, .bold))
+                .tracking(0.5)
+                .foregroundStyle(Color.white.opacity(0.50))
+                .fixedSize()
+            Spacer(minLength: 8)
+            Text(row.detail ?? "—")
+                .font(.interDigits(.caption, .bold))
+                .foregroundStyle(Color.white.opacity(0.96))
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                .truncationMode(.middle)
+        }
+        .padding(.horizontal, 10)
+        .frame(height: 30)
+        .background(Color.white.opacity(0.06), in: shape)
+        .overlay(shape.strokeBorder(Color.white.opacity(0.09), lineWidth: 1))
+        .accessibilityElement(children: .combine)
+    }
+    #endif
 
     private func statTile(_ row: PlaybackOptionRow) -> some View {
         #if os(tvOS)
         let tileRadius: CGFloat = 18
         let hPad: CGFloat = 20
         let vPad: CGFloat = 16
+        let lineSpacing: CGFloat = 8
+        let markSpacing: CGFloat = 6
         let iconSize: CGFloat = 15
         let dotSize: CGFloat = 10
         #else
-        let tileRadius: CGFloat = 14
-        let hPad: CGFloat = 13
-        let vPad: CGFloat = 11
-        let iconSize: CGFloat = 11
-        let dotSize: CGFloat = 7
+        let tileRadius: CGFloat = 12
+        let hPad: CGFloat = 10
+        let vPad: CGFloat = 7
+        let lineSpacing: CGFloat = 3
+        let markSpacing: CGFloat = 4
+        let iconSize: CGFloat = 10
+        let dotSize: CGFloat = 6
         #endif
         let tileShape = RoundedRectangle(cornerRadius: tileRadius, style: .continuous)
         let statusTint = Self.statusColor(for: row)
@@ -608,8 +657,8 @@ struct PlaybackOptionsPanel: View {
         #else
         let isFocused = false
         #endif
-        let tile = VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
+        let tile = VStack(alignment: .leading, spacing: lineSpacing) {
+            HStack(spacing: markSpacing) {
                 if let symbol = row.symbol ?? Self.defaultStatSymbol(for: row.title) {
                     Image(systemName: symbol)
                         .font(.system(size: iconSize, weight: .semibold, design: .rounded))
@@ -617,11 +666,16 @@ struct PlaybackOptionsPanel: View {
                 }
                 Text(row.title.uppercased())
                     .font(.inter(statLabelSize, .bold))
+                    #if os(tvOS)
                     .tracking(0.8)
+                    #else
+                    .tracking(0.3)
+                    .minimumScaleFactor(0.7)
+                    #endif
                     .foregroundStyle(Color.white.opacity(isFocused ? 0.76 : 0.50))
                     .lineLimit(1)
             }
-            HStack(spacing: 9) {
+            HStack(spacing: markSpacing + 3) {
                 if let statusTint {
                     Circle()
                         .fill(statusTint)
@@ -631,19 +685,21 @@ struct PlaybackOptionsPanel: View {
                 Text(row.detail ?? "—")
                     #if os(tvOS)
                     .font(.interDigits(24, .bold))
-                    #else
-                    .font(.interDigits(.subheadline, .bold))
-                    #endif
-                    .foregroundStyle(Color.white.opacity(0.96))
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
+                    #else
+                    .font(.interDigits(.footnote, .bold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                    #endif
+                    .foregroundStyle(Color.white.opacity(0.96))
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, hPad)
         .padding(.vertical, vPad)
-        .background(Color.white.opacity(isFocused ? 0.14 : 0.06), in: tileShape)
-        .overlay(tileShape.strokeBorder(Color.white.opacity(isFocused ? 0.42 : 0.09), lineWidth: isFocused ? 1.5 : 1))
+        .background(Color.white.opacity(isFocused ? 0.22 : 0.06), in: tileShape)
+        .overlay(tileShape.strokeBorder(Color.white.opacity(0.09), lineWidth: 1))
         #if os(tvOS)
         return Button(action: {}) {
             tile
@@ -688,8 +744,7 @@ struct PlaybackOptionsPanel: View {
         let groupSpacing: CGFloat = 20
         let outerPadding: CGFloat = 24
         #else
-        let groupSpacing: CGFloat = 12
-        let outerPadding: CGFloat = 12
+        let groupSpacing: CGFloat = 10
         #endif
         let cardShape = RoundedRectangle(cornerRadius: cardRadius, style: .continuous)
         return LazyVStack(alignment: .leading, spacing: groupSpacing) {
@@ -722,7 +777,12 @@ struct PlaybackOptionsPanel: View {
                 }
             }
         }
+        #if os(tvOS)
         .padding(outerPadding)
+        #else
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        #endif
     }
 
     private static func group(_ entries: [PlaybackOptionRow]) -> [PlaybackOptionGroup] {
@@ -785,8 +845,9 @@ struct PlaybackOptionsPanel: View {
         let chevronSize: CGFloat = 16
         #else
         let hPad: CGFloat = 14
-        let vPad: CGFloat = 9
-        let minHeight: CGFloat = 42
+        // Words that run on need more air than a row with a height of its own.
+        let vPad: CGFloat = row.style == .overview ? 9 : 3
+        let minHeight: CGFloat = 40
         let checkSize: CGFloat = 16
         let chevronSize: CGFloat = 12
         #endif
@@ -807,8 +868,7 @@ struct PlaybackOptionsPanel: View {
                     if focused {
                         let highlightShape = RoundedRectangle(cornerRadius: cardRadius - 4, style: .continuous)
                         highlightShape
-                            .fill(Color.white.opacity(0.12))
-                            .overlay(highlightShape.strokeBorder(Color.white.opacity(0.36), lineWidth: 1.5))
+                            .fill(Color.white.opacity(0.18))
                             .padding(.horizontal, 6)
                             .padding(.vertical, 3)
                     }
@@ -960,22 +1020,38 @@ struct PlaybackSeekTrack: View {
         LineupProgressBar(value: value, reach: reach, height: height, track: .white.opacity(0.24), tint: tint)
             .overlay {
                 if duration.isFinite, duration > 0, !chapters.isEmpty {
-                    Canvas { context, size in
-                        let half = (height + 12) / 2
-                        var marks = Path()
-                        for chapter in chapters where chapter.start > 0 && chapter.start < duration {
-                            let x = size.width * (chapter.start / duration)
-                            marks.move(to: CGPoint(x: x, y: size.height / 2 - half))
-                            marks.addLine(to: CGPoint(x: x, y: size.height / 2 + half))
-                        }
-                        context.stroke(marks, with: .color(.black.opacity(0.65)), style: StrokeStyle(lineWidth: 5, lineCap: .round))
-                        context.stroke(marks, with: .color(.white.opacity(0.94)), style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
-                    }
-                    .frame(height: height + 16)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
+                    PlaybackChapterMarks(duration: duration, chapters: chapters, height: height).equatable()
                 }
             }
+    }
+}
+
+/// The chapters' places on a seek bar, drawn again only when they change
+/// rather than each time the bar moves.
+private struct PlaybackChapterMarks: View, Equatable {
+    let duration: Double
+    let chapters: [PlaybackChapter]
+    let height: CGFloat
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.duration == rhs.duration && lhs.height == rhs.height && lhs.chapters == rhs.chapters
+    }
+
+    var body: some View {
+        Canvas { context, size in
+            let half = (height + 12) / 2
+            var marks = Path()
+            for chapter in chapters where chapter.start > 0 && chapter.start < duration {
+                let x = size.width * (chapter.start / duration)
+                marks.move(to: CGPoint(x: x, y: size.height / 2 - half))
+                marks.addLine(to: CGPoint(x: x, y: size.height / 2 + half))
+            }
+            context.stroke(marks, with: .color(.black.opacity(0.65)), style: StrokeStyle(lineWidth: 5, lineCap: .round))
+            context.stroke(marks, with: .color(.white.opacity(0.94)), style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+        }
+        .frame(height: height + 16)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 

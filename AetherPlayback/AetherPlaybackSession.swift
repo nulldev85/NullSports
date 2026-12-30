@@ -41,6 +41,11 @@ public final class AetherPlaybackSession {
     private var sourceSeekableAtLoad: Bool?
     private var liveSource = false
     private var subtitleDelay: Double = 0
+    private var soundWatch: AetherSoundWatch?
+    private var soundTask: Task<Void, Never>?
+    private var soundRepair: Task<Void, Never>?
+    private var startTask: Task<Void, Never>?
+    private var notes: [String] = []
     public private(set) var isOpen = false
     /// A User-Agent for every request the engine makes for the next load --
     /// its own fetches and, on native HLS, the AVURLAsset's. Nil or empty is
@@ -193,6 +198,9 @@ public final class AetherPlaybackSession {
     deinit {
         loadTask?.cancel()
         seekTask?.cancel()
+        startTask?.cancel()
+        soundTask?.cancel()
+        soundRepair?.cancel()
         // Aether's stop tears down its decode work asynchronously. Keep that
         // operation on its main actor without blocking a tab transition.
         let retained = engine
@@ -275,7 +283,8 @@ public final class AetherPlaybackSession {
 
     public func load(url: URL, startPosition: Double?, isLive: Bool, expectedDuration: Double?, primary: Bool, matchContent: Bool,
                      preferredSubtitleLanguages: [String] = [],
-                     preferredAudioLanguages: [String] = ["en", "eng"], requireNativeVideo: Bool = false) {
+                     preferredAudioLanguages: [String] = ["en", "eng"], requireNativeVideo: Bool = false,
+                     steadyStart: Bool = true) {
         stop()
         let token = generation
         isOpen = true
@@ -291,6 +300,10 @@ public final class AetherPlaybackSession {
         var options = LoadOptions()
         options.isLive = isLive
         options.autoplay = false
+        // A channel's first two seconds are enough to start on. The engine
+        // otherwise waits for a second keyframe, several seconds away on
+        // many channels. A steady start keeps that wait.
+        if isLive, !steadyStart { options.liveStartupSingleSegmentMinimumSeconds = 2 }
         if requireNativeVideo { options.escalatesToSoftwarePath = false }
         #if targetEnvironment(simulator)
         // The simulator lacks the hardware decoder used on an Apple device.
@@ -313,6 +326,7 @@ public final class AetherPlaybackSession {
         // Lineup's provider-backed catch-up is shared by both players. Do not
         // silently enable a second DVR window with different pause semantics.
         options.dvrWindowSeconds = nil
+        if isLive { watchStart(token, patient: steadyStart) }
         loadTask = Task { [weak self] in
             guard let self else { return }
             do {
@@ -340,6 +354,7 @@ public final class AetherPlaybackSession {
                 #if os(iOS)
                 self.pip.refresh()
                 #endif
+                if isLive { self.watchSound(token) }
             } catch is CancellationError {
                 // A newer tune or stop owns the session now.
             } catch {
@@ -360,6 +375,11 @@ public final class AetherPlaybackSession {
         generation = UUID()
         loadTask?.cancel(); loadTask = nil
         seekTask?.cancel(); seekTask = nil
+        startTask?.cancel(); startTask = nil
+        soundTask?.cancel(); soundTask = nil
+        soundRepair?.cancel(); soundRepair = nil
+        if let summary = soundWatch?.summary { notes.append(summary) }
+        soundWatch = nil
         pendingSeek = nil
         isOpen = false
         loading = false
@@ -371,6 +391,87 @@ public final class AetherPlaybackSession {
         engine.stop()
         canvas.display(cues: [], at: 0, videoSize: .zero)
     }
+    /// What was done about a channel's start and its sound since this was last
+    /// asked, for the playback log.
+    public func takeNotes() -> [String] {
+        defer { notes = [] }
+        return notes
+    }
+
+    /// Whether the picture is running, rather than held on its first frame.
+    public var isMoving: Bool { engine.playbackPhase == .playing }
+
+    /// Sees a channel from its first frame to moving. A minute is longer than
+    /// any channel is waited for.
+    private func watchStart(_ token: UUID, patient: Bool) {
+        let start = AetherLiveStart(engine: engine, patient: patient)
+        startTask = Task { [weak self] in
+            for _ in 0..<600 {
+                do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
+                guard let self, self.generation == token else { return }
+                // Paused before it moved: how long it stands still is up to the viewer.
+                guard self.loading || self.wantsToPlay else { return }
+                let done = await start.look(ready: !self.loading)
+                guard self.generation == token else { return }
+                if done {
+                    if let note = start.note { self.notes.append(note) }
+                    return
+                }
+            }
+        }
+    }
+
+    /// Checks a channel's sound against its picture for as long as it is open.
+    private func watchSound(_ token: UUID) {
+        soundWatch = AetherSoundWatch(engine: engine)
+        soundTask = Task { [weak self] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .milliseconds(500)) } catch { return }
+                guard let self, self.generation == token else { return }
+                self.checkSound(token)
+            }
+        }
+    }
+
+    private func checkSound(_ token: UUID) {
+        guard let soundWatch, isOpen, !loading, soundRepair == nil else { return }
+        if soundWatch.uncheckable() {
+            notes.append("This channel's sound is converted as it plays, so its timing can't be checked")
+        }
+        guard let repair = soundWatch.check(audible: soundCanBeRepaired) else { return }
+        soundRepair = Task { [weak self] in
+            defer { if let self, self.generation == token { self.soundRepair = nil } }
+            switch repair {
+            case .realign(let lead):
+                guard await soundWatch.realign(), let self, self.generation == token else { return }
+                self.notes.append(String(format: "The sound had got %.2f s ahead of the picture. Put back in step", lead))
+            case .reopen:
+                self?.notes.append("The channel's clock broke and took the sound with it. Opening it again")
+                do {
+                    try await soundWatch.reopen()
+                } catch is CancellationError { return } catch {
+                    guard let self, self.generation == token, !Task.isCancelled else { return }
+                    // The player reconnects from here, as for any lost channel.
+                    self.failure = error.localizedDescription
+                    return
+                }
+            }
+            guard let self, self.generation == token, !Task.isCancelled else { return }
+            if self.wantsToPlay { self.engine.play() } else { self.engine.pause() }
+        }
+    }
+
+    /// A repair costs a flicker, so it waits until the channel is playing
+    /// where someone can see and hear it.
+    private var soundCanBeRepaired: Bool {
+        guard phase == .playing, wantsToPlay, !muted, level > 0, seekTask == nil else { return false }
+        #if os(iOS)
+        guard !restoringForeground, engine.currentAVPlayer?.isExternalPlaybackActive != true else { return false }
+        if pip.isActuallyActive { return true }
+        #endif
+        return UIApplication.shared.applicationState == .active
+    }
+
     /// An already-running seek can accept its final replacement target even
     /// while the decoder temporarily reports that it is repositioning.
     public var canAcceptSeek: Bool { canSeek || (isOpen && seekTask != nil) }

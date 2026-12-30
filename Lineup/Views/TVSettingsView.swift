@@ -36,10 +36,8 @@ struct AccountView: View {
     @AppStorage(SportsVisibility.storageKey) private var hiddenSports = ""
     @AppStorage(SportsShelfOrder.storageKey) private var sportsShelfOrder = ""
     @AppStorage(LineupFontChoice.storageKey) private var fontChoiceRaw = LineupFontChoice.sfRounded.rawValue
-    @AppStorage(LineupHolidayTheme.enabledKey) private var christmasEnabled = false
-    @AppStorage(LineupHolidayTheme.snowfallKey) private var christmasSnowfall = true
     @AppStorage(CollegeFootballRankings.Poll.storageKey) private var collegePoll = CollegeFootballRankings.Poll.ap.rawValue
-    @State private var choosingAccent = false
+    @State private var choosingTheme = false
     @State private var choosingEngineFor: TVPlaybackPlace?
     @State private var choosingExternalPlayer = false
     @AppStorage(LineupExternalPlayer.storageKey) private var externalPlayerRaw = LineupExternalPlayer.builtIn.rawValue
@@ -49,13 +47,14 @@ struct AccountView: View {
     @State private var reorderingShelves = false
     @State private var clearingHistory = false
     @State private var settingUpFromPhone = false
-    @State private var pendingAccent: String?
+    @State private var pendingTheme: TVThemeView.Choice?
     @AppStorage(TVPlaybackEngine.storageKey) private var playbackEngine = TVPlaybackEngine.vlc.rawValue
     @AppStorage(TVPlaybackPlace.sports.storageKey) private var sportsEngine = ""
     @AppStorage(TVPlaybackPlace.guide.storageKey) private var guideEngine = ""
     @AppStorage(TVPlaybackPlace.library.storageKey) private var libraryEngine = ""
     @AppStorage(TVPlaybackPlace.search.storageKey) private var searchEngine = ""
     @AppStorage(LineupAccent.storageKey) private var accentHex = LineupAccent.red.hex
+    @AppStorage(LineupBackgroundTheme.storageKey) private var backgroundThemeRaw = LineupBackgroundTheme.dynamic.rawValue
     @AppStorage(AppSearchGenre.visibilityKey) private var showsSearchGenres = true
 
     init(selectedTab: Binding<Int>, initialCategory: TVSettingsCategory = .sources) {
@@ -157,13 +156,13 @@ struct AccountView: View {
                     }
                 }
             }
-            .lineupFullScreenCover(isPresented: $choosingAccent, onDismiss: {
-                if let hex = pendingAccent {
-                    pendingAccent = nil
-                    choose(hex)
+            .lineupFullScreenCover(isPresented: $choosingTheme, onDismiss: {
+                if let theme = pendingTheme {
+                    pendingTheme = nil
+                    choose(theme)
                 }
             }) {
-                TVAccentPicker(hex: accentHex) { pendingAccent = $0 }
+                TVThemeView(.init(hex: accentHex, background: backgroundTheme)) { pendingTheme = $0 }
             }
         }
     }
@@ -247,8 +246,7 @@ struct AccountView: View {
                     .padding(.horizontal, 16).frame(height: layout.sidebarRowHeight)
                     .background(focused ? TVSettingsPalette.focus : (selected ? LineupStyle.selected : .clear),
                                 in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .strokeBorder(focused ? Color.white.opacity(0.55) : Color.clear, lineWidth: 2))
+                    .lineupFocusLight(focused, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                 }
                 .lineupFlatButton()
                 .focused($sidebarFocus, equals: item)
@@ -437,13 +435,13 @@ struct AccountView: View {
         return VStack(alignment: .leading, spacing: 16) {
             HStack(spacing: 10) {
                 Text(eyebrow)
-                    .font(.inter(13, .heavy)).tracking(1.1)
+                    .font(.inter(18, .heavy)).tracking(1.1)
                     .foregroundStyle(TVSettingsPalette.secondary)
                 Spacer()
                 HStack(spacing: 7) {
                     Circle().fill(statusColor).frame(width: 8, height: 8)
                     Text(status)
-                        .font(.inter(14, .bold))
+                        .font(.inter(18, .bold))
                         .foregroundStyle(statusColor)
                 }
                 .padding(.horizontal, 12).padding(.vertical, 4)
@@ -477,7 +475,8 @@ struct AccountView: View {
                             .font(.interDigits(21, .heavy))
                             .foregroundStyle(.white)
                         Text(label)
-                            .font(.inter(13, .semibold))
+                            .font(.inter(18, .semibold))
+                            .lineLimit(1).minimumScaleFactor(0.7)
                             .foregroundStyle(TVSettingsPalette.secondary)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -502,7 +501,7 @@ struct AccountView: View {
             TVSettingsSection("Playback Engines")
             ForEach(TVPlaybackPlace.allCases) { place in
                 TVSettingsAction(symbol: place.symbol, title: place.title, detail: place.detail,
-                                 value: engine(for: place).title) { choosingEngineFor = place }
+                                 value: engineLabel(for: place)) { choosingEngineFor = place }
                     .accessibilityIdentifier("settings.engine.\(place.rawValue)")
             }
         }
@@ -581,7 +580,8 @@ struct AccountView: View {
             TVSettingsSection("Your Teams")
             TVSettingsAction(symbol: "star", title: "Follow Your Teams",
                              detail: "Follow teams in NFL, NBA, NHL, MLB and college football.",
-                             value: "\(library.followedTeams.count) following") { managingTeams = true }
+                             value: "\(library.followedTeams.count) following",
+                             teams: library.followedTeams.teams) { managingTeams = true }
             if library.activeProfile != nil {
                 TVSettingsAction(symbol: "star.square.on.square", title: "Preferred Channels",
                                  detail: "Manage the channels saved for your teams. Hold Select on a game to save a different channel.",
@@ -606,32 +606,17 @@ struct AccountView: View {
 
     private var appearanceRows: some View {
         let chosen = LineupAccent.accent(forHex: accentHex)
+        let chosenName = chosen.isPreset ? chosen.name : "#\(chosen.hex)"
         return Group {
-            TVSettingsSection("Color")
-            TVSettingsAction(symbol: "paintpalette", title: "Accent Color",
-                             detail: "Choose from presets, custom colors and My Colors.",
-                             value: chosen.isPreset ? chosen.name : "#\(chosen.hex)") { choosingAccent = true }
+            TVSettingsSection("Theme")
+            TVSettingsAction(symbol: "paintpalette", title: "Theme",
+                             detail: "Choose a color, and Black, that color or Dynamic behind every tab.",
+                             value: backgroundTheme == .tinted ? chosenName : "\(chosenName) · \(backgroundTheme.label(for: chosen))",
+                             swatch: chosen.color) { choosingTheme = true }
             TVSettingsLink(symbol: "textformat", title: "Font",
                            detail: "Choose between SF Pro Rounded, SF Pro, IBM Plex Sans + Mono, and IBM Plex Mono.",
                            value: (LineupFontChoice(rawValue: fontChoiceRaw) ?? .sfRounded).title) {
                 TVFontSettingsView()
-            }
-            TVSettingsSection("Holiday")
-            TVSettingsAction(symbol: "snowflake", title: "Christmas Theme",
-                             detail: christmasEnabled
-                                ? "Evergreen backdrop, festive crimson & gold accents, and optional snowfall."
-                                : "Turn on the seasonal evergreen, crimson & gold Christmas theme.",
-                             value: christmasEnabled ? "On" : "Off") {
-                LineupHolidayTheme.setEnabled(!christmasEnabled)
-            }
-            if christmasEnabled {
-                TVSettingsAction(symbol: "snow", title: "Falling Snow",
-                                 detail: christmasSnowfall
-                                    ? "Gentle snowfall drifts behind menus and pauses during playback."
-                                    : "Turn on gentle ambient snowfall behind menus.",
-                                 value: christmasSnowfall ? "On" : "Off") {
-                    christmasSnowfall.toggle()
-                }
             }
             TVSettingsSection("Search")
             TVSettingsAction(symbol: "magnifyingglass", title: "Show Search Genres",
@@ -676,6 +661,7 @@ struct AccountView: View {
             TVSettingsSection("Lineup")
             TVSettingsInfo(symbol: "app", title: "Version", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "—")
             TVSettingsInfo(symbol: "number", title: "Build", value: Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "—")
+            TVSettingsInfo(symbol: "play.rectangle", title: "AetherEngine", value: PlaybackEngineVersions.aether)
             TVSettingsLink(symbol: "doc.text", title: "Playback Acknowledgements",
                            detail: "AetherEngine, MPVKit and decoder licenses.") { TVPlaybackLicensesView() }
         }
@@ -699,6 +685,12 @@ struct AccountView: View {
         return TVPlaybackEngine(rawValue: own) ?? TVPlaybackEngine(rawValue: playbackEngine) ?? .vlc
     }
 
+    /// AetherEngine is updated often enough that its version is worth seeing.
+    private func engineLabel(for place: TVPlaybackPlace) -> String {
+        let engine = self.engine(for: place)
+        return engine == .aether ? "\(engine.title) \(engine.version)" : engine.title
+    }
+
     private func setEngine(_ engine: TVPlaybackEngine, for place: TVPlaybackPlace) {
         switch place {
         case .sports: sportsEngine = engine.rawValue
@@ -708,9 +700,12 @@ struct AccountView: View {
         }
     }
 
-    private func choose(_ hex: String) {
-        guard hex != accentHex else { return }
-        accentHex = hex
+    private var backgroundTheme: LineupBackgroundTheme { LineupBackgroundTheme(rawValue: backgroundThemeRaw) ?? .dynamic }
+
+    private func choose(_ theme: TVThemeView.Choice) {
+        guard theme != .init(hex: accentHex, background: backgroundTheme) else { return }
+        accentHex = theme.hex
+        backgroundThemeRaw = theme.background.rawValue
         CloudSettingsSync.shared.localSettingsChanged()
     }
 }
@@ -784,8 +779,8 @@ private struct TVPreferredChannelsView: View {
                     // so this is a note, not a reason to delete the preference.
                     if !library.preferenceChannelIsAvailable(entry.preference) {
                         Text("UNAVAILABLE")
-                            .font(.inter(13, .bold)).tracking(0.8)
-                            .padding(.horizontal, 8).frame(height: 24)
+                            .font(.inter(17, .bold)).tracking(0.8)
+                            .padding(.horizontal, 10).frame(height: 28)
                             .background(LineupPresentationStyle.row, in: Capsule())
                             .foregroundStyle(LineupPresentationStyle.secondary)
                     }
@@ -875,7 +870,7 @@ private struct TVPlaybackJournalView: View {
                 LazyVStack(alignment: .leading, spacing: 8) {
                     ForEach(journal.days) { day in
                         Text(day.name.uppercased())
-                            .font(.inter(13, .heavy)).tracking(0.6)
+                            .font(.inter(18, .heavy)).tracking(0.6)
                             .foregroundStyle(LineupPresentationStyle.secondary)
                             .padding(.top, 18)
                         ForEach(Array(day.entries.enumerated()), id: \.offset) { _, entry in
@@ -911,7 +906,9 @@ private struct TVPlaybackJournalRow: View {
         }
         .padding(.horizontal, 20).padding(.vertical, 12)
         .background(LineupPresentationStyle.card, in: shape)
-        .lineupFocusLayer(focused, in: shape)
+        // As wide as its page, so it lights up where it is: growing pushed
+        // both its ends past the edge of the list, which cut them off.
+        .lineupFocusLight(focused, in: shape)
         .contentShape(shape)
         .focusable().focused($focused).focusEffectDisabled()
         .accessibilityElement(children: .combine)
@@ -982,7 +979,7 @@ private struct MatchDiagnosticsRow: View {
         .padding(20)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(LineupPresentationStyle.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .lineupFocusLayer(focused, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .lineupFocusLight(focused, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .focusable().focused($focused).focusEffectDisabled()
         .accessibilityElement(children: .combine)

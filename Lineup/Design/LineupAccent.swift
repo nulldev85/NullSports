@@ -174,7 +174,7 @@ struct LineupAccent: Identifiable, Equatable, Sendable {
 }
 
 /// Thread-safe in-memory cache for hot-path appearance preferences (`LineupAccent`,
-/// `LineupBackgroundTheme`, `LineupFontChoice`, `LineupHolidayTheme`) so scrolling
+/// `LineupBackgroundTheme`, `LineupFontChoice`) so scrolling
 /// never hits `UserDefaults` / `CFPreferences` locks hundreds of times per frame.
 /// Automatically invalidated on `UserDefaults.didChangeNotification`.
 final class LineupAppearanceCache: @unchecked Sendable {
@@ -184,7 +184,8 @@ final class LineupAppearanceCache: @unchecked Sendable {
     private var cachedAccent: LineupAccent?
     private var cachedBackground: LineupBackgroundTheme?
     private var cachedFont: LineupFontChoice?
-    private var cachedChristmas: Bool?
+    /// Outer nil until worked out; inner nil on Dynamic, which has none.
+    private var cachedGrounds: LineupGrounds??
 
     private init() {
         NotificationCenter.default.addObserver(
@@ -201,7 +202,7 @@ final class LineupAppearanceCache: @unchecked Sendable {
         cachedAccent = nil
         cachedBackground = nil
         cachedFont = nil
-        cachedChristmas = nil
+        cachedGrounds = nil
         lock.unlock()
     }
 
@@ -234,6 +235,21 @@ final class LineupAppearanceCache: @unchecked Sendable {
         return resolved
     }
 
+    /// Read for every panel of every screen, so it is worked out once.
+    var grounds: LineupGrounds? {
+        lock.lock()
+        if let cached = cachedGrounds {
+            lock.unlock()
+            return cached
+        }
+        lock.unlock()
+        let resolved = LineupGrounds.make(background, accent: accent)
+        lock.lock()
+        cachedGrounds = .some(resolved)
+        lock.unlock()
+        return resolved
+    }
+
     var font: LineupFontChoice {
         lock.lock()
         if let cached = cachedFont {
@@ -245,20 +261,6 @@ final class LineupAppearanceCache: @unchecked Sendable {
             .flatMap(LineupFontChoice.init(rawValue:)) ?? .sfRounded
         lock.lock()
         cachedFont = resolved
-        lock.unlock()
-        return resolved
-    }
-
-    var christmasEnabled: Bool {
-        lock.lock()
-        if let cached = cachedChristmas {
-            lock.unlock()
-            return cached
-        }
-        lock.unlock()
-        let resolved = UserDefaults.standard.bool(forKey: LineupHolidayTheme.enabledKey)
-        lock.lock()
-        cachedChristmas = resolved
         lock.unlock()
         return resolved
     }
@@ -286,26 +288,77 @@ enum LineupBackgroundTheme: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
-/// Shared background canvas honoring Black, <Accent>, Dynamic, and opt-in Christmas theme.
+/// The Christmas theme is gone. While it was on it stood its own crimson and
+/// solid ground in for the viewer's accent and background, so a device that
+/// still has it on gets back the ones it kept. A colour chosen since is the
+/// viewer's own, and stays.
+enum LineupRetiredChristmasTheme {
+    private static let prefix = "lineup.appearance.christmas"
+    static let enabledKey = prefix + "Theme.v1"
+    static let previousAccentKey = prefix + "PreviousAccent.v1"
+    static let previousBackgroundKey = prefix + "PreviousBackground.v1"
+    static let snowfallKey = prefix + "Snowfall.v1"
+    static let crimsonHex = "DC2433"
+
+    static func putBack(in defaults: UserDefaults = .standard) {
+        if defaults.bool(forKey: enabledKey), defaults.string(forKey: LineupAccent.storageKey) == crimsonHex {
+            defaults.set(defaults.string(forKey: previousAccentKey) ?? LineupAccent.red.hex, forKey: LineupAccent.storageKey)
+            if defaults.string(forKey: LineupBackgroundTheme.storageKey) == LineupBackgroundTheme.tinted.rawValue,
+               let background = defaults.string(forKey: previousBackgroundKey) {
+                defaults.set(background, forKey: LineupBackgroundTheme.storageKey)
+            }
+        }
+        for key in [enabledKey, previousAccentKey, previousBackgroundKey, snowfallKey] { defaults.removeObject(forKey: key) }
+    }
+}
+
+/// The television's page and what stands on it, for a background other than
+/// Dynamic. Its panels are opaque, so each is the ground a step lighter: the
+/// charcoal ones would sit on a coloured page as grey patches.
+struct LineupGrounds: Equatable, Sendable {
+    static let charcoal = Color(red: 28 / 255, green: 28 / 255, blue: 30 / 255)
+    let background: Color
+    let sidebar: Color
+    let surface: Color
+    let selected: Color
+
+    /// Nil on Dynamic, which keeps the television's own charcoal.
+    static func make(_ theme: LineupBackgroundTheme, accent: LineupAccent) -> LineupGrounds? {
+        switch theme {
+        case .dynamic: nil
+        case .black: LineupGrounds(.black)
+        case .tinted: LineupGrounds(UIColor(accent.tintedGround))
+        }
+    }
+
+    private init(_ ground: UIColor) {
+        var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0, alpha: CGFloat = 0
+        ground.getRed(&red, green: &green, blue: &blue, alpha: &alpha)
+        func lifted(_ amount: CGFloat) -> Color {
+            Color(red: red + (1 - red) * amount, green: green + (1 - green) * amount, blue: blue + (1 - blue) * amount)
+        }
+        background = lifted(0)
+        sidebar = lifted(0.04)
+        surface = lifted(0.085)
+        selected = lifted(0.15)
+    }
+}
+
+/// Shared background canvas honoring Black, <Accent> and Dynamic.
 struct LineupThemeBackdrop: View {
     @AppStorage(LineupBackgroundTheme.storageKey) private var backgroundRaw = LineupBackgroundTheme.dynamic.rawValue
     @AppStorage(LineupAccent.storageKey) private var accentHex = LineupAccent.red.hex
-    @AppStorage(LineupHolidayTheme.enabledKey) private var christmasEnabled = false
 
     var body: some View {
         let mode = LineupBackgroundTheme(rawValue: backgroundRaw) ?? .dynamic
         let accent = LineupAccent.accent(forHex: accentHex)
-        if christmasEnabled && mode != .black {
-            LineupChristmasBackdrop()
-        } else {
-            switch mode {
-            case .black:
-                Color.black
-            case .tinted:
-                accent.tintedGround
-            case .dynamic:
-                accent.dynamicGuideGround
-            }
+        switch mode {
+        case .black:
+            Color.black
+        case .tinted:
+            accent.tintedGround
+        case .dynamic:
+            accent.dynamicGuideGround
         }
     }
 }

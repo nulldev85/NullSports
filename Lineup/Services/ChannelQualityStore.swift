@@ -157,6 +157,12 @@ final class ChannelQualityStore {
 
     /// Looks up the best playback-verified quality for a channel from its
     /// playback URLs, direct URL, or Xtream host + stream ID.
+    /// The size of the picture this exact address last gave, not the best of
+    /// the channel's addresses.
+    func measuredHeight(of url: URL, now: Date = Date()) -> Int? {
+        validEntry(for: Self.urlKey(url), now: now)?.height
+    }
+
     func quality(for stream: XtreamStream, serverURL: String? = nil, urls: [URL] = [], now: Date = Date()) -> VerifiedChannelQuality? {
         _ = revision
         var candidates: [VerifiedChannelQuality] = []

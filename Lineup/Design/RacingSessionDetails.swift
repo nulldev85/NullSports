@@ -11,7 +11,7 @@ struct RacingSessionDetails: View {
             HStack(spacing: 16) {
                 SportsMark(league: current.league, size: 58)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(current.league.fullName.uppercased()).font(.inter(13, .heavy)).foregroundStyle(LineupPanelStyle.caption)
+                    Text(current.league.fullName.uppercased()).font(.inter(phone: 13, tv: 18, .heavy)).foregroundStyle(LineupPanelStyle.caption)
                     Text(current.eventName ?? current.league.fullName).font(.inter(25, .bold)).fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 8)

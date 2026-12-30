@@ -137,8 +137,14 @@ private struct IntegrationPosterFocus: ViewModifier {
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
         content.padding(8)
+            #if os(tvOS)
+            .lineupFocusLight(focused, in: shape, over: .behind)
+            .background(LineupPresentationStyle.card, in: shape)
+            .modifier(LineupFocusLift(focused: focused, scales: false))
+            #else
             .background(LineupPresentationStyle.card, in: shape)
             .lineupFocusLayer(focused, in: shape, lifts: false)
+            #endif
             .scaleEffect(focused ? 1.035 : 1)
             .animation(.easeOut(duration: 0.16), value: focused)
     }

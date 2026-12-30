@@ -41,7 +41,7 @@ struct TVPlaybackLicensesView: View {
                         .font(.inter(21)).foregroundStyle(LineupPresentationStyle.secondary)
                 }
                 Spacer(minLength: 20)
-                TVSelectable(scale: LineupStyle.controlLift, fillRadius: 24, action: { dismiss() }, requestInitialFocus: true) {
+                TVSelectable(scale: LineupStyle.controlLift, fillRadius: 28, action: { dismiss() }, requestInitialFocus: true) {
                     Label("Back", systemImage: "chevron.left")
                         .font(.inter(22, .semibold))
                         .foregroundStyle(LineupPresentationStyle.text)
@@ -85,11 +85,11 @@ private struct TVLicenseChunkCard: View {
                 .multilineTextAlignment(.leading)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(22)
-                .background(Color.white.opacity(focused ? 0.12 : 0.05),
+                .background(Color.white.opacity(focused ? 0.20 : 0.05),
                             in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .strokeBorder(Color.white.opacity(focused ? 0.45 : 0.08), lineWidth: focused ? 2 : 1)
+                        .strokeBorder(Color.white.opacity(0.08), lineWidth: 1)
                 )
         }
         .lineupFlatButton()

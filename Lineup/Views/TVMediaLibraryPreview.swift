@@ -64,7 +64,23 @@ final class TVMediaPreviewState: ObservableObject {
     private var focusedPosterIDs: Set<String> = []
     private var detailLoad: Task<Void, Never>?
 
-    func suspend() { detailLoad?.cancel(); detailLoad = nil; focusedPosterIDs.removeAll() }
+    private var restedWork: Task<Void, Never>?
+
+    func suspend() {
+        detailLoad?.cancel(); detailLoad = nil; focusedPosterIDs.removeAll()
+        restedWork?.cancel(); restedWork = nil
+    }
+
+    /// Work for once the remote has stopped, replacing any still waiting from
+    /// the title before.
+    func whenRested(_ work: @escaping @MainActor () -> Void) {
+        restedWork?.cancel()
+        restedWork = Task { @MainActor in
+            do { try await Task.sleep(for: .milliseconds(160)) } catch { return }
+            guard !Task.isCancelled else { return }
+            work()
+        }
+    }
 
     func setInitial(_ initial: MediaItem?) {
         guard item == nil else { return }
@@ -130,6 +146,103 @@ struct TVMediaLibraryCanvas: View {
 
     var body: some View {
         TVMediaCinematicBackdrop(item: preview.item)
+    }
+}
+
+/// The title's words over the artwork, for the same reason a view of their
+/// own: a new title draws these again and nothing under them.
+struct TVMediaLibraryWords: View {
+    @ObservedObject var preview: TVMediaPreviewState
+    let compact: Bool
+
+    var body: some View {
+        TVMediaLibraryPreview(item: preview.item, steady: true, compact: compact)
+    }
+}
+
+/// What a card in the Library's row does. The screen fills this in each time
+/// it is drawn; a card that isn't drawn with it finds what is current here.
+@MainActor
+final class TVLibraryCardActions {
+    var activate: (_ item: MediaItem, _ opensPages: Bool) -> Void = { _, _ in }
+    var move: (MoveCommandDirection, TVLibraryFocus) -> Void = { _, _ in }
+    var remoteMove: (MoveCommandDirection, TVLibraryFocus) -> Bool = { _, _ in false }
+    var choices: (MediaItem) -> [TVChoice] = { _ in [] }
+}
+
+/// One slot of the Library's row: the card, and what the remote does on it.
+///
+/// Every slot of a shelf is built, so the focus engine always has somewhere to
+/// go. That made each press of the remote draw every card of the shelf again.
+/// Compared by what it shows, a press draws the card left, the card reached
+/// and the odd one at the edge.
+struct TVLibraryCard: View, Equatable {
+    let item: MediaItem
+    let slot: Int
+    let shape: MediaArtShape
+    /// Continue Watching's and Up Next's wide card.
+    let watching: Bool
+    let opensPages: Bool
+    let focused: Bool
+    /// Too far off screen to fetch its art yet.
+    let deferred: Bool
+    /// Near enough to the screen to be drawn. Further out the slot is only
+    /// its size, there for the focus engine and the row's length.
+    let drawn: Bool
+    let focus: FocusState<TVLibraryFocus?>.Binding
+    let actions: TVLibraryCardActions
+
+    /// What the card is drawn from. Its actions and the focus it reports to
+    /// are the same ones for as long as the screen lives.
+    nonisolated static func == (lhs: TVLibraryCard, rhs: TVLibraryCard) -> Bool {
+        lhs.slot == rhs.slot && lhs.focused == rhs.focused && lhs.deferred == rhs.deferred
+            && lhs.drawn == rhs.drawn && lhs.shape == rhs.shape && lhs.watching == rhs.watching
+            && lhs.opensPages == rhs.opensPages && lhs.item == rhs.item
+    }
+
+    var body: some View {
+        Group {
+            if !drawn {
+                outline
+            } else if watching {
+                ContinueWatchingCard(item: item, width: ContinueWatchingCard.shelfWidth)
+            } else {
+                MediaItemCard(item: item, shape: shape)
+            }
+        }
+        .environment(\.lineupArtDeferred, deferred)
+        .id(item.libraryKey)
+        .environment(\.lineupTVSelectableFocused, focused)
+        .contentShape(Rectangle())
+        .focusable()
+        .focused(focus, equals: .card(slot))
+        .focusEffectDisabled()
+        .tvSelectAction { actions.activate(item, opensPages) }
+        .tvRemoteTrackFocus(focused, select: { actions.activate(item, opensPages) },
+                            move: { actions.remoteMove($0, .card(slot)) })
+        .onMoveCommand { actions.move($0, .card(slot)) }
+        .scaleEffect(focused ? LineupStyle.cardLift : 1)
+        .zIndex(focused ? 10 : 0)
+        .animation(.spring(response: 0.24, dampingFraction: 0.8), value: focused)
+        .tvHoldMenu(item.name, symbol: item.type == "Episode" ? "tv" : "film") { actions.choices(item) }
+    }
+
+    /// The size of the card that will be here, artwork and title. Too faint to
+    /// see but not clear, which the focus engine might pass over.
+    @ViewBuilder
+    private var outline: some View {
+        let faint = Color.black.opacity(0.02)
+        if watching {
+            faint.frame(width: ContinueWatchingCard.shelfWidth,
+                        height: ContinueWatchingCard.height(for: ContinueWatchingCard.shelfWidth))
+        } else {
+            VStack(alignment: .leading, spacing: 10) {
+                faint.frame(maxWidth: .infinity)
+                    .aspectRatio(shape.ratio, contentMode: .fit)
+                Text(" ").font(.inter(22, .semibold)).lineLimit(2, reservesSpace: true)
+            }
+            .accessibilityLabel(item.name)
+        }
     }
 }
 

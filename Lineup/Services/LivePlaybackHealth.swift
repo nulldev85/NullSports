@@ -25,6 +25,14 @@ struct LivePlaybackHealth {
     private var lastBytes: Int?
     private var lastBuffer: Double?
     private var hadVideo = false
+    /// When the first picture was seen, and when one that had been moving
+    /// first stood still for a couple of seconds.
+    private var firstPicture: TimeInterval?
+    /// When the picture first ran, which can be well after it first showed.
+    private var firstMotion: TimeInterval?
+    private var heldSince: TimeInterval?
+    private var lastObserved: TimeInterval?
+    private(set) var firstHold: TimeInterval?
     /// How long a picture may stand still with nothing arriving before the
     /// stream counts as lost. Twelve seconds for a channel, where the remedy
     /// is to reconnect; a film on a slow link can buffer longer than that and
@@ -60,14 +68,34 @@ struct LivePlaybackHealth {
     /// Whether a picture has been shown since the stream was opened.
     var hasShownPicture: Bool { hadVideo }
 
+    /// How long the stream took to show its first picture.
+    var timeToPicture: TimeInterval? { firstPicture.map { $0 - started } }
+
+    /// How long it took until that picture was running.
+    var timeToMotion: TimeInterval? { firstMotion.map { $0 - started } }
+
+    /// Whether the picture stood still, or was lost, within `window` of first
+    /// appearing.
+    func stalledEarly(within window: TimeInterval, lostAt: TimeInterval? = nil) -> Bool {
+        guard let firstPicture, let held = firstHold ?? lostAt else { return false }
+        return held - firstPicture <= window
+    }
+
     /// How long since the stream was opened.
     func age(now: TimeInterval) -> TimeInterval { now - started }
 
     /// Byte counters can wrap. Engines without a counter can report how much
     /// playable data they are adding to their forward buffer.
-    mutating func observe(now: TimeInterval, playing: Bool, video: Bool,
+    ///
+    /// `moving` is false while an engine holds the first picture still. It has
+    /// come, but it cannot be said to have stopped before it ever ran.
+    mutating func observe(now: TimeInterval, playing: Bool, video: Bool, moving: Bool = true,
                           time: Int32, frames: Int?, bytes: Int? = nil, bufferedAhead: Double? = nil,
                           failed: Bool) -> Bool {
+        // Nothing was watched while it was paused or in the background, so a
+        // gap between looks is not the picture standing still.
+        if let lastObserved, now - lastObserved > 2.5 { heldSince = nil }
+        lastObserved = now
         if failed && now - started >= 2 {
             stall = .failed
             return true
@@ -93,11 +121,21 @@ struct LivePlaybackHealth {
         lastFrames = frames
         if video && progress {
             hadVideo = true
+            if firstPicture == nil { firstPicture = now }
+            if moving, firstMotion == nil { firstMotion = now }
+            heldSince = nil
             lastProgress = now
             lastData = now
             if healthySince == nil { healthySince = now }
         } else if now - lastProgress > 3 {
             healthySince = nil
+        }
+        if firstMotion != nil, !(video && progress) {
+            if let heldSince {
+                if firstHold == nil, now - heldSince >= 2 { firstHold = heldSince }
+            } else {
+                heldSince = now
+            }
         }
         // Still arriving, the picture is given longer to come back.
         let arriving = now - lastData < stallLimit

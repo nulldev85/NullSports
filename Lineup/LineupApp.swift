@@ -21,6 +21,7 @@ struct LineupApp: App {
     init() {
         LineupFonts.registerBundledFonts()
         forgetThemeChoice()
+        LineupRetiredChristmasTheme.putBack()
         // Subtitle files a run that ended mid-title left behind.
         let launched = Date()
         Task.detached(priority: .utility) { OnlineSubtitleFiles.removeLeftovers(before: launched) }

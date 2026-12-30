@@ -42,7 +42,9 @@ enum LibraryMetadataIdentity {
     /// numeric library ID is never assumed to be a TMDB or TVDB identifier.
     static func packed(_ item: MediaItem) -> Packed? {
         let compact = item.id.replacingOccurrences(of: "-", with: "")
-        guard compact.count == 32 else { return nil }
+        // The layout's first byte, looked at before the rest is read: this is
+        // asked of every card drawn, and most servers' ids are 32 digits too.
+        guard compact.count == 32, compact.prefix(2).lowercased() == "a1" else { return nil }
         let chars = Array(compact)
         var bytes: [UInt8] = []
         for offset in stride(from: 0, to: 32, by: 2) {
@@ -78,10 +80,12 @@ enum LibraryMetadataIdentity {
 
     static func explicitID(_ value: String) -> (provider: String, value: String)? {
         let text = value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if text.range(of: "^tt[0-9]{7,}$", options: .regularExpression) != nil,
+        // The plain look at how it starts comes first: a pattern is compiled
+        // each time it is used, and a title is almost never an id.
+        if text.hasPrefix("tt"), text.range(of: "^tt[0-9]{7,}$", options: .regularExpression) != nil,
            let id = positiveID("imdb", text) { return ("imdb", id) }
         for source in ["tmdb", "tvdb", "imdb"] {
-            if text.range(of: "^" + source + "[:/\\-](tt)?[0-9]+$", options: .regularExpression) != nil,
+            if text.hasPrefix(source), text.range(of: "^" + source + "[:/\\-](tt)?[0-9]+$", options: .regularExpression) != nil,
                let id = positiveID(source, String(text.dropFirst(source.count + 1))) { return (source, id) }
         }
         return nil
@@ -135,5 +139,48 @@ enum LibraryMetadataIdentity {
         return [source.rawValue, raw.libraryKey, raw.type, raw.name, String(raw.productionYear ?? 0),
                 ids, raw.seriesID ?? "", raw.seriesName ?? "", String(raw.parentIndexNumber ?? -1),
                 String(raw.indexNumber ?? -1)].joined(separator: "|")
+    }
+}
+
+/// Each title's `requestKey`, kept.
+///
+/// A card asks for its title's key a dozen times each time it is drawn --
+/// for its name, its poster, its backdrop, its progress -- and working one
+/// out reads, checks and sorts the title's ids every time. A kept key is used
+/// only while everything it was made from is unchanged.
+@MainActor
+final class LibraryMetadataKeyMemo {
+    private struct Slot: Hashable {
+        let source: LibraryMetadataSource
+        let serverID: UUID?
+        let id: String
+    }
+    private var kept: [Slot: (identity: MediaItem.MetadataIdentity, key: String)] = [:]
+    private static let limit = 8_000
+
+    func key(for item: MediaItem, source: LibraryMetadataSource) -> String {
+        let slot = Slot(source: source, serverID: item.serverID, id: item.id)
+        let identity = item.metadataIdentity
+        if let held = kept[slot], held.identity == identity { return held.key }
+        let key = LibraryMetadataIdentity.requestKey(item, source: source)
+        if kept.count >= Self.limit { kept.removeAll(keepingCapacity: true) }
+        kept[slot] = (identity, key)
+        return key
+    }
+}
+
+/// `MediaTitleMatch.normalized`, kept for the names the Library asks after
+/// over and over: the shows on its cards and in its history.
+@MainActor
+final class MediaTitleNameMemo {
+    private var kept: [String: String] = [:]
+    private static let limit = 8_000
+
+    func normalized(_ name: String) -> String {
+        if let held = kept[name] { return held }
+        let value = MediaTitleMatch.normalized(name)
+        if kept.count >= Self.limit { kept.removeAll(keepingCapacity: true) }
+        kept[name] = value
+        return value
     }
 }

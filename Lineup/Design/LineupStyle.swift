@@ -468,12 +468,14 @@ enum LineupStyle {
     static var selected: Color { LineupPresentationStyle.row }
     static var focused: Color { LineupPresentationStyle.row }
     #else
-    static var background: Color { palette.background }
-    static var surface: Color { palette.surface }
-    static var raised: Color { palette.raised }
-    static var sidebarRow: Color { palette.sidebar }
-    static var selected: Color { palette.selected }
-    static var focused: Color { palette.focused }
+    /// Set by Black or a theme's colour; Dynamic is the palette's charcoal.
+    private static var grounds: LineupGrounds? { LineupAppearanceCache.shared.grounds }
+    static var background: Color { grounds?.background ?? palette.background }
+    static var surface: Color { grounds?.surface ?? palette.surface }
+    static var raised: Color { grounds?.surface ?? palette.raised }
+    static var sidebarRow: Color { grounds?.sidebar ?? palette.sidebar }
+    static var selected: Color { grounds?.selected ?? palette.selected }
+    static var focused: Color { grounds?.selected ?? palette.focused }
     #endif
     /// The accent the viewer chose, on the phone and the television alike.
     static var highlight: Color {
@@ -561,76 +563,112 @@ enum LineupStyle {
 }
 
 extension LineupStyle {
-    /// What the remote is on wears a light, see-through white layer.
-    ///
-    /// Focus used to be told five ways -- a fill a shade lighter, a blue rim,
-    /// a lilac rim, a glow, a lift -- each screen choosing its own, so moving
-    /// between them meant learning again where you were. It is one thing now,
-    /// everywhere: the same faint white over the focused card, row, chip or
-    /// button, light enough to read through, with one crisp edge.
+    /// What is chosen on the phone wears a light, see-through white layer
+    /// with one crisp edge.
     static let focusLayer = Color.white.opacity(0.12)
     static let focusEdge = Color.white.opacity(0.6)
+
+    #if os(tvOS)
+    /// What the remote is on lights up, evenly from edge to edge, and rises.
+    /// There is no frame and no shine: a frame bright along the top and grey
+    /// along the bottom, with a sheen between, read as a smudge on anything
+    /// as wide as a row of results.
+    static let focusLight = Color.white.opacity(0.20)
+    /// For what can't rise, being packed edge to edge with its neighbours.
+    static let focusLightFlush = Color.white.opacity(0.28)
+    /// Artwork isn't washed over; it takes a hairline and rises further.
+    static let focusHairline = Color.white.opacity(0.45)
+    static let focusHairlineWidth: CGFloat = 1.5
+    #endif
 }
 
-extension View {
-    /// What is focused, shown.
-    ///
-    /// On the television nothing is drawn over it: no frame, no wash. It
-    /// rises -- a step larger, a shadow under it, above its neighbours -- so
-    /// a poster, a channel or a game looks as it is, only nearer. Inside
-    /// something that already rises (`TVSelectable`, `focusLift`) it adds
-    /// nothing, and where the caller scales the view itself (`lifts: false`)
-    /// it adds only the shadow.
-    ///
-    /// On the phone, which has no remote, it is the layer it always was.
-    @ViewBuilder
-    func lineupFocusLayer<S: InsettableShape>(_ focused: Bool, in shape: S, edge: Bool = true,
-                                              lifts: Bool = true) -> some View {
-        #if os(tvOS)
-        self
+/// What the remote's light falls on.
+enum LineupFocusSurface {
+    /// A row, a chip, a button: lit evenly, over what it says.
+    case control
+    /// A poster or a still: a hairline around it, and nothing over it.
+    case artwork
+    /// Lit from behind, so what stands on it -- posters, colours, small
+    /// type -- keeps its own look. Goes before the view's own background.
+    case behind
+}
+
+#if os(tvOS)
+/// The light alone, for a control that does its own rising.
+private struct LineupFocusLight<S: InsettableShape>: ViewModifier {
+    let focused: Bool
+    let shape: S
+    let surface: LineupFocusSurface
+
+    func body(content: Content) -> some View {
+        content
+            .background {
+                if focused && surface == .behind { shape.fill(LineupStyle.focusLight) }
+            }
             .overlay {
                 if focused {
-                    ZStack {
-                        // Subtle top gallery-glass sheen so focused art catches light
-                        // cleanly without washing out the poster underneath.
-                        shape.fill(
-                            LinearGradient(
-                                stops: [
-                                    .init(color: Color.white.opacity(0.14), location: 0),
-                                    .init(color: Color.white.opacity(0.03), location: 0.34),
-                                    .init(color: .clear, location: 0.62)
-                                ],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            )
-                        )
-                        if edge {
-                            shape.strokeBorder(
-                                LinearGradient(
-                                    colors: [
-                                        Color.white.opacity(0.96),
-                                        Color.white.opacity(0.74),
-                                        Color.white.opacity(0.46)
-                                    ],
-                                    startPoint: .top,
-                                    endPoint: .bottom
-                                ),
-                                lineWidth: 3
-                            )
+                    Group {
+                        switch surface {
+                        case .control: shape.fill(LineupStyle.focusLight)
+                        case .artwork: shape.strokeBorder(LineupStyle.focusHairline,
+                                                          lineWidth: LineupStyle.focusHairlineWidth)
+                        case .behind: EmptyView()
                         }
                     }
                     .allowsHitTesting(false)
                 }
             }
-            .shadow(color: focused && edge ? Color.white.opacity(0.22) : .clear,
-                    radius: focused && edge ? 12 : 0)
-            .modifier(LineupFocusLift(focused: focused, scales: lifts))
+    }
+}
+
+/// The same, reading focus from the `TVSelectable` around it.
+private struct LineupSelectableLight<S: InsettableShape>: ViewModifier {
+    @Environment(\.lineupTVSelectableFocused) private var focused
+    let shape: S
+    let surface: LineupFocusSurface
+
+    func body(content: Content) -> some View {
+        content.modifier(LineupFocusLight(focused: focused, shape: shape, surface: surface))
+    }
+}
+
+extension View {
+    func lineupFocusLight<S: InsettableShape>(_ focused: Bool, in shape: S,
+                                              over surface: LineupFocusSurface = .control) -> some View {
+        modifier(LineupFocusLight(focused: focused, shape: shape, surface: surface))
+    }
+
+    func lineupSelectableLight<S: InsettableShape>(in shape: S, over surface: LineupFocusSurface) -> some View {
+        modifier(LineupSelectableLight(shape: shape, surface: surface))
+    }
+}
+#endif
+
+extension View {
+    /// What is focused, shown.
+    ///
+    /// On the television it lights up and rises: a step larger, a shadow
+    /// under it, above its neighbours. Artwork takes a hairline instead of
+    /// the light, so a poster looks as it is, only nearer. Inside something
+    /// that already rises (`TVSelectable`, `focusLift`) only artwork rises
+    /// again, by a little, and where the caller scales the view itself
+    /// (`lifts: false`) this adds only the light and the shadow.
+    ///
+    /// On the phone, which has no remote, it is the layer it always was.
+    @ViewBuilder
+    func lineupFocusLayer<S: InsettableShape>(_ focused: Bool, in shape: S,
+                                              over surface: LineupFocusSurface = .control,
+                                              lifts: Bool = true) -> some View {
+        #if os(tvOS)
+        self
+            .lineupFocusLight(focused, in: shape, over: surface)
+            .modifier(LineupFocusLift(focused: focused, scales: lifts, artwork: surface == .artwork))
         #else
         overlay {
             if focused {
                 ZStack {
                     shape.fill(LineupStyle.focusLayer)
-                    if edge { shape.strokeBorder(LineupStyle.focusEdge, lineWidth: 1.5) }
+                    shape.strokeBorder(LineupStyle.focusEdge, lineWidth: 1.5)
                 }
                 .allowsHitTesting(false)
             }
@@ -658,12 +696,17 @@ struct LineupFocusLift: ViewModifier {
     @Environment(\.lineupLiftedByParent) private var liftedByParent
     let focused: Bool
     var scales = true
+    var artwork = false
 
     static let scale: CGFloat = 1.06
+    /// What a picture adds to the card it is on, since it has no light over
+    /// it to say the remote is there.
+    static let artworkScale: CGFloat = 1.03
 
     func body(content: Content) -> some View {
         if liftedByParent {
             content
+                .scaleEffect(focused && scales && artwork ? Self.artworkScale : 1)
         } else {
             content
                 .scaleEffect(focused && scales ? Self.scale : 1)
@@ -1089,8 +1132,8 @@ struct TVSelectable<Content: View>: View {
     /// Defaults to the card step, which is what most of these wrap. A control
     /// passes LineupStyle.controlLift.
     var scale: CGFloat = LineupStyle.cardLift
-    /// The corner of the focus layer, which sits a little outside the label so
-    /// a borderless row or a word gets a highlight with room around it.
+    /// The corner of the light over the label. It covers the label exactly, so
+    /// a label with a ground of its own needs the same corner here.
     var fillRadius: CGFloat = 12
     /// Cards whose visible target is only their artwork, and controls that own
     /// a pill surface, turn this off and use `lineupTVSelectableFocused` to
@@ -1106,36 +1149,7 @@ struct TVSelectable<Content: View>: View {
         content
             .environment(\.lineupTVSelectableFocused, focused)
             .environment(\.lineupLiftedByParent, true)
-            .overlay {
-                if drawsFocusChrome && focused {
-                    ZStack {
-                        focusShape.fill(
-                            LinearGradient(
-                                stops: [
-                                    .init(color: Color.white.opacity(0.14), location: 0),
-                                    .init(color: Color.white.opacity(0.04), location: 0.45),
-                                    .init(color: .clear, location: 1)
-                                ],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            )
-                        )
-                        focusShape.strokeBorder(
-                            LinearGradient(
-                                colors: [
-                                    Color.white.opacity(0.95),
-                                    Color.white.opacity(0.72),
-                                    Color.white.opacity(0.44)
-                                ],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            ),
-                            lineWidth: 3
-                        )
-                    }
-                    .allowsHitTesting(false)
-                }
-            }
+            .lineupFocusLight(drawsFocusChrome && focused, in: focusShape)
             .contentShape(Rectangle())
             .focusable()
             .focused($focused)
@@ -1145,8 +1159,6 @@ struct TVSelectable<Content: View>: View {
             .onChange(of: focused) { _, value in onFocusChange?(value) }
             .onAppear { if requestInitialFocus { focused = true } }
             .scaleEffect(focused ? scale : 1)
-            .shadow(color: drawsFocusChrome && focused ? Color.white.opacity(0.20) : .clear,
-                    radius: drawsFocusChrome && focused ? 12 : 0)
             .lineupShadow(.lifted, on: focused)
             .zIndex(focused ? 10 : 0)
             .animation(.spring(response: 0.24, dampingFraction: 0.8), value: focused)

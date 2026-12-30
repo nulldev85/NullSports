@@ -54,6 +54,7 @@ TARGET_FILES = [
     "Lineup/Views/TVAudiobookDetailView.swift",
     "Lineup/Views/TVMediaSummarySheet.swift",
     "Lineup/Views/TVAccentPicker.swift",
+    "Lineup/Views/TVThemeView.swift",
     "Lineup/Views/SportsTeamsSettingsView.swift",
     "Lineup/Views/TVPlaybackLicensesView.swift",
     "Lineup/Views/TVChoiceSheet.swift",

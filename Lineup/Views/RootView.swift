@@ -189,12 +189,22 @@ extension EnvironmentValues {
 }
 
 /// Takes the remote up to the tabs: what Back does at the top of a tab.
+///
+/// One object for as long as the app is up. A closure here was a new one each
+/// time the remote moved along the tabs, and every screen that had been opened
+/// was gone through again for it.
+@MainActor
+final class TVShowTabsAction {
+    var perform: () -> Void = {}
+    var handler: () -> Void { { self.perform() } }
+}
+
 private struct TVShowTabsKey: EnvironmentKey {
-    static let defaultValue: (() -> Void)? = nil
+    static let defaultValue: TVShowTabsAction? = nil
 }
 
 extension EnvironmentValues {
-    var tvShowTabs: (() -> Void)? {
+    var tvShowTabs: TVShowTabsAction? {
         get { self[TVShowTabsKey.self] }
         set { self[TVShowTabsKey.self] = newValue }
     }
@@ -202,7 +212,7 @@ extension EnvironmentValues {
 
 private struct TVBackToTabs: ViewModifier {
     @Environment(\.tvShowTabs) private var showTabs
-    func body(content: Content) -> some View { content.onExitCommand(perform: showTabs) }
+    func body(content: Content) -> some View { content.onExitCommand(perform: showTabs?.handler) }
 }
 
 extension View {
@@ -230,7 +240,6 @@ private struct TVTabStrip: View {
     let selection: Int
     var focus: FocusState<Int?>.Binding
     let choose: (Int) -> Void
-    @AppStorage(LineupHolidayTheme.enabledKey) private var christmasEnabled = false
 
     var body: some View {
         ZStack {
@@ -242,21 +251,24 @@ private struct TVTabStrip: View {
                         Image(systemName: chosen ? tab.chosenSymbol : tab.symbol)
                             .font(.system(size: 25, weight: .semibold))
                             .foregroundStyle(chosen ? LineupStyle.highlight : (focused ? Color.white : Color.white.opacity(0.55)))
-                        Text(tab.title).font(.inter(26, chosen || focused ? .bold : .semibold))
+                        // Always as wide as its bold self, so the tabs don't
+                        // shift along as the remote passes over them.
+                        Text(tab.title).font(.inter(26, .bold)).hidden()
+                            .overlay {
+                                Text(tab.title).font(.inter(26, chosen || focused ? .bold : .semibold)).fixedSize()
+                            }
                     }
                     .foregroundStyle(chosen || focused ? Color.white : Color.white.opacity(0.58))
                     .padding(.horizontal, 26).padding(.vertical, 13)
                     .background {
                         if focused {
-                            Capsule().fill(Color.white.opacity(0.20))
+                            Capsule().fill(Color.white.opacity(0.24))
                         } else if chosen {
                             Capsule().fill(Color.white.opacity(0.11))
                         }
                     }
                     .overlay {
-                        if focused {
-                            Capsule().strokeBorder(Color.white.opacity(0.50), lineWidth: 1.5)
-                        } else if chosen {
+                        if chosen && !focused {
                             Capsule().strokeBorder(Color.white.opacity(0.14), lineWidth: 1)
                         }
                     }
@@ -278,14 +290,7 @@ private struct TVTabStrip: View {
             }
             .padding(.horizontal, 10).padding(.vertical, 6)
             .background(Color.white.opacity(0.055), in: Capsule())
-            .overlay(Capsule().strokeBorder(christmasEnabled ? LineupHolidayTheme.gold.opacity(0.28) : Color.white.opacity(0.09), lineWidth: 1))
-            .overlay(alignment: .bottom) {
-                if christmasEnabled {
-                    LineupChristmasLightsString(bulbCount: 14, swagDepth: 6, bulbScale: 1.08)
-                        .padding(.horizontal, 26)
-                        .offset(y: 26)
-                }
-            }
+            .overlay(Capsule().strokeBorder(Color.white.opacity(0.09), lineWidth: 1))
         }
         .frame(maxWidth: .infinity)
         .overlay(alignment: .leading) {
@@ -298,9 +303,6 @@ private struct TVTabStrip: View {
                 Text("LINEUP")
                     .font(.inter(22, .black)).tracking(0.6)
                     .foregroundStyle(Color.white.opacity(0.92))
-                if christmasEnabled {
-                    LineupChristmasSparkle(size: 18)
-                }
             }
             .padding(.leading, 80)
             .allowsHitTesting(false)
@@ -321,6 +323,25 @@ private final class TVTabsLeft {
     var at: TimeInterval = 0
     /// The tab the remote was on when it left them.
     var from: Int?
+    /// When it last came to a tab.
+    var movedAt: TimeInterval = 0
+}
+
+/// How long the remote rests on a tab before its screen is brought up.
+///
+/// Bringing one up is the slowest thing the tabs do, and presses come 100 to
+/// 200 milliseconds apart: any shorter than that and going back and forth
+/// brought up each screen on the way, between one press and the next.
+enum TVTabSettle {
+    static let resting = 120
+    static let gliding = 220
+    /// Moving along can pass through no tab for an instant. Off the tabs for
+    /// longer than this, the remote has gone down into the screen.
+    static let gap = 40
+
+    static func milliseconds(sinceLastMove elapsed: TimeInterval) -> Int {
+        elapsed < 0.45 ? gliding : resting
+    }
 }
 
 struct MainView: View {
@@ -339,6 +360,7 @@ struct MainView: View {
     /// When the remote last left the tabs. Not observed: nothing is drawn
     /// from it.
     @State private var tabsLeft = TVTabsLeft()
+    @State private var showTabs = TVShowTabsAction()
     @State private var settingsEntryTask: Task<Void, Never>?
     /// Short settle delay while gliding across top tabs so passing over
     /// TV Guide or Library never mounts/renders intermediate tabs on the
@@ -347,9 +369,8 @@ struct MainView: View {
     /// The accent chosen on the phone, which iCloud brings here: the tabs
     /// are drawn again in it when it changes, as the phone's are.
     @AppStorage(LineupAccent.storageKey) private var accent = LineupAccent.red.hex
+    @AppStorage(LineupBackgroundTheme.storageKey) private var backgroundTheme = LineupBackgroundTheme.dynamic.rawValue
     @AppStorage(LineupFontChoice.storageKey) private var fontChoiceRaw = LineupFontChoice.sfRounded.rawValue
-    @AppStorage(LineupHolidayTheme.enabledKey) private var christmasEnabled = false
-    @AppStorage(LineupHolidayTheme.snowfallKey) private var christmasSnowfall = true
 
     private static let tabs = [
         TVTabItem(tag: 0, title: "Sports", symbol: "play.rectangle", chosenSymbol: "play.rectangle.fill"),
@@ -396,28 +417,20 @@ struct MainView: View {
                 sportsUnderTabs: sportsUnderTabs,
                 libraryUnderTabs: libraryUnderTabs,
                 guideUnderTabs: guideUnderTabs,
-                accent: accent,
+                theme: "\(accent)|\(backgroundTheme)",
                 fontChoiceRaw: fontChoiceRaw,
                 activeProfileID: library.activeProfile?.id,
                 selectedTabBinding: $selectedTab
             )
+            .equatable()
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .animation(.easeInOut(duration: 0.25), value: tabBar.hidden)
         .environment(\.tvTabBar, tabBar)
-        .environment(\.tvShowTabs, { tabFocus = selectedTab })
-        // Every tab sits on the same plain ground under the same tabs (or festive evergreen).
+        .environment(\.tvShowTabs, showTabs)
+        // Every tab sits on the same plain ground under the same tabs.
         .background {
-            Group {
-                if christmasEnabled { LineupChristmasBackdrop() }
-                else { LineupStyle.background }
-            }
-            .ignoresSafeArea()
-        }
-        .overlay {
-            if christmasEnabled && christmasSnowfall {
-                LineupSnowfallOverlay(paused: tabBar.hidden || remoteHandoff != nil || scenePhase != .active, flakeCount: 42)
-            }
+            LineupStyle.background.ignoresSafeArea()
         }
         // Moving along the tabs shows each one, as the system's tabs did.
         .onChange(of: tabFocus) { from, tab in
@@ -429,23 +442,22 @@ struct MainView: View {
             guard let tab else {
                 tabsLeft.at = now
                 tabsLeft.from = from
-                // If the user swiped onto a tab and immediately pressed Down
-                // before the 110ms settle delay fired, commit that tab now so
-                // focus enters the screen they aimed for.
-                if let from, from != selectedTab {
+                guard let from else { return }
+                guard from != selectedTab else { enterSettingsSidebar(from: from); return }
+                // Down pressed before the tab had settled: bring it up now, so
+                // focus enters the screen they aimed for. Only once the remote
+                // is known to have left, or passing over a tab brought it up.
+                let shown = selectedTab
+                tabSwitchTask = Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(TVTabSettle.gap))
+                    guard !Task.isCancelled, tabFocus == nil, selectedTab == shown else { return }
                     selectedTab = from
-                }
-                if from == 3, selectedTab == 3, !tabBar.hidden,
-                   media.errorMessage == nil, library.errorMessage == nil {
-                    settingsEntryTask = Task { @MainActor in
-                        await Task.yield()
-                        guard !Task.isCancelled, tabFocus == nil, selectedTab == 3,
-                              !tabBar.hidden, media.errorMessage == nil, library.errorMessage == nil else { return }
-                        tabBar.focusSettingsSidebar += 1
-                    }
+                    enterSettingsSidebar(from: from)
                 }
                 return
             }
+            let sinceLastMove = now - tabsLeft.movedAt
+            tabsLeft.movedAt = now
             guard tab != selectedTab else { return }
             // Coming up from a tab's screen is never a choice of another
             // tab, wherever the focus engine put the remote; moving along
@@ -456,12 +468,16 @@ struct MainView: View {
             // the next one. Focus thrown back up from a screen in that moment
             // -- a screen with nowhere for it to go -- could land on any tab,
             // and Settings sent the remote to Sports that way.
-            let passingAlong = now - tabsLeft.at < 0.2 && tabsLeft.from.map { Self.areNeighbours($0, tab) } == true
-            guard from != nil || passingAlong else { tabFocus = selectedTab; return }
-            // Debounce tab activation while gliding across the bar so passing
-            // over heavy tabs (TV Guide / Library) stays locked at 60fps.
+            let passingAlong = now - tabsLeft.at < 0.2 && tabsLeft.from.map { $0 == tab || Self.areNeighbours($0, tab) } == true
+            guard from != nil || passingAlong else {
+                // Back to the tab it had just left, if it has only just left.
+                tabFocus = now - tabsLeft.at < 0.2 ? tabsLeft.from ?? selectedTab : selectedTab
+                return
+            }
+            // Nothing is brought up while the remote is still going along.
+            let settle = TVTabSettle.milliseconds(sinceLastMove: sinceLastMove)
             tabSwitchTask = Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(60))
+                try? await Task.sleep(for: .milliseconds(settle))
                 guard !Task.isCancelled, tabFocus == tab else { return }
                 selectedTab = tab
             }
@@ -474,6 +490,7 @@ struct MainView: View {
             FrameStallMonitor.shared.tab = [0: "Sports", 1: "TV Guide", 2: "Library", 3: "Settings", 4: "Search"][tab] ?? "Tab \(tab)"
         }
         .onAppear {
+            showTabs.perform = { tabFocus = selectedTab }
             let host = TVRemoteHost.shared
             host.activeTab = selectedTab
             host.onSelectTab = { tag in
@@ -576,6 +593,18 @@ struct MainView: View {
         }
     }
 
+    /// Down from the Settings tab lands on its sidebar.
+    private func enterSettingsSidebar(from tab: Int) {
+        guard tab == 3, selectedTab == 3, !tabBar.hidden,
+              media.errorMessage == nil, library.errorMessage == nil else { return }
+        settingsEntryTask = Task { @MainActor in
+            await Task.yield()
+            guard !Task.isCancelled, tabFocus == nil, selectedTab == 3,
+                  !tabBar.hidden, media.errorMessage == nil, library.errorMessage == nil else { return }
+            tabBar.focusSettingsSidebar += 1
+        }
+    }
+
     private var sportsUnderTabs: Bool { !tabBar.hidden }
     private var libraryUnderTabs: Bool { tabBar.libraryFullBleed && !tabBar.hidden }
     private var guideUnderTabs: Bool { !tabBar.hidden }
@@ -597,7 +626,7 @@ struct MainView: View {
 /// Isolated container for kept-alive tvOS tab pages so focusing/gliding across
 /// `TVTabStrip` never re-evaluates any tab's view hierarchy until `selectedTab`
 /// actually changes.
-private struct TVTabPagesHost: View {
+private struct TVTabPagesHost: View, Equatable {
     let tabs: [TVTabItem]
     let selectedTab: Int
     let opened: Set<Int>
@@ -605,10 +634,18 @@ private struct TVTabPagesHost: View {
     let sportsUnderTabs: Bool
     let libraryUnderTabs: Bool
     let guideUnderTabs: Bool
-    let accent: String
+    let theme: String
     let fontChoiceRaw: String
     let activeProfileID: UUID?
     @Binding var selectedTabBinding: Int
+
+    /// The tabs never change, and the binding is to the same place for good.
+    nonisolated static func == (lhs: TVTabPagesHost, rhs: TVTabPagesHost) -> Bool {
+        lhs.selectedTab == rhs.selectedTab && lhs.opened == rhs.opened && lhs.stripHeight == rhs.stripHeight
+            && lhs.sportsUnderTabs == rhs.sportsUnderTabs && lhs.libraryUnderTabs == rhs.libraryUnderTabs
+            && lhs.guideUnderTabs == rhs.guideUnderTabs && lhs.theme == rhs.theme
+            && lhs.fontChoiceRaw == rhs.fontChoiceRaw && lhs.activeProfileID == rhs.activeProfileID
+    }
 
     var body: some View {
         ZStack {
@@ -632,7 +669,7 @@ private struct TVTabPagesHost: View {
         case 0:
             LiveView(isActive: selectedTab == 0)
                 .environment(\.tvPlaybackPlace, .sports)
-                .lineupAccentScope("\(accent)|\(fontChoiceRaw)")
+                .lineupAccentScope("\(theme)|\(fontChoiceRaw)")
                 .padding(.top, sportsUnderTabs ? -stripHeight : 0)
                 .environment(\.tvTabStripInset, sportsUnderTabs ? stripHeight : 0)
                 .tvBackToTabs()
@@ -640,14 +677,14 @@ private struct TVTabPagesHost: View {
             GuideView(isActive: selectedTab == 1)
                 .id(activeProfileID)
                 .environment(\.tvPlaybackPlace, .guide)
-                .lineupAccentScope("\(accent)|\(fontChoiceRaw)")
+                .lineupAccentScope("\(theme)|\(fontChoiceRaw)")
                 .padding(.top, guideUnderTabs ? -stripHeight : 0)
                 .environment(\.tvTabStripInset, guideUnderTabs ? stripHeight : 0)
         case 2:
             MediaServersView()
                 .environment(\.tvTabIsActive, selectedTab == 2)
                 .environment(\.tvPlaybackPlace, .library)
-                .lineupAccentScope("\(accent)|\(fontChoiceRaw)")
+                .lineupAccentScope("\(theme)|\(fontChoiceRaw)")
                 // Up under the tab bar while its shelves' artwork fills the
                 // screen, told how far down to start its own content.
                 .padding(.top, libraryUnderTabs ? -stripHeight : 0)
@@ -657,10 +694,10 @@ private struct TVTabPagesHost: View {
             // each result saying which of the other tabs it lives in.
             AppSearchView()
                 .environment(\.tvPlaybackPlace, .search)
-                .lineupAccentScope("\(accent)|\(fontChoiceRaw)")
+                .lineupAccentScope("\(theme)|\(fontChoiceRaw)")
         default:
-            // Not rebuilt for a new accent: the accent is chosen here, and
-            // rebuilding would throw the remote off the swatch it is on.
+            // Not rebuilt for a new theme: the theme is chosen here, and
+            // rebuilding would throw the remote off the row it is on.
             AccountView(selectedTab: $selectedTabBinding)
                 .environment(\.tvTabIsActive, selectedTab == 3)
                 .environment(\.tvPlaybackPlace, .library)

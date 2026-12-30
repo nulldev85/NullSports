@@ -931,7 +931,7 @@ struct TVSportsBoardScreen: View {
                     break
                 }
             }
-            .scaleEffect(focused ? 1.04 : 1.0)
+            .scaleEffect(focused ? LineupStyle.cardLift : 1.0)
             .zIndex(focused ? 10 : 0)
             .animation(.spring(response: 0.22, dampingFraction: 0.82), value: focused)
             .modifier(LiveGameMenu(game: game, isPrimary: isPrimary,
@@ -1035,8 +1035,11 @@ struct TVSportsDynamicBackdrop: View {
         let home = game.flatMap { MobileTeamColor.readable($0.homeColor) ?? LineupStyle.leagueColor($0.league) }
             ?? Color(red: 0.04, green: 0.06, blue: 0.14)
 
+        // Dynamic takes the teams' colours; Black and a theme's own don't.
+        let followsGame = LineupBackgroundTheme.current == .dynamic
+
         ZStack {
-            SportsCardWash(away: away, home: home)
+            if followsGame { SportsCardWash(away: away, home: home) } else { LineupStyle.background }
 
             // Soft radial glow behind the focused matchup hero
             RadialGradient(
@@ -1073,17 +1076,19 @@ struct TVSportsDynamicBackdrop: View {
                     .allowsHitTesting(false)
             }
 
-            // Gentle bottom & top readability scrim
-            LinearGradient(
-                colors: [
-                    Color.black.opacity(0.32),
-                    Color.black.opacity(0.12),
-                    Color.black.opacity(0.28),
-                    Color.black.opacity(0.52)
-                ],
-                startPoint: .top,
-                endPoint: .bottom
-            )
+            // Gentle bottom & top readability scrim, for the teams' colours
+            if followsGame {
+                LinearGradient(
+                    colors: [
+                        Color.black.opacity(0.32),
+                        Color.black.opacity(0.12),
+                        Color.black.opacity(0.28),
+                        Color.black.opacity(0.52)
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            }
         }
         .animation(active ? .easeInOut(duration: 0.42) : nil, value: game?.id)
     }
@@ -1121,15 +1126,11 @@ private struct TVDaySelectorPill: View {
         .background(
             selected
                 ? Self.activeRed
-                : (focused ? Color.white.opacity(0.26) : Color.white.opacity(0.14)),
+                : Color.white.opacity(0.14),
             in: Capsule()
         )
-        .overlay(
-            Capsule().strokeBorder(
-                focused ? Color.white.opacity(0.92) : Color.white.opacity(selected ? 0.25 : 0.14),
-                lineWidth: focused ? 2.2 : 1
-            )
-        )
+        .overlay(Capsule().strokeBorder(Color.white.opacity(selected ? 0.25 : 0.14), lineWidth: 1))
+        .lineupFocusLight(focused, in: Capsule())
         .scaleEffect(focused ? 1.06 : 1.0)
         .shadow(color: focused ? Color.black.opacity(0.35) : .clear, radius: 10, y: 4)
         .animation(.spring(response: 0.20, dampingFraction: 0.84), value: focused)
@@ -1159,15 +1160,11 @@ private struct TVOtherLeaguePill: View {
         .background(
             selected
                 ? Self.activeRed
-                : (focused ? Color.white.opacity(0.24) : Color.white.opacity(0.14)),
+                : Color.white.opacity(0.14),
             in: Capsule()
         )
-        .overlay(
-            Capsule().strokeBorder(
-                focused ? Color.white.opacity(0.92) : Color.white.opacity(0.16),
-                lineWidth: focused ? 2.2 : 1
-            )
-        )
+        .overlay(Capsule().strokeBorder(Color.white.opacity(0.16), lineWidth: 1))
+        .lineupFocusLight(focused, in: Capsule())
         .scaleEffect(focused ? 1.05 : 1.0)
         .animation(.spring(response: 0.20, dampingFraction: 0.84), value: focused)
     }
@@ -1208,7 +1205,7 @@ private struct TVSportsShelfCard: View, Equatable {
             HStack(spacing: 8) {
                 if isFirstOfMultiview {
                     Text("1ST")
-                        .font(.inter(12, .black)).tracking(0.8)
+                        .font(.inter(16, .black)).tracking(0.8)
                         .padding(.horizontal, 9).padding(.vertical, 3)
                         .background(LineupStyle.highlight, in: Capsule())
                         .foregroundStyle(LineupStyle.onHighlight)
@@ -1313,17 +1310,30 @@ private struct TVSportsShelfCard: View, Equatable {
             .drawingGroup(opaque: true)
             .clipShape(shape)
         }
+        // A game's colours are its artwork, so they brighten a little rather
+        // than wear the full light.
+        .overlay {
+            if focused {
+                shape.fill(Color.white.opacity(0.12))
+            }
+        }
         .overlay(
             shape.strokeBorder(
-                focused ? Color.white.opacity(0.96) : Color.white.opacity(0.18),
-                lineWidth: focused ? 3.2 : 1.0
+                focused ? LineupStyle.focusHairline : Color.white.opacity(0.18),
+                lineWidth: focused ? LineupStyle.focusHairlineWidth : 1.0
             )
         )
-        .shadow(
-            color: focused ? Color.black.opacity(0.45) : Color.black.opacity(0.22),
-            radius: focused ? 22 : 10,
-            y: focused ? 10 : 4
-        )
+        // The card is solid, so its shadow is its shape's. Cast by the shape
+        // alone behind it, it looks the same, and the badges, scores and
+        // words of every card on screen are not blurred to find an outline.
+        .background {
+            shape.inset(by: 0.5).fill(Color.black)
+                .shadow(
+                    color: focused ? Color.black.opacity(0.45) : Color.black.opacity(0.22),
+                    radius: focused ? 22 : 10,
+                    y: focused ? 10 : 4
+                )
+        }
         .accessibilityElement(children: .combine)
     }
 

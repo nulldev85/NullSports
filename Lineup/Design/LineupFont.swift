@@ -130,7 +130,27 @@ enum LineupFontChoice: String, CaseIterable, Identifiable, Sendable {
         return "IBMPlexSans-Regular"
     }
 
-    private static func pointSize(for style: Font.TextStyle) -> CGFloat {
+    /// A text style's size in the bundled faces. The system's own faces carry
+    /// theirs; a face of the app's has to be told, and was told the phone's on
+    /// both, so on the television captions came out at 12 points.
+    ///
+    /// The television's are nine tenths of tvOS's own sizes. IBM Plex is
+    /// taller and wider for its size, so at that it takes the room the
+    /// system's faces do, which is the room the screens were laid out for.
+    static func pointSize(for style: Font.TextStyle) -> CGFloat {
+        #if os(tvOS)
+        switch style {
+        case .largeTitle, .title: 68
+        case .title2: 51
+        case .title3: 43
+        case .headline, .subheadline: 34
+        case .callout: 28
+        case .body: 27
+        case .caption: 23
+        case .footnote, .caption2: 21
+        @unknown default: 27
+        }
+        #else
         switch style {
         case .largeTitle: 34
         case .title: 28
@@ -145,6 +165,7 @@ enum LineupFontChoice: String, CaseIterable, Identifiable, Sendable {
         case .caption2: 11
         @unknown default: 17
         }
+        #endif
     }
 }
 
@@ -180,6 +201,16 @@ extension Font {
     /// The app's active face at a fixed point size.
     static func inter(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font {
         LineupFontChoice.current.font(size: size, weight: weight, digits: false)
+    }
+
+    /// A fixed size on each platform, for small print on a screen both share:
+    /// what reads in the hand is lost from across a room.
+    static func inter(phone: CGFloat, tv: CGFloat, _ weight: Font.Weight = .regular) -> Font {
+        #if os(tvOS)
+        inter(tv, weight)
+        #else
+        inter(phone, weight)
+        #endif
     }
 
     /// The app's active face at a text style's size, scaling with Dynamic Type.

@@ -49,7 +49,7 @@ struct MediaGridScreen: View {
                                 }
                                 Text(heading).font(headingFont)
                                 Text(section.items.count == 1 ? "1 result" : "\(section.items.count) results")
-                                    .font(.inter(13, .semibold))
+                                    .font(.inter(phone: 13, tv: 20, .semibold))
                                     .foregroundStyle(LineupStyle.lightPurple.opacity(0.5))
                             }
                         }
@@ -443,7 +443,7 @@ struct MediaShelfPicker: View {
                     if !media.hiddenBuiltInRows.isEmpty {
                         VStack(alignment: .leading, spacing: 3) {
                             Text("BUILT IN").modifier(LineupGroupHeading())
-                            Text("Rows Lineup puts together for you").font(.inter(13))
+                            Text("Rows Lineup puts together for you").font(.inter(phone: 13, tv: 20))
                                 .foregroundStyle(LineupPresentationStyle.text.opacity(0.4))
                         }
                         .padding(.top, 18).padding(.bottom, 6)
@@ -469,7 +469,7 @@ struct MediaShelfPicker: View {
                                 }
                                 Text(group.title).modifier(LineupGroupHeading())
                             }
-                            Text(group.detail).font(.inter(13))
+                            Text(group.detail).font(.inter(phone: 13, tv: 20))
                                 .foregroundStyle(LineupPresentationStyle.text.opacity(0.4))
                         }
                         .padding(.top, 18).padding(.bottom, 6)
@@ -494,7 +494,7 @@ struct MediaShelfPicker: View {
                             Text(group.section.title).modifier(LineupGroupHeading())
                             Text(group.section.detail + " — playable titles found on "
                                  + (media.profiles.count > 1 ? "your media servers" : "this media server"))
-                                .font(.inter(13))
+                                .font(.inter(phone: 13, tv: 20))
                                 .foregroundStyle(LineupPresentationStyle.text.opacity(0.4))
                         }
                         .padding(.top, 18).padding(.bottom, 6)
@@ -534,7 +534,7 @@ struct MediaShelfPicker: View {
                             Text(media.importing.isEmpty
                                 ? "Not imported yet — choosing one starts the import"
                                 : "Importing can take several minutes. You can close this; it keeps going.")
-                                .font(.inter(13))
+                                .font(.inter(phone: 13, tv: 20))
                                 .foregroundStyle(LineupPresentationStyle.text.opacity(0.4))
                         }
                         .padding(.top, 18).padding(.bottom, 6)

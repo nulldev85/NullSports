@@ -1,7 +1,6 @@
 import SwiftUI
 import UIKit
 import AVFoundation
-import CryptoKit
 import LineupAetherPlayback
 import LineupMPVPlayback
 
@@ -365,11 +364,11 @@ struct PlaybackClockReader<Content: View>: View {
         selectConfiguredBackend()
         sourceIsRecording = recording
         // Live sources arrive in provider preference order, just as on iPhone.
-        // If an earlier channel on this host already proved the alternate live
-        // transport delivers video, open that transport first for near-instant
-        // zaps unless the caller explicitly asked to preserve provider order.
+        // Where this provider's other address has shown a picture sooner, or
+        // the first has shown none, the other is opened first, unless the
+        // caller explicitly asked to preserve provider order.
         if isLive && !recording {
-            self.urls = preserveURLOrder ? urls : TVLiveTransportPreference.ordered(urls, defaults: defaults)
+            self.urls = preserveURLOrder ? urls : LiveStartMemory.ordered(urls, engine: engineKind.rawValue, defaults: defaults)
         } else {
             self.urls = preserveURLOrder ? urls : Array(urls.reversed())
         }
@@ -426,7 +425,11 @@ struct PlaybackClockReader<Content: View>: View {
             while !Task.isCancelled {
                 let intervalMs: Int
                 if let self {
-                    if !self.sawPicture {
+                    if let retryAt = self.retryAt, !self.sawPicture {
+                        // Opened as soon as the last stream has had its moment
+                        // to close, not at the next look after that.
+                        intervalMs = Int(min(200, max(20, (retryAt - self.uptime()) * 1_000)))
+                    } else if !self.sawPicture {
                         intervalMs = 200
                     } else if self.isLive && self.catchUp == nil && self.isPlaying && !self.loading && !self.reconnecting {
                         intervalMs = 1_000
@@ -443,10 +446,20 @@ struct PlaybackClockReader<Content: View>: View {
         }
     }
 
+    /// Lets the stream go, and writes down what the engine had to say of it.
+    private func closeStream() {
+        backend.stop()
+        logEngineNotes()
+    }
+
+    private func logEngineNotes() {
+        for note in backend.takeNotes() { log(note) }
+    }
+
     private func openCurrent() {
         liveQualityReporter.reset()
         chapters = []
-        if backend.isOpen { backend.stop() }
+        if backend.isOpen { closeStream() }
         mediaInfo = PlaybackMediaInfo()
         ambientGeneration = UUID()
         ambientPictureSize = .zero
@@ -465,6 +478,11 @@ struct PlaybackClockReader<Content: View>: View {
         backend.setOpeningLanguages(isLive ? PlaybackLanguages() : openingLanguages)
         backend.styleSubtitles(isLive ? PlaybackSubtitleStyle() : subtitleStyle)
         onlineSubtitlesToAdd = onlineSubtitles
+        notedPicture = false
+        notedStart = false
+        notedEarlyStall = false
+        steadyStart = opensSteadily(urls[urlIndex])
+        backend.setSteadyStart(steadyStart)
         backend.load(url: urls[urlIndex], startPosition: place, isLive: isLive && !sourceIsRecording,
                      expectedDuration: !isLive && duration > 0 ? duration : nil,
                      primary: fullscreen || (watched != nil && primaryOutput), matchContent: fullscreen)
@@ -476,6 +494,46 @@ struct PlaybackClockReader<Content: View>: View {
         backend.setSubtitlesAtTop(subtitlesAtTop)
         setMuted(muted)
         backend.volume = targetVolume
+    }
+
+    /// Whether this open has been noted in `LiveStartMemory`: its first
+    /// picture, when that was moving, and a stall soon after it.
+    private var notedPicture = false
+    private var notedStart = false
+    private var notedEarlyStall = false
+    private var steadyStart = true
+
+    private var isPlainLive: Bool { isLive && catchUp == nil && !sourceIsRecording }
+
+    /// A channel opens as soon as there is enough to show, except where that
+    /// has not gone well: a stream being reopened, a provider whose channels
+    /// have stalled, and split screen, whose two streams share one link.
+    private func opensSteadily(_ url: URL) -> Bool {
+        if case .splitScreen? = watched { return true }
+        guard isPlainLive, retries.attempts == 0 else { return true }
+        return LiveStartMemory.needsSteadyStart(url, engine: engineKind.rawValue, defaults: defaults)
+    }
+
+    /// Learns how this provider's channels start, from the one on screen.
+    private func noteLiveStart(now: TimeInterval, lost: Bool) {
+        guard isPlainLive, urls.indices.contains(urlIndex) else { return }
+        let url = urls[urlIndex], engine = engineKind.rawValue
+        if !notedPicture, let seconds = health.timeToPicture {
+            notedPicture = true
+            log(String(format: "Picture after %.1f seconds", seconds)
+                + (LiveStartMemory.kind(url) == "m3u8" ? " over HLS" : "") + (steadyStart ? ", full buffer" : ""))
+        }
+        if !notedStart, let seconds = health.timeToMotion {
+            notedStart = true
+            if retries.attempts == 0 {
+                LiveStartMemory.noteStart(url, engine: engine, seconds: seconds, defaults: defaults)
+            }
+        }
+        if !notedEarlyStall, health.stalledEarly(within: LiveStartMemory.earlyStallWindow, lostAt: lost ? now : nil) {
+            notedEarlyStall = true
+            log("The picture stopped soon after it started")
+            LiveStartMemory.noteEarlyStall(url, engine: engine, defaults: defaults)
+        }
     }
 
     /// Where a recorded title's stream is opened: back where it was after a
@@ -674,6 +732,7 @@ struct PlaybackClockReader<Content: View>: View {
         restoreTrackChoices()
         holdScreenAwake()
         noteCondition()
+        logEngineNotes()
         guard !pausedByUser, error == nil, !urls.isEmpty else { return }
         let now = uptime()
         guard UIApplication.shared.applicationState == .active else {
@@ -708,10 +767,11 @@ struct PlaybackClockReader<Content: View>: View {
         }
         // What has been read from the server tells a feed VLC is catching up
         // on from one that has stopped coming.
-        let recover = health.observe(now: now, playing: playing, video: hasVideo,
+        let recover = health.observe(now: now, playing: playing, video: hasVideo, moving: backend.isMoving,
             time: LivePlaybackHealth.milliseconds(time),
             frames: backend.frames,
             bytes: backend.bytes, bufferedAhead: backend.forwardBufferSeconds, failed: failed)
+        noteLiveStart(now: now, lost: recover)
         if health.hasShownPicture, let shown = currentChannelID, reportedPictureChannelID != shown {
             reportedPictureChannelID = shown
             failover?.didShowPicture(shown)
@@ -729,7 +789,8 @@ struct PlaybackClockReader<Content: View>: View {
             if reconnecting { reconnecting = false }
             sawPicture = true
             if isLive, catchUp == nil, !sourceIsRecording, urlIndex == 1, urls.count > 1 {
-                TVLiveTransportPreference.recordSuccess(for: urls[urlIndex], defaults: defaults)
+                // The first address gave nothing and this one plays.
+                LiveStartMemory.passOver(urls[0], engine: engineKind.rawValue, defaults: defaults)
             }
             let size = backend.videoSize
             let height = Int(size.height)
@@ -740,6 +801,12 @@ struct PlaybackClockReader<Content: View>: View {
                 live: isLive && catchUp == nil, playing: playing, picture: health.hasShownPicture)
             if isLive && catchUp == nil && !sourceIsRecording && playing && health.hasShownPicture,
                Int(size.width) > 0, height > 0 {
+                // A quicker address is no better if its picture is smaller.
+                if urls.count == 2, let activeURL, LiveStartMemory.kind(activeURL) == "ts",
+                   let other = urls.first(where: { $0 != activeURL }),
+                   let best = ChannelQualityStore.shared.measuredHeight(of: other), best > height {
+                    LiveStartMemory.passOver(activeURL, engine: engineKind.rawValue, defaults: defaults)
+                }
                 ChannelQualityStore.shared.record(url: activeURL, width: Int(size.width), height: height, mediaInfo: mediaInfo)
             }
         }
@@ -791,14 +858,14 @@ struct PlaybackClockReader<Content: View>: View {
             // Try the provider's alternate transport before retrying a live
             // address that has never delivered a picture. Keep showing the
             // initial loading state rather than "Reconnecting" before video starts.
-            TVLiveTransportPreference.clearIfMatching(urls[0], defaults: defaults)
+            LiveStartMemory.noteFirstFailed(urls[0], other: urls[1], engine: engineKind.rawValue, defaults: defaults)
             urlIndex = 1
             reconnecting = sawPicture
             log(reason + ". Trying the alternate live transport")
             openCurrent()
             return
         }
-        backend.stop()
+        closeStream()
         // A recorded title goes back to where it was, not to its beginning:
         // reconnecting a film used to start it over.
         if !isLive, reopenPosition == nil, elapsed > 0 {
@@ -861,7 +928,7 @@ struct PlaybackClockReader<Content: View>: View {
     private func fallbackFromMPVToVLC(_ reason: String) {
         guard engineKind == .mpv, !urls.isEmpty else { return }
         log(reason + ". Switching to VLC")
-        backend.stop()
+        closeStream()
         backend = backendFactory(.vlc)
         engineKind = backend.kind
         mountBackend()
@@ -881,7 +948,7 @@ struct PlaybackClockReader<Content: View>: View {
     func switchEngine(to target: TVPlaybackEngine) {
         guard target != engineKind, !urls.isEmpty else { return }
         log("Switched playback engine to \(target.title) via iPhone remote")
-        backend.stop()
+        closeStream()
         backend = backendFactory(target)
         engineKind = backend.kind
         mountBackend()
@@ -1543,7 +1610,7 @@ struct PlaybackClockReader<Content: View>: View {
         if backend.isOpen {
             Self.lastStreamClosed = (uptime(), ObjectIdentifier(self))
         }
-        backend.stop()
+        closeStream()
         if !restarting {
             skipTask?.cancel()
             skipTarget = nil
@@ -1629,61 +1696,6 @@ struct PlaybackClockReader<Content: View>: View {
         case .esAdded: "listing its tracks"
         @unknown default: "in an unknown state"
         }
-    }
-}
-
-/// Remembers when a live provider's alternate transport (for example `.ts`
-/// after `.m3u8` stalled) delivered video, persisted per hashed host so later
-/// channels on the same provider open the working transport immediately without
-/// repeating a stalled transport cutover across sessions.
-@MainActor enum TVLiveTransportPreference {
-    private static let storageKey = "Lineup.tv.liveTransportByHost.v1"
-
-    private static func hostKey(_ url: URL) -> String? {
-        guard let host = url.host?.lowercased(), !host.isEmpty else { return nil }
-        return SHA256.hash(data: Data(host.utf8)).map { String(format: "%02x", $0) }.joined()
-    }
-
-    private static func read(from defaults: UserDefaults) -> [String: String] {
-        defaults.dictionary(forKey: storageKey) as? [String: String] ?? [:]
-    }
-
-    static func ordered(_ urls: [URL], defaults: UserDefaults = .standard) -> [URL] {
-        guard urls.count > 1,
-              let first = urls.first,
-              let key = hostKey(first),
-              let preferred = read(from: defaults)[key],
-              let index = urls.firstIndex(where: { $0.pathExtension.lowercased() == preferred }),
-              index > 0 else {
-            return urls
-        }
-        var reordered = urls
-        let winner = reordered.remove(at: index)
-        reordered.insert(winner, at: 0)
-        return reordered
-    }
-
-    static func recordSuccess(for url: URL, defaults: UserDefaults = .standard) {
-        guard let key = hostKey(url) else { return }
-        let ext = url.pathExtension.lowercased()
-        guard !ext.isEmpty else { return }
-        var map = read(from: defaults)
-        guard map[key] != ext else { return }
-        map[key] = ext
-        defaults.set(map, forKey: storageKey)
-    }
-
-    static func clearIfMatching(_ url: URL, defaults: UserDefaults = .standard) {
-        guard let key = hostKey(url) else { return }
-        let ext = url.pathExtension.lowercased()
-        var map = read(from: defaults)
-        guard map[key] == ext else { return }
-        map.removeValue(forKey: key)
-        defaults.set(map, forKey: storageKey)
-    }
-
-    static func reset(defaults: UserDefaults = .standard) {
-        defaults.removeObject(forKey: storageKey)
     }
 }
 
