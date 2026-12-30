@@ -13,15 +13,15 @@ struct TVMediaSummaryPreview: View {
         TVSelectable(scale: 1.015, fillRadius: 14, action: action) {
             VStack(alignment: .leading, spacing: 10) {
                 Text(text)
-                    .font(compact ? .inter(.caption) : .inter(22))
-                    .foregroundStyle(LineupPresentationStyle.text.opacity(0.76))
-                    .lineLimit(3, reservesSpace: true)
+                    .font(.inter(compact ? 26 : 22))
+                    .foregroundStyle(LineupPresentationStyle.text.opacity(compact ? 0.88 : 0.76))
+                    .lineLimit(compact ? 4 : 3, reservesSpace: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 HStack(spacing: 8) {
                     Text("Full Summary")
                     Image(systemName: "chevron.right")
                 }
-                .font(.inter(compact ? 17 : 19, .semibold))
+                .font(.inter(compact ? 25 : 19, .semibold))
                 .foregroundStyle(LineupStyle.highlight)
             }
             .multilineTextAlignment(.leading)
@@ -59,8 +59,9 @@ struct TVMediaSummarySheet: View {
         let bounds = TVSummaryText.attributed(summary).boundingRect(
             with: CGSize(width: 1040, height: CGFloat.greatestFiniteMagnitude),
             options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
-        return min(max(ceil(bounds.height) + 16, 100), 460)
+        return min(max(ceil(bounds.height) + 16, 100), Self.tallestText)
     }
+    private static let tallestText: CGFloat = 500
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 32, style: .continuous)
@@ -70,13 +71,13 @@ struct TVMediaSummarySheet: View {
                 HStack(alignment: .top, spacing: 20) {
                     LineupIconTile(symbol: item.type == "Episode" ? "tv" : "film", size: 52)
                     VStack(alignment: .leading, spacing: 10) {
-                        Text(item.name).font(.inter(30, .bold)).lineLimit(2)
+                        Text(item.name).font(.inter(34, .bold)).lineLimit(2)
                         if !metadata.isEmpty {
-                            Text(metadata).font(.inter(20)).foregroundStyle(LineupPresentationStyle.secondary)
+                            Text(metadata).font(.inter(26)).foregroundStyle(LineupPresentationStyle.secondary)
                         }
                         if let genres = item.genres, !genres.isEmpty {
                             Text(genres.joined(separator: " · "))
-                                .font(.inter(19)).foregroundStyle(LineupPresentationStyle.secondary)
+                                .font(.inter(24)).foregroundStyle(LineupPresentationStyle.secondary)
                         }
                     }
                     Spacer(minLength: 0)
@@ -87,9 +88,9 @@ struct TVMediaSummarySheet: View {
                     .frame(height: textHeight)
                     .padding(.horizontal, 30).padding(.vertical, 22)
                 LibraryMetadataCredit(item: item).padding(.horizontal, 30).padding(.bottom, 12)
-                if textHeight == 460 {
+                if textHeight == Self.tallestText {
                     Text("Scroll to read more")
-                        .font(.inter(17)).foregroundStyle(LineupPresentationStyle.secondary)
+                        .font(.inter(22)).foregroundStyle(LineupPresentationStyle.secondary)
                         .padding(.horizontal, 30).padding(.bottom, 18)
                 }
                 Rectangle().fill(LineupPresentationStyle.divider).frame(height: 1).padding(.horizontal, 30)
@@ -117,7 +118,7 @@ private struct TVSummaryText: UIViewRepresentable {
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineSpacing = 8
         return NSAttributedString(string: text, attributes: [
-            .font: roundedUIFont(24, .regular),
+            .font: roundedUIFont(30, .regular),
             .foregroundColor: UIColor(LineupPresentationStyle.text).withAlphaComponent(0.86),
             .paragraphStyle: paragraph
         ])

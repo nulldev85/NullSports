@@ -10,6 +10,9 @@ final class TVNavigationRenderingTests: XCTestCase {
         let reach = (raised - ContinueWatchingCard.shelfWidth) / 2
         XCTAssertLessThan(reach + 4, ContinueWatchingCard.shelfSpacing,
                           "The next card must not cover the focused one's edge")
+        let still = MediaEpisodeCard.tvWidth
+        let stillReach = still * (LineupStyle.cardLift * LineupFocusLift.artworkScale - 1) / 2
+        XCTAssertLessThan(stillReach + 4, MediaEpisodeCard.tvSpacing)
     }
 
     func testNoScreenIsBroughtUpBetweenTwoQuickPressesAlongTheTabs() {

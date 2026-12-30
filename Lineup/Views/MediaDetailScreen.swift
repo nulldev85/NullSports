@@ -869,12 +869,12 @@ struct MediaDetailScreen: View {
             } else {
                 #if os(tvOS)
                 ScrollView(.horizontal, showsIndicators: false) {
-                    LazyHStack(alignment: .top, spacing: 22) {
+                    LazyHStack(alignment: .top, spacing: MediaEpisodeCard.tvSpacing) {
                         ForEach(episodes) { episode in
                             MediaEpisodeCard(episode: episode,
                                              onPlay: { choosePlayback(episode) },
                                              onSummary: { summaryItem = episode })
-                            .frame(width: 420, alignment: .topLeading)
+                            .frame(width: MediaEpisodeCard.tvWidth, alignment: .topLeading)
                         }
                     }
                     .padding(.vertical, 8)
@@ -1442,6 +1442,26 @@ struct MediaEpisodeCard: View {
     #endif
     #if os(tvOS)
     @State private var artworkFocused = false
+
+    /// Three to a screen, wide enough for words read from the couch.
+    static let tvWidth: CGFloat = 560
+    /// Clear of the still beside it when the remote raises one.
+    static let tvSpacing: CGFloat = 40
+    // Sizes of its own rather than text styles, which some of the app's
+    // fonts draw at the phone's size here.
+    private static var codeFont: Font { .inter(25, .semibold) }
+    private static var nameFont: Font { .inter(32, .bold) }
+    private static var footerFont: Font { .inter(27, .medium) }
+    private static let codeOpacity = 0.75
+    private static let footerOpacity = 0.8
+    private static let lineGap: CGFloat = 8
+    #else
+    private static var codeFont: Font { .inter(.caption, .semibold) }
+    private static var nameFont: Font { .inter(.subheadline, .bold) }
+    private static var footerFont: Font { .inter(.caption2) }
+    private static let codeOpacity = 0.55
+    private static let footerOpacity = 0.45
+    private static let lineGap: CGFloat = 4
     #endif
     private let originalEpisode: MediaItem
     private var episode: MediaItem { media.displayItem(originalEpisode) }
@@ -1461,7 +1481,7 @@ struct MediaEpisodeCard: View {
             TVSelectable(drawsFocusChrome: false, action: onPlay,
                          onFocusChange: { artworkFocused = $0 }) {
                 artwork(playback: playback)
-                    .frame(height: 236.25)
+                    .frame(height: Self.tvWidth * 9 / 16)
             }
             .tvHoldMenu(episode.name, symbol: "tv") { media.tvEpisodeChoices(for: episode) }
             .accessibilityLabel("Play \(episode.name)")
@@ -1470,26 +1490,26 @@ struct MediaEpisodeCard: View {
                 .aspectRatio(16 / 9, contentMode: .fit)
             #endif
             if let label = episode.episodeCode ?? episode.episodeLabel {
-                Text(label).font(.inter(.caption, .semibold))
-                    .foregroundStyle(LineupStyle.lightPurple.opacity(0.55))
+                Text(label).font(Self.codeFont)
+                    .foregroundStyle(LineupStyle.lightPurple.opacity(Self.codeOpacity))
             }
             // The name, and right under it when it aired and how long it
             // runs. Room is kept for a two-line name and that line together,
             // so a short name keeps its date beside it and the summaries
             // below still line up from card to card.
-            VStack(alignment: .leading, spacing: 4) {
-                Text("A\nA").font(.inter(.subheadline, .bold)).lineLimit(2, reservesSpace: true)
-                Text(" ").font(.inter(.caption2))
+            VStack(alignment: .leading, spacing: Self.lineGap) {
+                Text("A\nA").font(Self.nameFont).lineLimit(2, reservesSpace: true)
+                Text(" ").font(Self.footerFont)
             }
             .hidden()
             .accessibilityHidden(true)
             .frame(maxWidth: .infinity, alignment: .leading)
             .overlay(alignment: .topLeading) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(episode.name).font(.inter(.subheadline, .bold)).lineLimit(2)
+                VStack(alignment: .leading, spacing: Self.lineGap) {
+                    Text(episode.name).font(Self.nameFont).lineLimit(2)
                     if !footer.isEmpty {
-                        Text(footer).font(.inter(.caption2))
-                            .foregroundStyle(LineupStyle.lightPurple.opacity(0.45))
+                        Text(footer).font(Self.footerFont).lineLimit(1).minimumScaleFactor(0.8)
+                            .foregroundStyle(LineupStyle.lightPurple.opacity(Self.footerOpacity))
                     }
                 }
             }
@@ -1560,7 +1580,7 @@ struct MediaEpisodeCard: View {
             LinearGradient(colors: [LineupStyle.raised, LineupStyle.surface],
                 startPoint: .topLeading, endPoint: .bottomTrailing)
             #if os(tvOS)
-            LineupArtView(url: media.imageURL(for: episode, width: 640), width: 360) { loaded in
+            LineupArtView(url: media.imageURL(for: episode, width: Int(Self.tvWidth * 2)), width: Self.tvWidth) { loaded in
                 if let image = loaded { image.resizable().scaledToFill() }
                 else { Image(systemName: "film.fill").font(.inter(.largeTitle)) }
             }
