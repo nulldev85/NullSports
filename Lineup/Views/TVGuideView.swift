@@ -2630,6 +2630,7 @@ private struct TVFavoritesOrderView: View {
             ZStack {
                 Circle().fill(isPicked ? LineupPresentationStyle.text : LineupPresentationStyle.row)
                 Text("\(position)").font(.interDigits(.callout, .bold))
+                    .lineLimit(1).minimumScaleFactor(0.5).padding(.horizontal, 4)
                     .foregroundStyle(isPicked ? GuidePalette.background : LineupPresentationStyle.secondary)
             }
             .frame(width: 44, height: 44)

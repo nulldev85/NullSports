@@ -1868,7 +1868,7 @@ private struct TVLiveDrawerPanel: View {
                         .foregroundStyle(LineupStyle.liveStatus)
                     Spacer(minLength: 0)
                     Text(game.league.shortName)
-                        .font(.inter(13, .bold))
+                        .font(.inter(17, .bold))
                         .foregroundStyle(Color.white.opacity(0.55))
                 }
                 Text(liveHeadline(game))

@@ -181,7 +181,7 @@ struct TVAccentPicker: View {
                 Rectangle().fill(accent.color).frame(width: 5, height: 50)
                 VStack(alignment: .leading, spacing: 5) {
                     Text("LINEUP").font(.inter(30, .heavy))
-                    Text("LIVE SPORTS").font(.inter(12, .bold)).tracking(3)
+                    Text("LIVE SPORTS").font(.inter(17, .bold)).tracking(3)
                         .foregroundStyle(LineupPresentationStyle.secondary)
                 }
                 Spacer()

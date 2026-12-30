@@ -461,7 +461,7 @@ private struct TVEventChannelRow: View {
                         ChannelQualityBadges(quality: verified, limit: 2)
                     } else if let label = channel.quality.label {
                         Text(label)
-                            .font(.inter(13, .heavy))
+                            .font(.inter(17, .heavy))
                             .foregroundStyle(focused ? Color.red : Color(red: 1.0, green: 0.35, blue: 0.35))
                             .padding(.horizontal, 9).padding(.vertical, 3)
                             .background(Color.black.opacity(focused ? 0.08 : 0.36), in: Capsule())

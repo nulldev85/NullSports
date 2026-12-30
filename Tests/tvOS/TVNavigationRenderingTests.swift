@@ -15,6 +15,22 @@ final class TVNavigationRenderingTests: XCTestCase {
         XCTAssertLessThan(stillReach + 4, MediaEpisodeCard.tvSpacing)
     }
 
+    func testBundledFacesReadFromTheCouchAndTakeNoMoreRoomThanTheSystems() throws {
+        LineupFonts.registerBundledFonts()
+        let styles: [(Font.TextStyle, UIFont.TextStyle)] = [
+            (.title, .title1), (.title2, .title2), (.title3, .title3), (.headline, .headline),
+            (.subheadline, .subheadline), (.callout, .callout), (.body, .body),
+            (.caption, .caption1), (.caption2, .caption2)
+        ]
+        for (style, system) in styles {
+            let size = LineupFontChoice.pointSize(for: style)
+            XCTAssertGreaterThanOrEqual(size, 21, "\(style) is at a phone's size")
+            let plex = try XCTUnwrap(UIFont(name: "IBMPlexMono-Regular", size: size))
+            XCTAssertLessThanOrEqual(plex.lineHeight, UIFont.preferredFont(forTextStyle: system).lineHeight * 1.06,
+                                     "\(style) is taller than the screens allow for")
+        }
+    }
+
     func testNoScreenIsBroughtUpBetweenTwoQuickPressesAlongTheTabs() {
         for press in [0.08, 0.12, 0.16, 0.2] {
             XCTAssertGreaterThan(TVTabSettle.milliseconds(sinceLastMove: press), Int(press * 1000))

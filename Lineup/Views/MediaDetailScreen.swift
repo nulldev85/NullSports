@@ -979,13 +979,13 @@ struct MediaDetailScreen: View {
             VStack(alignment: .leading, spacing: 14) {
                 detailSectionTitle("Cast", symbol: "person.2")
                 ScrollView(.horizontal, showsIndicators: false) {
-                    LazyHStack(alignment: .top, spacing: 14) {
+                    LazyHStack(alignment: .top, spacing: castSpacing) {
                         ForEach(cast) { person in
                             let portrait = VStack(alignment: .leading, spacing: 6) {
                                 ZStack {
                                     #if os(tvOS)
                                     RoundedRectangle(cornerRadius: 12).fill(LineupStyle.surface)
-                                    LineupArtView(url: media.personImageURL(for: person, of: subject), width: 112) { loaded in
+                                    LineupArtView(url: media.personImageURL(for: person, of: subject), width: castPortraitWidth) { loaded in
                                         if let image = loaded {
                                             image.resizable().scaledToFill()
                                         } else {
@@ -1308,15 +1308,24 @@ struct MediaDetailScreen: View {
 
     private var castPortraitWidth: CGFloat {
         #if os(tvOS)
-        112
+        // A name and a part under it, in type read from the couch.
+        176
         #else
         96
         #endif
     }
 
+    private var castSpacing: CGFloat {
+        #if os(tvOS)
+        24
+        #else
+        14
+        #endif
+    }
+
     private var castPortraitHeight: CGFloat {
         #if os(tvOS)
-        150
+        235
         #else
         128
         #endif

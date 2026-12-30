@@ -1200,7 +1200,7 @@ private struct TVSportsShelfCard: View, Equatable {
             HStack(spacing: 8) {
                 if isFirstOfMultiview {
                     Text("1ST")
-                        .font(.inter(12, .black)).tracking(0.8)
+                        .font(.inter(16, .black)).tracking(0.8)
                         .padding(.horizontal, 9).padding(.vertical, 3)
                         .background(LineupStyle.highlight, in: Capsule())
                         .foregroundStyle(LineupStyle.onHighlight)

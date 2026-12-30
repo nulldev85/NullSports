@@ -883,7 +883,7 @@ struct MediaCatalogsScreen: View {
                 VStack(spacing: 0) {
                     HStack(spacing: 14) {
                         VStack(alignment: .leading, spacing: 3) {
-                            Text("SEARCH RESULTS").font(.inter(10, .bold)).tracking(1.3).opacity(0.48)
+                            Text("SEARCH RESULTS").font(.inter(phone: 10, tv: 18, .bold)).tracking(1.3).opacity(0.48)
                             Text(submittedQuery).font(.inter(sectionTitleFontSize, .semibold)).lineLimit(1)
                         }
                         Spacer(minLength: 12)
@@ -1151,7 +1151,7 @@ struct MediaCatalogsScreen: View {
                             MediaServerLogo(brand: brand).frame(width: 11, height: 11)
                         }
                         Text(server.uppercased())
-                            .font(.inter(10, .bold)).tracking(1.2)
+                            .font(.inter(phone: 10, tv: 18, .bold)).tracking(1.2)
                             .foregroundStyle(LineupStyle.lightPurple.opacity(0.42))
                             .lineLimit(1)
                     }
@@ -1603,7 +1603,7 @@ struct MediaCatalogsScreen: View {
                             MediaServerLogo(brand: brand).frame(width: 16, height: 16)
                         }
                         Text(label.uppercased())
-                            .font(.inter(10, .bold)).tracking(1.2)
+                            .font(.inter(phone: 10, tv: 18, .bold)).tracking(1.2)
                             .foregroundStyle(LineupStyle.lightPurple.opacity(0.42))
                             .lineLimit(1)
                     }

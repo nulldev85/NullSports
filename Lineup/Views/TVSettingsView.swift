@@ -434,13 +434,13 @@ struct AccountView: View {
         return VStack(alignment: .leading, spacing: 16) {
             HStack(spacing: 10) {
                 Text(eyebrow)
-                    .font(.inter(13, .heavy)).tracking(1.1)
+                    .font(.inter(18, .heavy)).tracking(1.1)
                     .foregroundStyle(TVSettingsPalette.secondary)
                 Spacer()
                 HStack(spacing: 7) {
                     Circle().fill(statusColor).frame(width: 8, height: 8)
                     Text(status)
-                        .font(.inter(14, .bold))
+                        .font(.inter(18, .bold))
                         .foregroundStyle(statusColor)
                 }
                 .padding(.horizontal, 12).padding(.vertical, 4)
@@ -474,7 +474,8 @@ struct AccountView: View {
                             .font(.interDigits(21, .heavy))
                             .foregroundStyle(.white)
                         Text(label)
-                            .font(.inter(13, .semibold))
+                            .font(.inter(18, .semibold))
+                            .lineLimit(1).minimumScaleFactor(0.7)
                             .foregroundStyle(TVSettingsPalette.secondary)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -764,8 +765,8 @@ private struct TVPreferredChannelsView: View {
                     // so this is a note, not a reason to delete the preference.
                     if !library.preferenceChannelIsAvailable(entry.preference) {
                         Text("UNAVAILABLE")
-                            .font(.inter(13, .bold)).tracking(0.8)
-                            .padding(.horizontal, 8).frame(height: 24)
+                            .font(.inter(17, .bold)).tracking(0.8)
+                            .padding(.horizontal, 10).frame(height: 28)
                             .background(LineupPresentationStyle.row, in: Capsule())
                             .foregroundStyle(LineupPresentationStyle.secondary)
                     }
@@ -855,7 +856,7 @@ private struct TVPlaybackJournalView: View {
                 LazyVStack(alignment: .leading, spacing: 8) {
                     ForEach(journal.days) { day in
                         Text(day.name.uppercased())
-                            .font(.inter(13, .heavy)).tracking(0.6)
+                            .font(.inter(18, .heavy)).tracking(0.6)
                             .foregroundStyle(LineupPresentationStyle.secondary)
                             .padding(.top, 18)
                         ForEach(Array(day.entries.enumerated()), id: \.offset) { _, entry in
