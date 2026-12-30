@@ -142,7 +142,7 @@ final class TVNavigationRenderingTests: XCTestCase {
         XCTAssertEqual(key(LibraryShelfOrder.continueWatching).continueIDs.count, 20)
     }
 
-    func testMovingFocusLeavesTheRowsOtherCardsAloneAndEveryRealChangeDrawsOne() {
+    func testMovingFocusLeavesTheRowsOtherCardsAloneAndEveryRealChangeDrawsOne() throws {
         struct Row: View {
             let make: (FocusState<TVLibraryFocus?>.Binding) -> Void
             @FocusState var focus: TVLibraryFocus?
@@ -150,9 +150,20 @@ final class TVNavigationRenderingTests: XCTestCase {
         }
         let profile = UUID(), actions = TVLibraryCardActions()
         var binding: FocusState<TVLibraryFocus?>.Binding?
-        let host = UIHostingController(rootView: Row { binding = $0 })
-        host.view.frame = CGRect(x: 0, y: 0, width: 10, height: 10)
-        host.view.layoutIfNeeded()
+        // Out of a window, nothing is drawn.
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previous = scene.windows.first(where: \.isKeyWindow)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UIHostingController(rootView: Row { binding = $0 })
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+            previous?.makeKey()
+        }
+        window.layoutIfNeeded()
+        let deadline = Date().addingTimeInterval(3)
+        while binding == nil, Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
         guard let focus = binding else { return XCTFail("The row was not drawn") }
         func card(_ name: String = "Movie", slot: Int = 3, focused: Bool = false, deferred: Bool = false,
                   drawn: Bool = true, opensPages: Bool = false, watching: Bool = false) -> TVLibraryCard {
