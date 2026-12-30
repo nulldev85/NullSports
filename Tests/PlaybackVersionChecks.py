@@ -34,6 +34,10 @@ def main():
         raise AssertionError("Both app targets must stay on the requested AetherEngine release")
     if package_version(project, "FFmpegBuild") != "4.4.0":
         raise AssertionError("AetherEngine 7.87.0 requires the aligned FFmpegBuild 4.4.0 pin")
+    sound = (ROOT / "AetherPlayback/LiveSoundSync.swift").read_text(encoding="utf-8")
+    if f'readForEngine = "{package_version(project, "AetherEngine")}"' not in sound:
+        raise AssertionError("LiveSoundBreaks reads AetherEngine's log lines: check them in the new release, "
+                             "and whether it still leaves holes in a channel's sound, then update readForEngine")
     print("Playback package pins match the engine versions displayed in Settings.")
 
 

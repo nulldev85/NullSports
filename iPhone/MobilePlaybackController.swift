@@ -1248,6 +1248,7 @@ final class MobilePlaybackController: ObservableObject {
             applyQualityCeiling(to: item)
         }
         session.refreshPictureInPicture()
+        for note in session.takeSoundNotes() { diag.record(note) }
         let possible = session.pictureInPicturePossible
         if pictureInPicturePossible != possible { pictureInPicturePossible = possible }
         refreshIsPlaying()

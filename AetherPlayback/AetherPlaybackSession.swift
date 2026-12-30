@@ -41,6 +41,10 @@ public final class AetherPlaybackSession {
     private var sourceSeekableAtLoad: Bool?
     private var liveSource = false
     private var subtitleDelay: Double = 0
+    private var soundWatch: AetherSoundWatch?
+    private var soundTask: Task<Void, Never>?
+    private var soundRepair: Task<Void, Never>?
+    private var soundNotes: [String] = []
     public private(set) var isOpen = false
     /// A User-Agent for every request the engine makes for the next load --
     /// its own fetches and, on native HLS, the AVURLAsset's. Nil or empty is
@@ -193,6 +197,8 @@ public final class AetherPlaybackSession {
     deinit {
         loadTask?.cancel()
         seekTask?.cancel()
+        soundTask?.cancel()
+        soundRepair?.cancel()
         // Aether's stop tears down its decode work asynchronously. Keep that
         // operation on its main actor without blocking a tab transition.
         let retained = engine
@@ -345,6 +351,7 @@ public final class AetherPlaybackSession {
                 #if os(iOS)
                 self.pip.refresh()
                 #endif
+                if isLive { self.watchSound(token) }
             } catch is CancellationError {
                 // A newer tune or stop owns the session now.
             } catch {
@@ -365,6 +372,9 @@ public final class AetherPlaybackSession {
         generation = UUID()
         loadTask?.cancel(); loadTask = nil
         seekTask?.cancel(); seekTask = nil
+        soundTask?.cancel(); soundTask = nil
+        soundRepair?.cancel(); soundRepair = nil
+        soundWatch = nil
         pendingSeek = nil
         isOpen = false
         loading = false
@@ -376,6 +386,64 @@ public final class AetherPlaybackSession {
         engine.stop()
         canvas.display(cues: [], at: 0, videoSize: .zero)
     }
+    /// What was done about a channel's sound since this was last asked, for
+    /// the playback log.
+    public func takeSoundNotes() -> [String] {
+        defer { soundNotes = [] }
+        return soundNotes
+    }
+
+    /// Checks a channel's sound against its picture for as long as it is open.
+    private func watchSound(_ token: UUID) {
+        soundWatch = AetherSoundWatch(engine: engine)
+        soundTask = Task { [weak self] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .milliseconds(500)) } catch { return }
+                guard let self, self.generation == token else { return }
+                self.checkSound(token)
+            }
+        }
+    }
+
+    private func checkSound(_ token: UUID) {
+        guard let soundWatch, isOpen, !loading, soundRepair == nil else { return }
+        if soundWatch.uncheckable() {
+            soundNotes.append("This channel's sound is converted as it plays, so its timing can't be checked")
+        }
+        guard let repair = soundWatch.check(audible: soundCanBeRepaired) else { return }
+        soundRepair = Task { [weak self] in
+            defer { if let self, self.generation == token { self.soundRepair = nil } }
+            switch repair {
+            case .realign(let lead):
+                guard await soundWatch.realign(), let self, self.generation == token else { return }
+                self.soundNotes.append(String(format: "The sound had got %.2f s ahead of the picture. Put back in step", lead))
+            case .reopen:
+                self?.soundNotes.append("The channel's clock broke and took the sound with it. Opening it again")
+                do {
+                    try await soundWatch.reopen()
+                } catch is CancellationError { return } catch {
+                    guard let self, self.generation == token, !Task.isCancelled else { return }
+                    // The player reconnects from here, as for any lost channel.
+                    self.failure = error.localizedDescription
+                    return
+                }
+            }
+            guard let self, self.generation == token, !Task.isCancelled else { return }
+            if self.wantsToPlay { self.engine.play() } else { self.engine.pause() }
+        }
+    }
+
+    /// A repair costs a flicker, so it waits until the channel is playing
+    /// where someone can see and hear it.
+    private var soundCanBeRepaired: Bool {
+        guard phase == .playing, wantsToPlay, !muted, level > 0, seekTask == nil else { return false }
+        #if os(iOS)
+        guard !restoringForeground, engine.currentAVPlayer?.isExternalPlaybackActive != true else { return false }
+        if pip.isActuallyActive { return true }
+        #endif
+        return UIApplication.shared.applicationState == .active
+    }
+
     /// An already-running seek can accept its final replacement target even
     /// while the decoder temporarily reports that it is repositioning.
     public var canAcceptSeek: Bool { canSeek || (isOpen && seekTask != nil) }

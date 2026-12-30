@@ -717,6 +717,7 @@ struct PlaybackClockReader<Content: View>: View {
         restoreTrackChoices()
         holdScreenAwake()
         noteCondition()
+        for note in backend.takeSoundNotes() { log(note) }
         guard !pausedByUser, error == nil, !urls.isEmpty else { return }
         let now = uptime()
         guard UIApplication.shared.applicationState == .active else {

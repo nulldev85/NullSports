@@ -99,6 +99,7 @@ jobs:
           swiftc Lineup/Services/StreamFailover.swift Lineup/Services/RecentChannels.swift Tests/StreamFailoverChecks.swift -o /tmp/stream-failover-checks && /tmp/stream-failover-checks
           swiftc Lineup/Services/XtreamDownload.swift Lineup/Services/NetworkActivity.swift Tests/XtreamDownloadChecks.swift -o /tmp/lineup-download-checks && /tmp/lineup-download-checks
           swiftc Lineup/Services/LivePlaybackHealth.swift Tests/LivePlaybackHealthChecks.swift -o /tmp/lineup-playback-health-checks && /tmp/lineup-playback-health-checks
+          swiftc AetherPlayback/LiveSoundSync.swift Tests/LiveSoundSyncChecks.swift -o /tmp/lineup-live-sound-checks && /tmp/lineup-live-sound-checks
           swiftc Lineup/Services/LiveStartMemory.swift Lineup/Services/LivePlaybackHealth.swift Tests/LiveStartMemoryChecks.swift -o /tmp/lineup-live-start-checks && /tmp/lineup-live-start-checks
           swiftc Lineup/Services/ProfessionalChannelMatcher.swift Lineup/Services/EventChannelEvidence.swift Tests/ProfessionalChannelMatcherChecks.swift -o /tmp/lineup-professional-match-checks && /tmp/lineup-professional-match-checks
           swiftc Lineup/Services/ProviderRefreshPolicy.swift Tests/ProviderRefreshPolicyChecks.swift -o /tmp/lineup-provider-refresh-checks && /tmp/lineup-provider-refresh-checks
