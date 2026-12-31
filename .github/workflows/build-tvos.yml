@@ -124,7 +124,7 @@ jobs:
         run: |
           set -euo pipefail
           checks=(
-            "Lineup/Services/CollegeChannelMatcher.swift Tests/CollegeChannelMatcherChecks.swift|/tmp/lineup-matcher-checks"
+            "Lineup/Services/SportsText.swift Lineup/Services/CollegeChannelMatcher.swift Tests/CollegeChannelMatcherChecks.swift|/tmp/lineup-matcher-checks"
             "Lineup/Views/GuideProgress.swift Tests/GuideProgressChecks.swift|/tmp/lineup-guide-checks"
             "Lineup/Services/DailyGameMatches.swift Tests/DailyGameMatchesChecks.swift|/tmp/lineup-daily-cache-checks"
             "Lineup/Services/GameStatsFeed.swift Lineup/Services/GameStatsBoards.swift Tests/MobileGameStatsChecks.swift|/tmp/lineup-game-stats-checks"
@@ -139,7 +139,7 @@ jobs:
             "AetherPlayback/LiveSoundSync.swift Tests/LiveSoundSyncChecks.swift|/tmp/lineup-live-sound-checks"
             "AetherPlayback/LiveStartHold.swift Tests/LiveStartHoldChecks.swift|/tmp/lineup-live-hold-checks"
             "Lineup/Services/LiveStartMemory.swift Lineup/Services/LivePlaybackHealth.swift Tests/LiveStartMemoryChecks.swift|/tmp/lineup-live-start-checks"
-            "Lineup/Services/ProfessionalChannelMatcher.swift Lineup/Services/EventChannelEvidence.swift Tests/ProfessionalChannelMatcherChecks.swift|/tmp/lineup-professional-match-checks"
+            "Lineup/Services/SportsText.swift Lineup/Services/ProfessionalChannelMatcher.swift Lineup/Services/EventChannelEvidence.swift Tests/ProfessionalChannelMatcherChecks.swift|/tmp/lineup-professional-match-checks"
             "Lineup/Services/ProviderRefreshPolicy.swift Tests/ProviderRefreshPolicyChecks.swift|/tmp/lineup-provider-refresh-checks"
           )
           pids=()

@@ -653,6 +653,32 @@ enum SportsLeague: String, Codable, CaseIterable, Identifiable, Sendable {
         }
     }
 
+    /// Every league's terms in one scanner, in `allCases` order. The answers
+    /// are `matches`'s, for all thirteen leagues in one reading of the text.
+    private static let scanner = SportsTermScanner(allCases.map { league in
+        switch league {
+        case .ncaaf: .init(words: ncaafBroadcasters.union([league.rawValue]), looseWords: ncaafWords, phrases: ncaafPhrases)
+        case .ncaab: .init(words: ncaafBroadcasters.union([league.rawValue]), looseWords: ncaabWords, phrases: ncaabPhrases)
+        case .ufc: .init(looseWords: ufcWords, phrases: ufcPhrases)
+        case .atp, .wta: .init(looseWords: tennisWords, phrases: tennisPhrases)
+        case .soccer: .init(looseWords: soccerWords, phrases: soccerPhrases)
+        case .f1: .init(looseWords: f1Words, phrases: f1Phrases)
+        case .nascar: .init(looseWords: nascarWords, phrases: nascarPhrases)
+        case .cricket: .init(looseWords: cricketWords, phrases: cricketPhrases)
+        case .nfl, .nba, .nhl, .mlb:
+            .init(words: [league.rawValue], looseWords: teamWords[league] ?? [], phrases: teamPhrases[league] ?? [])
+        }
+    })
+
+    /// The leagues these pieces of text point at, read as one text.
+    static func named(in pieces: some Collection<String>, scannable: Bool = true) -> Set<SportsLeague> {
+        guard let found = scanner.groups(in: pieces, scannable: scannable) else {
+            let text = SportsMatchText(alreadyLowercased: pieces.joined(separator: " ").lowercased(), scannable: scannable)
+            return Set(allCases.filter { $0.matches(text) })
+        }
+        return Set(allCases.enumerated().lazy.filter { found & (1 << UInt32($0.offset)) != 0 }.map(\.element))
+    }
+
     /// A term can be looked up only if it survives tokenizing as one piece.
     /// "pay-per-view" has no space in it but splits into three words, so it
     /// has to keep searching the text; "76ers" does not.
@@ -725,21 +751,6 @@ enum SportsLeague: String, Codable, CaseIterable, Identifiable, Sendable {
 /// listings, and the caller had already lowercased it. Six redundant lowercase
 /// passes and seven tokenizations per channel, across twenty-six thousand
 /// channels, is where a launch spent most of a minute.
-/// A term of more than one word, and the words it is made of.
-///
-/// Checking the words first is what stops a several-thousand-character scan
-/// happening for every team name of every league on every channel.
-struct SportsPhrase: Sendable {
-    let text: String
-    let words: [String]
-
-    init(_ text: String) {
-        self.text = text
-        words = text.components(separatedBy: CharacterSet.alphanumerics.inverted)
-            .filter { !$0.isEmpty }
-    }
-}
-
 struct SportsMatchText {
     let value: String
     let words: Set<String>

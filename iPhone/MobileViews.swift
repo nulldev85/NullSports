@@ -1784,7 +1784,9 @@ private struct MatchDiagnosticsView: View {
     var body: some View {
         List {
             Section {
-                if !library.automaticMatchingReady {
+                // Games with a saved channel are listed as they are: only one
+                // still being looked for is something to wait for.
+                if !library.automaticMatchingReady, games.contains(where: { !library.eventChannelsReady(for: $0) }) {
                     ProgressView("Matching\u{2026}")
                 } else if games.isEmpty {
                     Text("No live or upcoming games to match.").foregroundStyle(.secondary)

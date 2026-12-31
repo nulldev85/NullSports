@@ -178,53 +178,6 @@ private final class CandidatePreparationGate: @unchecked Sendable {
     func open() { condition.lock(); released = true; condition.broadcast(); condition.unlock() }
 }
 
-final class SportsIndexFactsTests: XCTestCase {
-    private func listing(_ title: String, detail: String = "", at: TimeInterval = 0) -> CurrentProgram {
-        .init(channelID: "guide", title: title, detail: detail,
-            start: Date(timeIntervalSince1970: at), end: Date(timeIntervalSince1970: at + 3600))
-    }
-
-    func testUnchangedTextReusesFactsButTextChangesRecompute() {
-        let cache = SportsIndexFacts(version: "test")
-        var calls = 0
-        func compute() -> Set<SportsLeague> { calls += 1; return calls == 1 ? [.nba] : [.soccer] }
-        XCTAssertEqual(cache.leagues(channelID: "guide", listings: [listing("NBA")], compute: compute), [.nba])
-        XCTAssertEqual(cache.leagues(channelID: "guide", listings: [listing("NBA", at: 5000)], compute: compute), [.nba])
-        XCTAssertEqual(calls, 1, "Changed clocks do not change league words; matching still reads fresh clocks")
-        XCTAssertEqual(cache.leagues(channelID: "guide", listings: [listing("NBA", detail: "Soccer")], compute: compute), [.soccer])
-        XCTAssertEqual(calls, 2)
-    }
-
-    func testFactsSurviveSerializationAndAppBuildChangesInvalidateThem() throws {
-        let first = SportsIndexFacts(version: "114")
-        let entries = [listing("Fresno State at San Diego State")]
-        _ = first.leagues(channelID: "guide", listings: entries) { [.ncaaf] }
-        let saved = try JSONDecoder().decode([String: SportsIndexFacts.Fact].self,
-            from: JSONEncoder().encode(first.snapshot()))
-        let restored = SportsIndexFacts(version: "114")
-        restored.restore(saved)
-        XCTAssertEqual(restored.leagues(channelID: "guide", listings: entries) {
-            XCTFail("Identical persisted guide facts should be reused"); return []
-        }, [.ncaaf])
-        let upgraded = SportsIndexFacts(version: "115")
-        upgraded.restore(saved)
-        XCTAssertEqual(upgraded.leagues(channelID: "guide", listings: entries) { [.nfl] }, [.nfl])
-        restored.restore([:])
-        XCTAssertTrue(restored.snapshot().isEmpty)
-    }
-
-    func testFieldBoundariesOrderAndRemovalCannotCollide() {
-        let cache = SportsIndexFacts(version: "test")
-        let sequences = [[listing("ab", detail: "c")], [listing("a", detail: "bc")],
-                         [listing("x"), listing("y")], [listing("y"), listing("x")], [listing("y")], []]
-        var calls = 0
-        for entries in sequences {
-            _ = cache.leagues(channelID: "guide", listings: entries) { calls += 1; return [.nba] }
-        }
-        XCTAssertEqual(calls, sequences.count)
-    }
-}
-
 @MainActor
 final class MobileSportsWorkTests: XCTestCase {
     func testNewIndexCancelsObsoleteMatchingAndStartsWithoutWaitingForItsFullPass() async throws {

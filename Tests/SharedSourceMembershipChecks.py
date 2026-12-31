@@ -34,7 +34,7 @@ SHARED = (
     "Lineup/Services/LiveStartMemory.swift",
     "Lineup/Services/M3UPlaylist.swift",
     "Lineup/Services/MediaPlaybackRequest.swift",
-    "Lineup/Services/SportsIndexFacts.swift",
+    "Lineup/Services/SportsText.swift",
     # IntroDB's skip prompts play on both: the phone's player and the TV's.
     "Lineup/Services/PlaybackSegments.swift",
     "Lineup/Services/IntroDB.swift",

@@ -31,11 +31,11 @@ enum ExpandedSportsChannelMatcher {
         let shared = Set(prepared.away).intersection(prepared.home)
         let away = prepared.away.filter { !shared.contains($0) }, home = prepared.home.filter { !shared.contains($0) }
         func identifies(_ text: String) -> Bool {
-            guard away.contains(where: text.contains), home.contains(where: text.contains) else { return false }
+            guard away.contains(where: { SportsText.contains(text, $0) }), home.contains(where: { SportsText.contains(text, $0) }) else { return false }
             if [" u17 ", " u19 ", " u20 ", " u21 ", " u23 ", " under 17 ", " under 19 ", " under 20 ", " under 21 ", " under 23 "]
-                .contains(where: text.contains) { return false }
+                .contains(where: { SportsText.contains(text, $0) }) { return false }
             // Identical national-team names need women's-competition evidence.
-            let women = [" women ", " womens ", " wwc "].contains(where: text.contains)
+            let women = [" women ", " womens ", " wwc "].contains(where: { SportsText.contains(text, $0) })
             if game.competition?.id == "fifa.wwc" {
                 return women
             }
@@ -45,12 +45,12 @@ enum ExpandedSportsChannelMatcher {
         let current = channel.listings.filter { $0.start <= point && point < $0.end }
         let confirms = current.contains {
             $0.start <= game.start.addingTimeInterval(1800) && $0.end > game.start
-                && !archive($0.text, at: game.start) && identifies($0.text)
+                && identifies($0.text) && !archive($0.text, at: game.start)
         }
         let generic: Set<String> = ["", "live", "soccer", "football", "live soccer", "live football", "mls", "nwsl",
             "premier league", "no program information", "no guide information", "tba"]
         let silent = current.allSatisfy { generic.contains($0.title) && $0.detail.isEmpty }
-        if !archive(channel.padded, at: game.start), identifies(channel.padded) && (confirms || silent) { return 400 }
+        if identifies(channel.padded), confirms || silent, !archive(channel.padded, at: game.start) { return 400 }
         return confirms ? 300 : nil
     }
 
@@ -94,11 +94,11 @@ enum ExpandedSportsChannelMatcher {
 
         func identifiesBoth(_ text: String) -> Bool {
             !away.isEmpty && !home.isEmpty
-                && away.contains(where: text.contains)
-                && home.contains(where: text.contains)
+                && away.contains(where: { SportsText.contains(text, $0) })
+                && home.contains(where: { SportsText.contains(text, $0) })
         }
         func identifiesOne(_ text: String) -> Bool {
-            away.contains(where: text.contains) || home.contains(where: text.contains)
+            away.contains(where: { SportsText.contains(text, $0) }) || home.contains(where: { SportsText.contains(text, $0) })
         }
 
         // Series / competition name from ESPN (stored in `game.location`), e.g.
@@ -121,7 +121,7 @@ enum ExpandedSportsChannelMatcher {
             if rawSeries.contains("caribbean premier") { seriesTokens.append(" cpl ") }
         }
         func identifiesSeries(_ text: String) -> Bool {
-            !seriesTokens.isEmpty && seriesTokens.contains(where: text.contains)
+            !seriesTokens.isEmpty && seriesTokens.contains(where: { SportsText.contains(text, $0) })
         }
 
         let cricketOnlyNetworks = [
@@ -199,20 +199,20 @@ enum ExpandedSportsChannelMatcher {
         guard !venueAliases.isEmpty else { return nil }
         func identifies(_ text: String) -> Bool {
             let series = game.league == .f1
-                ? [" f1 ", " formula 1 ", " formula one "].contains(where: text.contains)
+                ? [" f1 ", " formula 1 ", " formula one "].contains(where: { SportsText.contains(text, $0) })
                 : text.contains(" nascar ") || text.contains(" cup series ")
-            guard series, venueAliases.contains(where: text.contains), !archive(text, at: game.start) else { return false }
+            guard series, venueAliases.contains(where: { SportsText.contains(text, $0) }), !archive(text, at: game.start) else { return false }
             if game.league == .nascar,
-               [" xfinity ", " truck ", " trucks ", " arca ", " o reilly "].contains(where: text.contains) { return false }
-            if [" pre race ", " prerace ", " countdown ", " post race ", " paddock ", " highlights "].contains(where: text.contains) { return false }
+               [" xfinity ", " truck ", " trucks ", " arca ", " o reilly "].contains(where: { SportsText.contains(text, $0) }) { return false }
+            if [" pre race ", " prerace ", " countdown ", " post race ", " paddock ", " highlights "].contains(where: { SportsText.contains(text, $0) }) { return false }
             let sprint = text.contains(" sprint ")
             let qualifying = text.contains(" qualifying ") || text.contains(" qualification ") || text.contains(" qual ")
-            let practice = text.contains(" practice ") || [" fp1 ", " fp2 ", " fp3 "].contains(where: text.contains)
+            let practice = text.contains(" practice ") || [" fp1 ", " fp2 ", " fp3 "].contains(where: { SportsText.contains(text, $0) })
             switch race.title {
             case "Practice 1", "Practice 2", "Practice 3":
                 let number = String(race.title.suffix(1))
                 let word = ["1": "first", "2": "second", "3": "third"][number]!
-                return !qualifying && !sprint && [" fp\(number) ", " practice \(number) ", " \(word) practice "].contains(where: text.contains)
+                return !qualifying && !sprint && [" fp\(number) ", " practice \(number) ", " \(word) practice "].contains(where: { SportsText.contains(text, $0) })
             case "Qualifying": return qualifying && !sprint && !practice
             case "Sprint Qualifying": return sprint && qualifying && !practice
             case "Sprint": return sprint && !qualifying && !practice
@@ -233,7 +233,7 @@ enum ExpandedSportsChannelMatcher {
 
     private static func archive(_ text: String, at date: Date) -> Bool {
         if [" replay ", " classic ", " classics ", " highlights ", " preview ", " review ", " recap ", " documentary ", " encore "]
-            .contains(where: text.contains) { return true }
+            .contains(where: { SportsText.contains(text, $0) }) { return true }
         let year = Calendar.current.component(.year, from: date)
         return text.split(separator: " ").compactMap { Int($0) }.contains { (1968...2100).contains($0) && $0 != year }
     }

@@ -58,12 +58,16 @@ struct ProviderPreparationPlan {
 
 /// The expensive catalog/guide checks run on a background snapshot. The owner
 /// installs the new evidence and these retirements together on the main actor.
+///
+/// `recheck` is asked about a match before any of its channels are retired,
+/// and may answer with the same event judged on the new evidence.
 struct PreparedMatchReconciliation: Sendable {
     let matches: [String: PreparedLiveMatch]
     let changedIDs: Set<String>
 
     init(matches: [String: PreparedLiveMatch], streams: [XtreamStream],
-         categories: [XtreamCategory], programs: [String: [CurrentProgram]], checkGuide: Bool) {
+         categories: [XtreamCategory], programs: [String: [CurrentProgram]], checkGuide: Bool,
+         recheck: (String, PreparedLiveMatch, [XtreamStream]) -> PreparedLiveMatch? = { _, _, _ in nil }) {
         let available = Dictionary(streams.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let groups = Dictionary(categories.map { ($0.id, $0.matchingName) }, uniquingKeysWith: { first, _ in first })
         var result = matches
@@ -76,7 +80,9 @@ struct PreparedMatchReconciliation: Sendable {
             }.map(\.id))
             guard allowed.count != candidates.count else { continue }
             changed.insert(id)
-            result[id] = allowed.isEmpty ? nil : saved.retaining(allowed)
+            let kept = allowed.isEmpty ? nil : saved.retaining(allowed)
+            let renewed = recheck(id, saved, candidates.compactMap { available[$0.id] })
+            result[id] = (renewed?.streams.count ?? 0) > (kept?.streams.count ?? 0) ? renewed : kept
         }
         self.matches = result
         changedIDs = changed

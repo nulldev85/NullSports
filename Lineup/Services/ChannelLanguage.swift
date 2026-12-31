@@ -34,18 +34,11 @@ enum ChannelLanguage {
 
     static func isForeign(name: String, category: String) -> Bool {
         for text in [name, category] {
-            if words(of: text).contains(where: foreignWords.contains) { return true }
+            let words = ProfessionalChannelMatcher.normalize(text).split(separator: " ")
+            if words.contains(where: { foreignWords.contains(String($0)) }) { return true }
             if let code = leadingCode(of: text), foreignCodes.contains(code) { return true }
         }
         return false
-    }
-
-    private static func words(of text: String) -> [String] {
-        text.folding(options: [.diacriticInsensitive, .widthInsensitive, .caseInsensitive],
-                     locale: Locale(identifier: "en_US_POSIX"))
-            .lowercased()
-            .components(separatedBy: CharacterSet.alphanumerics.inverted)
-            .filter { !$0.isEmpty }
     }
 
     /// A short code standing in front of the rest, set off by punctuation or

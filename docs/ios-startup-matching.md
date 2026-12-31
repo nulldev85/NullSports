@@ -40,12 +40,12 @@ channel. There is no persistent word set for every listing. Professional text
 preparation reads referenced candidate guides rather than the entire provider
 guide. All original raw guide data remains available in TV Guide.
 
-Small league-classification facts persist with the existing channel index. They
-are keyed by exact SHA-256 fingerprints of the ordered title/detail fields and
-app build. Dates do not affect league classification; full fresh dates and
-listings continue to drive matching and playback validation. Changed text,
-removed listings, or a new build recompute the classification. Cache misses
-compute the original league policy. There is no reduced league/team coverage.
+League classification reads each text once, as bytes, against every league's
+terms together (`SportsTermScanner`). It is quicker than the saved SHA-256
+fingerprints it replaced, so nothing is kept between launches. Names and listings
+are normalized as bytes too (`SportsText`); text with combining marks or outside
+the letter table goes through Foundation as before. Both are tested against the
+plain Foundation versions, which remain in the code as the reference.
 
 The Channels/automatic quality discovery paths can reuse conservative candidate
 hints only for the same index generation and event identity. Full strict event
@@ -76,8 +76,7 @@ remaining probe budget and measured selection now appear in Launch Timing.
 New iOS regressions compare every positive college/professional score against
 the conservative index, including partial/delayed evidence, aliases, wrong
 coverage, and shared HD/FHD guides. A 26,599-channel/49-game fixture checks guide
-deduplication and candidate counts. Cache tests cover text/date changes, field
-boundaries, serialization and app-version invalidation. Work tests await real
+deduplication and candidate counts. Work tests await real
 start/cancel callbacks and protect newer work from obsolete completion.
 
 Quality regressions cover the constrained 720p-TS/1080p-HLS case, cached partial
@@ -119,3 +118,15 @@ for every restored game again.
 Launch Timing's "candidate scores" line says how many channels and guides a
 pass read, how many college matches it kept, and whether shortlists were
 carried or rebuilt.
+
+## Byte matching
+
+Measured on Linux with a made-up provider at a tenth of the size above (2,660
+channels, 104 games), old code against new, with identical channels chosen:
+
+- index: 5.27 s to 0.40 s
+- matching pass: 18.73 s to 0.69 s
+
+These compare the two versions and are not device timings; Apple's Foundation is
+faster than Linux's, so the gain on a device will differ. Launch Timing has the
+real numbers.

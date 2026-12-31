@@ -6,7 +6,10 @@ game does not wait for an EPG download, schedule request, index build, or a sear
 through the provider's channels. Playback still needs a working stream connection.
 
 The snapshot includes today's and tomorrow's available schedule and only the
-matched channels and their guide evidence. It lives in Application Support, is
+matched channels and their guide evidence. It lives in Application Support on
+iPhone and in Caches on Apple TV, where tvOS refuses writes to Application
+Support (the tvOS simulator allows them, so tests never saw it fail). A snapshot
+that can't be written is noted in Launch Timing. It is
 written atomically, and is isolated by provider ID and connection settings. Channel
 numbers from different accounts never become interchangeable. A removed provider
 also loses its snapshot. Missing or damaged snapshots fall back to the existing
@@ -27,6 +30,17 @@ A full matching baseline is due after 24 hours. Scores keep updating normally;
 they do not repeat successful channel searches. New or rescheduled events, changed
 broadcasters, changed channel slots, and changed guide evidence get background
 matching. An unchanged primary remains usable if only an alternative disappears.
+A saved channel whose own name or listings changed is scored again on the new
+ones, by the rules that found it, before it is retired: a start moved by five
+minutes keeps its channel, and a channel now showing another game loses it. A
+team game's venue is not part of its identity, since the schedule fills it in
+late and it says nothing about who carries the game.
+
+A game with no saved channel is matched at launch against the channel list and
+guide on disk, if both are under 24 hours old, before the provider is asked
+again. Named event channels are also matched as soon as a new channel list
+arrives, ahead of its guide. Neither pass can replace or remove a saved match, or
+call a game unmatched; that waits for a channel list and guide that are current.
 Unmatched games retain bounded retries, including provider top-ups near kickoff.
 Channel and guide responses share one index rebuild instead of racing two builds.
 
