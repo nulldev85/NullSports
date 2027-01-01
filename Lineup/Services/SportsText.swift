@@ -91,6 +91,9 @@ enum SportsText {
         var places = [UInt32](repeating: unknown, count: tableEnd)
         var bytes: [UInt8] = []
         var isWord = [Bool](repeating: false, count: tableEnd)
+        /// What each letter is in lowercase: itself for one with no case, and
+        /// 0 for one that becomes more than one.
+        var lowercase = [UInt16](repeating: 0, count: tableEnd)
     }
 
     private static let letters: Letters = {
@@ -100,6 +103,10 @@ enum SportsText {
             let category = scalar.properties.generalCategory
             let isWord = wordScalars.contains(scalar)
             table.isWord[value] = isWord
+            let lowered = scalar.properties.lowercaseMapping.unicodeScalars
+            if lowered.count == 1, let only = lowered.first, (0x80..<tableEnd).contains(Int(only.value)) {
+                table.lowercase[value] = UInt16(only.value)
+            }
             var bytes: [UInt8]
             switch category {
             // Marks, joiners and unassigned scalars are left to Foundation.
@@ -213,6 +220,41 @@ enum SportsText {
         return (wordScalars.contains(scalar), width)
     }
 
+    /// Whether a text has a letter `lowercase` does not answer for. Copying
+    /// every accented text in lowercase cost more than reading it. Chinese,
+    /// Japanese, Korean and emoji have no case; anything else past the table
+    /// is lowercased whole to be sure.
+    fileprivate static func needsLowercasing(_ source: UnsafeBufferPointer<UInt8>) -> Bool {
+        letters.lowercase.withUnsafeBufferPointer { lowercase in
+            var index = 0
+            while index < source.count {
+                guard source[index] >= 0x80 else { index += 1; continue }
+                guard let (value, width) = scalar(at: index, in: source) else { return true }
+                index += width
+                if value < tableEnd {
+                    guard lowercase[value] != 0 else { return true }
+                } else {
+                    switch value {
+                    case 0x3000...0x9FFF, 0xAC00...0xD7A3, 0x1F000...0x1FAFF: continue
+                    default: return true
+                    }
+                }
+            }
+            return false
+        }
+    }
+
+    /// The letter starting here in lowercase, as its bytes; nil where it is
+    /// one already. Only for text `needsLowercasing` has passed.
+    fileprivate static func lowercase(at index: Int, in source: UnsafeBufferPointer<UInt8>) -> (bytes: (UInt8, UInt8, UInt8), width: Int)? {
+        guard let (value, _) = scalar(at: index, in: source), value < tableEnd else { return nil }
+        let lowered = Int(letters.lowercase[value])
+        guard lowered != value, lowered != 0 else { return nil }
+        func low(_ shift: Int) -> UInt8 { 0x80 | UInt8((lowered >> shift) & 0x3F) }
+        return lowered < 0x800 ? ((0xC0 | UInt8(lowered >> 6), low(0), 0), 2)
+            : ((0xE0 | UInt8(lowered >> 12), low(6), low(0)), 3)
+    }
+
     /// Text whose letters may be written in pieces, which only a comparison
     /// that understands them can read.
     fileprivate static func hasCombiningMarks(_ source: UnsafeBufferPointer<UInt8>) -> Bool {
@@ -307,8 +349,21 @@ struct SportsTermScanner: Sendable {
         var part = -1
     }
 
+    /// A term as it is met in a text. Plain numbers: a `Term` holds an array,
+    /// and every letter that reached one counted a reference to it, which
+    /// several cores reading at once had to take in turns.
+    private struct Mark: Sendable {
+        let length: Int32
+        let part: Int32
+        let word: UInt32
+        let short: UInt32
+        let anywhere: UInt32
+        let hasPhrases: Bool
+    }
+
     private let everything: UInt32
     private var terms: [Term] = []
+    private var marks: [Mark] = []
     private var phrases: [(groups: UInt32, parts: [Int])] = []
     private var partCount = 0
     /// The bytes any term uses, numbered from 1; every other byte is 0.
@@ -350,6 +405,10 @@ struct SportsTermScanner: Sendable {
                 terms[id].phrases.append(phrases.count)
                 phrases.append((bit, parts))
             }
+        }
+        marks = terms.map {
+            Mark(length: Int32($0.length), part: Int32($0.part), word: $0.word, short: $0.short,
+                 anywhere: $0.anywhere, hasPhrases: !$0.phrases.isEmpty)
         }
         build(known)
     }
@@ -413,77 +472,133 @@ struct SportsTermScanner: Sendable {
     /// when it is only part of another. Nil when the text needs reading the
     /// slow way.
     func groups(in pieces: some Sequence<String>, scannable: Bool) -> UInt32? {
-        var found: UInt32 = 0
-        var state = 0, wordLength = 0
-        var seenPhrases: [Int] = []
-        var parts = [Bool](repeating: false, count: partCount)
-        var readable = true
-        next.withUnsafeBufferPointer { next in outputs.withUnsafeBufferPointer { outputs in
+        let reading: Reading? = next.withUnsafeBufferPointer { next in outputs.withUnsafeBufferPointer { outputs in
             outputTerms.withUnsafeBufferPointer { outputTerms in classes.withUnsafeBufferPointer { classes in
-                func endWord() {
-                    guard wordLength > 0 else { return }
-                    let length = wordLength
-                    wordLength = 0
-                    var at = Int(outputs[state])
-                    guard at >= 0 else { return }
-                    while outputTerms[at] >= 0 {
-                        let term = Int(outputTerms[at])
-                        if terms[term].length == length {
-                            found |= terms[term].word
-                            if terms[term].part >= 0 { parts[terms[term].part] = true }
-                        }
-                        at += 1
-                    }
-                }
-                func step(_ byte: UInt8) {
-                    state = Int(next[state * classCount + Int(classes[Int(byte)])])
-                    var at = Int(outputs[state])
-                    guard at >= 0 else { return }
-                    while outputTerms[at] >= 0 {
-                        let term = Int(outputTerms[at])
-                        found |= terms[term].anywhere
-                        if scannable { found |= terms[term].short }
-                        if !terms[term].phrases.isEmpty { seenPhrases.append(term) }
-                        at += 1
-                    }
-                }
-                for (offset, piece) in pieces.enumerated() {
-                    if offset > 0 { endWord(); step(0x20) }
+            marks.withUnsafeBufferPointer { marks in
+                var reading = Reading(next: next, outputs: outputs, outputTerms: outputTerms, classes: classes, marks: marks,
+                                      classCount: classCount, scannable: scannable, partCount: partCount)
+                var isFirst = true
+                for piece in pieces {
+                    if !isFirst { reading.space() }
+                    isFirst = false
                     var piece = piece
-                    var plain = true
-                    piece.withUTF8 { plain = $0.allSatisfy { $0 < 0x80 } }
-                    if !plain { piece = piece.lowercased() }
-                    piece.withUTF8 { source in
-                        if !plain, SportsText.hasCombiningMarks(source) { readable = false; return }
-                        var index = 0
-                        while index < source.count {
-                            let byte = source[index]
-                            if byte < 0x80 {
-                                let lower = byte | 0x20
-                                if (0x61...0x7A).contains(lower) || (0x30...0x39).contains(byte) {
-                                    wordLength += 1
-                                } else { endWord() }
-                                step(byte)
-                                index += 1
-                            } else {
-                                let (isWord, width) = SportsText.wordScalar(at: index, in: source)
-                                if isWord { wordLength += width } else { endWord() }
-                                for offset in 0..<width { step(source[index + offset]) }
-                                index += width
-                            }
-                        }
+                    let plain = piece.withUTF8 { $0.allSatisfy { $0 < 0x80 } }
+                    if !plain {
+                        if piece.withUTF8(SportsText.needsLowercasing) { piece = piece.lowercased() }
+                        if piece.withUTF8(SportsText.hasCombiningMarks) { return nil }
                     }
-                    guard readable, found != everything else { return }
+                    piece.withUTF8 { reading.read($0) }
+                    if reading.found == everything { break }
                 }
-                endWord()
-            } }
+                reading.endWord()
+                return reading
+            } } }
         } }
-        guard readable else { return nil }
-        for term in seenPhrases {
-            for id in terms[term].phrases where phrases[id].parts.allSatisfy({ parts[$0] }) {
+        guard let reading else { return nil }
+        var found = reading.found
+        for term in reading.seenPhrases {
+            for id in terms[term].phrases where phrases[id].parts.allSatisfy({ reading.parts[$0] }) {
                 found |= phrases[id].groups
             }
         }
         return found
+    }
+
+    /// One text being followed. It owns what it changes: as variables shared
+    /// between closures, each letter paid for a check that nothing else was
+    /// changing them.
+    private struct Reading {
+        let next: UnsafeBufferPointer<UInt16>
+        let outputs: UnsafeBufferPointer<Int32>
+        let outputTerms: UnsafeBufferPointer<Int32>
+        let classes: UnsafeBufferPointer<UInt8>
+        let marks: UnsafeBufferPointer<Mark>
+        let classCount: Int
+        let scannable: Bool
+        var found: UInt32 = 0
+        var state = 0
+        var wordLength = 0
+        var seenPhrases: [Int] = []
+        var parts: [Bool]
+
+        init(next: UnsafeBufferPointer<UInt16>, outputs: UnsafeBufferPointer<Int32>, outputTerms: UnsafeBufferPointer<Int32>,
+             classes: UnsafeBufferPointer<UInt8>, marks: UnsafeBufferPointer<Mark>, classCount: Int, scannable: Bool, partCount: Int) {
+            self.next = next
+            self.outputs = outputs
+            self.outputTerms = outputTerms
+            self.classes = classes
+            self.marks = marks
+            self.classCount = classCount
+            self.scannable = scannable
+            parts = [Bool](repeating: false, count: partCount)
+        }
+
+        mutating func space() {
+            endWord()
+            step(0x20)
+        }
+
+        mutating func endWord() {
+            guard wordLength > 0 else { return }
+            let length = wordLength
+            wordLength = 0
+            var at = Int(outputs[state])
+            guard at >= 0 else { return }
+            while outputTerms[at] >= 0 {
+                let mark = marks[Int(outputTerms[at])]
+                if Int(mark.length) == length {
+                    found |= mark.word
+                    if mark.part >= 0 { parts[Int(mark.part)] = true }
+                }
+                at += 1
+            }
+        }
+
+        @inline(__always)
+        private mutating func step(_ byte: UInt8) {
+            state = Int(next[state * classCount + Int(classes[Int(byte)])])
+            let at = Int(outputs[state])
+            if at >= 0 { meet(at) }
+        }
+
+        private mutating func meet(_ first: Int) {
+            var at = first
+            while outputTerms[at] >= 0 {
+                let term = Int(outputTerms[at]), mark = marks[term]
+                found |= mark.anywhere
+                if scannable { found |= mark.short }
+                if mark.hasPhrases { seenPhrases.append(term) }
+                at += 1
+            }
+        }
+
+        mutating func read(_ source: UnsafeBufferPointer<UInt8>) {
+            var index = 0
+            while index < source.count {
+                let byte = source[index]
+                if byte < 0x80 {
+                    let lower = byte | 0x20
+                    if (0x61...0x7A).contains(lower) || (0x30...0x39).contains(byte) {
+                        wordLength += 1
+                    } else { endWord() }
+                    step(byte)
+                    index += 1
+                } else {
+                    let (isWord, width) = SportsText.wordScalar(at: index, in: source)
+                    if let (bytes, lowered) = SportsText.lowercase(at: index, in: source) {
+                        // A letter with a capital is always part of a word, or
+                        // neither of its forms is.
+                        if isWord { wordLength += lowered } else { endWord() }
+                        step(bytes.0)
+                        step(bytes.1)
+                        if lowered == 3 { step(bytes.2) }
+                    } else {
+                        if isWord { wordLength += width } else { endWord() }
+                        for offset in 0..<width { step(source[index + offset]) }
+                    }
+                    index += width
+                }
+            }
+        }
     }
 }

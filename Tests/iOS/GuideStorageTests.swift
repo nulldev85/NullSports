@@ -96,28 +96,42 @@ final class GuideStorageTests: XCTestCase {
         } catch is CancellationError { }
     }
 
-    func testTheSportsIndexIsKeptAsPlacesInTheChannelList() throws {
-        let streams = try JSONDecoder().decode([XtreamStream].self, from: Data("""
-            [{"stream_id":5,"name":"ESPN"},{"stream_id":9,"name":"NFL 1"},{"stream_id":2,"name":"Movies"}]
-            """.utf8))
+    private let streams = [
+        XtreamStream(num: nil, name: "Café ᴴᴰ", streamType: nil, streamID: -7, streamIcon: nil, epgChannelID: nil, categoryID: nil),
+        XtreamStream(num: 3, name: "ESPN", streamType: "live", streamID: 5, streamIcon: "http://x/5.png", epgChannelID: "espn.us",
+                     categoryID: "9", categoryIDs: ["9", "", "10"], sourceStreamID: 50, tvArchive: true, archiveDays: 7),
+        XtreamStream(num: 0, name: "", streamType: "", streamID: .max, streamIcon: "", epgChannelID: "", categoryID: "", categoryIDs: [])
+    ]
+
+    func testTheChannelListComesBackAsItWasSaved() throws {
+        // A field added to a channel has to be added to the archive too.
+        XCTAssertEqual(Mirror(reflecting: streams[0]).children.count, 11)
+        let categories: [XtreamCategory] = [.init(categoryID: "9", categoryName: "⭐ Sports"), .init(categoryID: "1", categoryName: "")]
         let index = SportsIndex(professional: [streams[1], streams[0]], leagues: [.nfl: [streams[1]], .nba: []])
-        let data = try JSONEncoder().encode(ChannelCache(categories: [], streams: streams, sportsIndex: index))
-        XCTAssertFalse(String(decoding: data, as: UTF8.self).contains("\"sportsIndex\""))
-        let restored = try JSONDecoder().decode(ChannelCache.self, from: data)
+        let data = ChannelArchive.encode(ChannelCache(categories: categories, streams: streams, sportsIndex: index))
+        let restored = try XCTUnwrap(ChannelArchive.decode(data))
+        XCTAssertEqual(restored.categories, categories)
         XCTAssertEqual(restored.streams, streams)
         XCTAssertEqual(restored.sportsIndex?.professional, index.professional)
         XCTAssertEqual(restored.sportsIndex?.leagues, index.leagues)
 
-        // As earlier versions wrote it, with every channel spelled out.
-        struct Older: Encodable { let categories: [XtreamCategory]; let streams: [XtreamStream]; let sportsIndex: SportsIndex }
-        let older = try JSONDecoder().decode(ChannelCache.self, from: JSONEncoder().encode(
-            Older(categories: [], streams: streams, sportsIndex: index)))
-        XCTAssertEqual(older.sportsIndex?.leagues, index.leagues)
+        for length in 0..<data.count { XCTAssertNil(ChannelArchive.decode(data.prefix(length)), "\(length) bytes") }
+        for position in data.indices {
+            var damaged = data
+            damaged[position] = 0xFF
+            _ = ChannelArchive.decode(damaged)
+        }
+        XCTAssertNil(ChannelArchive.decode(GuideArchive.encode([:])))
+        XCTAssertNil(GuideArchive.decode(data))
+    }
 
-        // A place outside the list: no index, and the channels still restored.
-        let wrong = Data(String(decoding: data, as: UTF8.self).replacingOccurrences(of: "[1,0]", with: "[1,7]").utf8)
-        let damaged = try JSONDecoder().decode(ChannelCache.self, from: wrong)
-        XCTAssertNil(damaged.sportsIndex)
-        XCTAssertEqual(damaged.streams, streams)
+    func testAnIndexMadeFromAnotherListIsNotKept() throws {
+        let renamed = XtreamStream(num: 3, name: "ESPN 2", streamType: "live", streamID: 5, streamIcon: nil, epgChannelID: nil, categoryID: nil)
+        for index in [SportsIndex(professional: [renamed], leagues: [:]), SportsIndex(professional: [], leagues: [.nfl: [renamed]])] {
+            let restored = try XCTUnwrap(ChannelArchive.decode(ChannelArchive.encode(
+                ChannelCache(categories: [], streams: streams, sportsIndex: index))))
+            XCTAssertNil(restored.sportsIndex)
+            XCTAssertEqual(restored.streams, streams)
+        }
     }
 }

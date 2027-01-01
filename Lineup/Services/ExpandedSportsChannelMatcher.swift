@@ -234,7 +234,12 @@ enum ExpandedSportsChannelMatcher {
     private static func archive(_ text: String, at date: Date) -> Bool {
         if [" replay ", " classic ", " classics ", " highlights ", " preview ", " review ", " recap ", " documentary ", " encore "]
             .contains(where: { SportsText.contains(text, $0) }) { return true }
+        // Few listings hold a year, and asking for the calendar costs more than
+        // reading one: every thread asking waits its turn for the same lock.
+        guard text.utf8.contains(where: { (0x30...0x39).contains($0) }) else { return false }
+        let years = text.split(separator: " ").compactMap { Int($0) }.filter { (1968...2100).contains($0) }
+        guard !years.isEmpty else { return false }
         let year = Calendar.current.component(.year, from: date)
-        return text.split(separator: " ").compactMap { Int($0) }.contains { (1968...2100).contains($0) && $0 != year }
+        return years.contains { $0 != year }
     }
 }

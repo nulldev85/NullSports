@@ -140,6 +140,20 @@ final class MobileSportsMatchingTests: XCTestCase {
         print("26,599-channel / 49-game candidate fixture: \(scored) full-score candidates, \(ProcessInfo.processInfo.systemUptime - start)s")
     }
 
+    func testGuidesReadSideBySideGiveTheSameShortlists() async throws {
+        let channels = (1...2_000).map {
+            MobileSportsCandidateIndex.Channel(id: $0, name: $0 % 7 == 0 ? "School\($0 % 20) HD" : "Channel \($0)", guideID: "\($0 % 300)")
+        }
+        let aliases = (0..<20).flatMap { ["school\($0)", "new visitor\($0)"] }
+        let listings: @Sendable (String) -> [String] = { ["Visitor\((Int($0) ?? 0) % 40) at School\((Int($0) ?? 0) % 25)", "A new day"] }
+        let one = try MobileSportsCandidateIndex(channels: channels, aliases: aliases, listings: listings)
+        let many = try await MobileSportsCandidateIndex.build(channels: channels, aliases: aliases, listings: listings)
+        for alias in aliases { XCTAssertEqual(one.candidates(for: [alias]), many.candidates(for: [alias]), alias) }
+        XCTAssertEqual(one.guideChannelsRead, many.guideChannelsRead)
+        let none = try await MobileSportsCandidateIndex.build(channels: channels, aliases: [], listings: listings)
+        XCTAssertEqual(none.candidates(for: []), [])
+    }
+
     func testSupersededCandidatePreparationStopsBeforeReadingAnotherGuide() async {
         let entered = expectation(description: "first guide entered")
         let gate = CandidatePreparationGate(entered: entered)

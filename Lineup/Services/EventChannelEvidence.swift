@@ -147,7 +147,11 @@ enum EventChannelEvidence {
     }
 
     private static func historical(_ normalized: String, date: Date) -> Bool {
+        // Few names hold a year, and a calendar costs more than reading one.
+        guard normalized.utf8.contains(where: { (0x30...0x39).contains($0) }) else { return false }
+        let years = normalized.split(separator: " ").compactMap { Int($0) }.filter { (1968...2100).contains($0) }
+        guard !years.isEmpty else { return false }
         let year = Calendar(identifier: .gregorian).component(.year, from: date)
-        return normalized.split(separator: " ").compactMap { Int($0) }.contains { (1968...2100).contains($0) && $0 != year }
+        return years.contains { $0 != year }
     }
 }

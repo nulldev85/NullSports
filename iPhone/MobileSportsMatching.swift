@@ -23,38 +23,58 @@ struct MobileSportsCandidateIndex: Sendable {
     private(set) var guideChannelsRead = 0
 
     init(channels: [Channel], aliases: [String], listings: (String) -> [String]) throws {
-        let covered = Set(aliases.flatMap(Self.words)).sorted()
+        let finder = Self.finder(for: aliases)
+        let read = try (finder.covered.isEmpty ? [] : Self.guides(of: channels)).map { key in
+            try Task.checkCancellation()
+            return (key, Self.wordsFound(in: listings(key), by: finder.words))
+        }
+        try self.init(channels: channels, covered: finder.covered, finder: finder.words,
+                      guideWords: Dictionary(uniqueKeysWithValues: read))
+    }
+
+    /// The same index, with the guides read side by side.
+    static func build(channels: [Channel], aliases: [String],
+                      listings: @escaping @Sendable (String) -> [String]) async throws -> Self {
+        let finder = finder(for: aliases), words = finder.words
+        let guides = finder.covered.isEmpty ? [] : guides(of: channels)
+        let read = try await ConcurrentWork.map(guides, atLeast: 50) { wordsFound(in: listings($0), by: words) }
+        return try Self(channels: channels, covered: finder.covered, finder: words,
+                        guideWords: Dictionary(uniqueKeysWithValues: zip(guides, read)))
+    }
+
+    private init(channels: [Channel], covered: [String], finder: SportsWordFinder, guideWords: [String: [Int]]) throws {
         coveredWords = Dictionary(uniqueKeysWithValues: covered.enumerated().map { ($0.element, $0.offset) })
         guard !covered.isEmpty else { return }
         channelsByWord = Array(repeating: [], count: covered.count)
-        let finder = SportsWordFinder(covered)
+        guideChannelsRead = guideWords.count
         var scratch: [UInt8] = []
         var found = [Bool](repeating: false, count: covered.count)
-        func takeFound() -> [Int] {
-            var words: [Int] = []
-            for index in found.indices where found[index] { words.append(index); found[index] = false }
-            return words
-        }
-        var guideWords: [String: [Int]] = [:]
         for channel in channels {
             try Task.checkCancellation()
-            let guide: [Int]
-            if let known = guideWords[channel.guideID] { guide = known } else {
-                for text in listings(channel.guideID) {
-                    try Task.checkCancellation()
-                    finder.mark(text, in: &found, scratch: &scratch)
-                }
-                guide = takeFound()
-                guideWords[channel.guideID] = guide
-                guideChannelsRead += 1
-            }
-            for word in guide { found[word] = true }
+            for word in guideWords[channel.guideID] ?? [] { found[word] = true }
             finder.mark(channel.name, in: &found, scratch: &scratch)
             for word in found.indices where found[word] {
                 channelsByWord[word].append(channel.id)
                 found[word] = false
             }
         }
+    }
+
+    private static func finder(for aliases: [String]) -> (covered: [String], words: SportsWordFinder) {
+        let covered = Set(aliases.flatMap(words)).sorted()
+        return (covered, SportsWordFinder(covered))
+    }
+
+    private static func guides(of channels: [Channel]) -> [String] {
+        var seen: Set<String> = []
+        return channels.map(\.guideID).filter { seen.insert($0).inserted }
+    }
+
+    private static func wordsFound(in texts: [String], by finder: SportsWordFinder) -> [Int] {
+        var scratch: [UInt8] = []
+        var found = [Bool](repeating: false, count: finder.count)
+        for text in texts { finder.mark(text, in: &found, scratch: &scratch) }
+        return found.indices.filter { found[$0] }
     }
 
     /// nil means this index does not cover the query: inspect the full pool.

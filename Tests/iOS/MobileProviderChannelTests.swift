@@ -78,6 +78,55 @@ final class MobileProviderChannelTests: XCTestCase {
         XCTAssertEqual(total, 4)
     }
 
+    /// Asked again with nothing changed, a provider is not sent for its guide.
+    func testAnUnchangedProviderIsNotAskedForItsGuideAgain() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [CatalogProviderProtocol.self]
+        let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel() }
+        let profile = XtreamProfile(name: "One", serverURL: "https://catalog.invalid", username: "one")
+        func ask(_ held: MobileProviderCatalog.Held?, channels: String) async throws -> (MobileProviderCatalog.Held, [String]) {
+            CatalogProviderProtocol.state.start(channels: channels)
+            let answer = try await MobileProviderCatalog.download(profile, secret: "test", held: held, session: session)
+            return (answer, CatalogProviderProtocol.state.asked)
+        }
+        let espn = #"{"stream_id":1,"name":"ESPN","epg_channel_id":"espn.us"}"#
+        let (first, firstAsked) = try await ask(nil, channels: "[\(espn)]")
+        XCTAssertEqual(Set(firstAsked), ["get_live_categories", "get_live_streams", "guide"])
+        XCTAssertEqual(first.snapshot.streams.map(\.name), ["ESPN"])
+
+        let (same, sameAsked) = try await ask(first, channels: "[\(espn)]")
+        XCTAssertEqual(Set(sameAsked), ["get_live_categories", "get_live_streams"])
+        XCTAssertEqual(same.snapshot.changedAt, first.snapshot.changedAt, "Nothing built from it needs building again")
+        XCTAssertGreaterThan(same.snapshot.fetchedAt, first.snapshot.fetchedAt, "And it counts as checked just now")
+        XCTAssertEqual(same.snapshot.programs, first.snapshot.programs)
+
+        // Renamed for its game: the new name, beside the guide already held.
+        let (renamed, renamedAsked) = try await ask(same, channels: #"[{"stream_id":1,"name":"NFL 1: A vs B","epg_channel_id":"espn.us"}]"#)
+        XCTAssertFalse(renamedAsked.contains("guide"))
+        XCTAssertEqual(renamed.snapshot.streams.map(\.name), ["NFL 1: A vs B"])
+        XCTAssertEqual(renamed.snapshot.guideFetchedAt, first.snapshot.guideFetchedAt)
+
+        // A guide channel not seen before sends for the guide.
+        let (_, addedAsked) = try await ask(renamed, channels: #"[\#(espn),{"stream_id":2,"name":"FOX","epg_channel_id":"fox.us"}]"#)
+        XCTAssertTrue(addedAsked.contains("guide"))
+
+        // So does a guide over an hour old.
+        let old = MobileProviderSnapshot(categories: first.snapshot.categories, streams: first.snapshot.streams,
+            programs: first.snapshot.programs, fetchedAt: Date(), guideFetchedAt: Date().addingTimeInterval(-3_700))
+        let aged = MobileProviderCatalog.Held(snapshot: old, categoriesDigest: first.categoriesDigest,
+                                              streamsDigest: first.streamsDigest, guideDigest: first.guideDigest)
+        let (_, agedAsked) = try await ask(aged, channels: "[\(espn)]")
+        XCTAssertTrue(agedAsked.contains("guide"))
+
+        // A provider that sent no listings is asked again each time.
+        let none = MobileProviderCatalog.Held(snapshot: .init(categories: first.snapshot.categories, streams: first.snapshot.streams,
+            programs: [:], fetchedAt: Date()), guideDigest: first.guideDigest)
+        let (filled, noneAsked) = try await ask(none, channels: "[\(espn)]")
+        XCTAssertTrue(noneAsked.contains("guide"))
+        XCTAssertEqual(filled.snapshot.programs.keys.sorted(), ["espn.us"])
+    }
+
     func testFailedProviderDoesNotPoisonAnotherProviderOrCacheAnError() async throws {
         let calls = CatalogCalls(), data = snapshot()
         let failing = UUID()
@@ -204,4 +253,48 @@ private actor CatalogConcurrency {
     private(set) var completed = 0
     func begin() { active += 1; peak = max(peak, active) }
     func finish() { active -= 1; completed += 1 }
+}
+
+private final class CatalogProviderProtocol: URLProtocol {
+    final class State: @unchecked Sendable {
+        private let lock = NSLock()
+        private var channels = "[]", requests: [String] = []
+        private let guide: String = {
+            let format = DateFormatter()
+            format.locale = Locale(identifier: "en_US_POSIX")
+            format.timeZone = TimeZone(secondsFromGMT: 0)
+            format.dateFormat = "yyyyMMddHHmmss"
+            let start = format.string(from: Date().addingTimeInterval(-600)), end = format.string(from: Date().addingTimeInterval(3_600))
+            return """
+                <?xml version="1.0"?><tv><programme start="\(start) +0000" stop="\(end) +0000" channel="espn.us">\
+                <title>NBA Basketball</title></programme></tv>
+                """
+        }()
+        var asked: [String] { lock.withLock { requests } }
+        func start(channels: String) { lock.withLock { self.channels = channels; requests = [] } }
+        func answer(_ action: String) -> String {
+            lock.withLock {
+                requests.append(action)
+                switch action {
+                case "guide": return guide
+                case "get_live_streams": return channels
+                default: return #"[{"category_id":"1","category_name":"Sports"}]"#
+                }
+            }
+        }
+    }
+    static let state = State()
+    override class func canInit(with request: URLRequest) -> Bool { request.url?.host == "catalog.invalid" }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        guard let url = request.url else { return }
+        let action = url.path.hasSuffix("xmltv.php") ? "guide"
+            : URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "action" }?.value ?? ""
+        let body = Data(Self.state.answer(action).utf8)
+        client?.urlProtocol(self, didReceive: HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!,
+                            cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: body)
+        client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() { }
 }

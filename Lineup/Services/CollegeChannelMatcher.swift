@@ -119,6 +119,20 @@ enum CollegeChannelMatcher {
             namesBasketball = padded.contains(" basketball ")
             namesWomen = CollegeChannelMatcher.womenPhrases.contains { SportsText.contains(padded, $0) }
         }
+
+        /// The same channel with other listings. What its name says is kept:
+        /// that is the same for every game, and is most of the work.
+        init(_ channel: Candidate, listings: [Listing]) {
+            id = channel.id
+            name = channel.name
+            self.listings = listings
+            normalizedName = channel.normalizedName
+            networkIDs = channel.networkIDs
+            isBlocked = channel.isBlocked
+            namesFootball = channel.namesFootball
+            namesBasketball = channel.namesBasketball
+            namesWomen = channel.namesWomen
+        }
     }
 
     /// Padded once, because a word match is a search for " phrase " inside

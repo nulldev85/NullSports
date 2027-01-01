@@ -139,8 +139,11 @@ listings. `GuideArchive` keeps the same listings as lengths and bytes in
 and is removed once the new file has been written. Anything that is not a whole
 archive is refused, and the guide is downloaded as if none were saved.
 
-The saved channel list held the sports index as full copies of every channel in
-it. The index is now places in the channel list. The older form is still read.
+The saved channel list is kept the same way (`ChannelArchive`), in
+`lineup-<profile>-channels.bin`, with the sports index as places in the list
+rather than copies of its channels. An index that does not fit the list is
+dropped and built again. An earlier version's `-channels.json` is still read,
+and is removed once the new file has been written.
 
 A downloaded listing in plain UTF-8 is read straight from its bytes. One with
 CDATA, a comment, markup inside its title, an HTML entity or broken encoding
@@ -155,10 +158,30 @@ not depend on how the work was split.
 Launch Timing names the index's halves "channel names" and "channel listings";
 they were one figure, "channel filter".
 
+Accented letters, capitals included, are lowercased from the letter table while
+the text is read, so a listing with one costs no more than one without. What a
+channel's name says is worked out once for all of a slate's college games, and a
+calendar is asked for only where a name or listing holds a year.
+
+On Apple TV, three games' Channels lists are found at once and shown in order.
+
+## Other playlists
+
+With more than one playlist, the others come from `MobileProviderCatalog`. An
+answer stands for two minutes, and used to be thrown away after that: the next
+game opened downloaded and read each playlist's whole guide again. The provider
+is now asked only whether its channels have changed, and its guide is left alone
+while it is today's, under an hour old, not empty, and covers every guide
+channel listed. An answer that has not changed counts as just checked, and
+nothing built from it is built again (`changedAt`).
+
+## Measurements
+
 Measured on Linux with made-up data, old code against new, same results:
 
 - reading a 20 MB guide: 2.28 s to 0.34 s
 - restoring that guide from disk: 0.51 s to 0.03 s
-- index for 26,600 channels: 3.62 s to 1.89 s
-- first matching pass, 104 games: 5.02 s to 3.74 s
-- a later pass that keeps its matches: 3.27 s to 2.04 s
+- restoring 26,600 channels from disk: 0.62 s to 0.07 s
+- index for 26,600 channels: 3.62 s to 0.28 s
+- first matching pass, 104 games: 5.02 s to 2.08 s
+- a later pass that keeps its matches: 3.27 s to 1.43 s

@@ -47,7 +47,8 @@ final class SavedGameMatchTests: XCTestCase {
     func testOneReadingNamesTheSameLeaguesAsAskingEachLeague() async {
         let samples = ["NBA: Magic at Heat", "Trail Blazers vs Warriors", "Bearsville news", "UFC 299 pay-per-view",
                        "Formula One: Monaco", "Roland-Garros", "Men's college basketball", "ACC Network", "SEC Network FHD",
-                       "Toronto Blue Jays", "Atlético Madrid", "The Hundred", "Cooking with Friends", "NHL Golden Knights"]
+                       "Toronto Blue Jays", "Atlético Madrid", "ATLÉTICO MADRID", "MONTRÉAL CANADIENS", "İSTANBUL NBA",
+                       "ŁKS – Serie A", "The Hundred", "Cooking with Friends", "NHL Golden Knights"]
         for text in samples {
             for scannable in [true, false] {
                 let plain = SportsMatchText(alreadyLowercased: text.lowercased(), scannable: scannable)
