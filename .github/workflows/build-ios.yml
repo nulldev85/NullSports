@@ -80,7 +80,7 @@ jobs:
             fi
           done <<'CHECKS'
           swiftc Tests/iOS/PlaybackFixtureByteRange.swift Tests/PlaybackFixtureRangeChecks.swift -o /tmp/playback-fixture-range-checks && /tmp/playback-fixture-range-checks
-          swiftc Lineup/Services/CollegeChannelMatcher.swift Tests/CollegeChannelMatcherChecks.swift -o /tmp/matcher-checks && /tmp/matcher-checks
+          swiftc Lineup/Services/SportsText.swift Lineup/Services/CollegeChannelMatcher.swift Tests/CollegeChannelMatcherChecks.swift -o /tmp/matcher-checks && /tmp/matcher-checks
           swiftc Lineup/Services/DailyGameMatches.swift Tests/DailyGameMatchesChecks.swift -o /tmp/daily-checks && /tmp/daily-checks
           swiftc Lineup/Views/GuideProgress.swift Tests/GuideProgressChecks.swift -o /tmp/guide-checks && /tmp/guide-checks
           swiftc iPhone/MobileGuideWindow.swift Tests/MobileGuideWindowChecks.swift -o /tmp/mobile-guide-checks && /tmp/mobile-guide-checks
@@ -102,7 +102,7 @@ jobs:
           swiftc AetherPlayback/LiveSoundSync.swift Tests/LiveSoundSyncChecks.swift -o /tmp/lineup-live-sound-checks && /tmp/lineup-live-sound-checks
           swiftc AetherPlayback/LiveStartHold.swift Tests/LiveStartHoldChecks.swift -o /tmp/lineup-live-hold-checks && /tmp/lineup-live-hold-checks
           swiftc Lineup/Services/LiveStartMemory.swift Lineup/Services/LivePlaybackHealth.swift Tests/LiveStartMemoryChecks.swift -o /tmp/lineup-live-start-checks && /tmp/lineup-live-start-checks
-          swiftc Lineup/Services/ProfessionalChannelMatcher.swift Lineup/Services/EventChannelEvidence.swift Tests/ProfessionalChannelMatcherChecks.swift -o /tmp/lineup-professional-match-checks && /tmp/lineup-professional-match-checks
+          swiftc Lineup/Services/SportsText.swift Lineup/Services/ProfessionalChannelMatcher.swift Lineup/Services/EventChannelEvidence.swift Tests/ProfessionalChannelMatcherChecks.swift -o /tmp/lineup-professional-match-checks && /tmp/lineup-professional-match-checks
           swiftc Lineup/Services/ProviderRefreshPolicy.swift Tests/ProviderRefreshPolicyChecks.swift -o /tmp/lineup-provider-refresh-checks && /tmp/lineup-provider-refresh-checks
           CHECKS
           for pid in "${pids[@]}"; do wait "$pid"; done

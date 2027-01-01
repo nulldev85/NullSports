@@ -67,6 +67,12 @@ struct MobileChannelLogoTint: View {
                      blue: Double(value & 0xFF) / 255)
     }
 
+    /// Works a logo's colour out before its row is drawn. The logo itself is
+    /// made by then, or is made here at the same size.
+    static func prepare(_ url: URL, width: CGFloat) async {
+        _ = await ChannelLogoTintCache.shared.tint(for: url, pixels: LineupArt.pixels(for: width))
+    }
+
     private struct ResolvedTint {
         let key: String
         let value: UInt32?

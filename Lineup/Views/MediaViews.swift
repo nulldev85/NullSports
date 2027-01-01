@@ -1263,7 +1263,8 @@ struct MediaCatalogsScreen: View {
 
     /// The cards just past one that has come into view.
     private func prefetch(_ items: [MediaItem], after index: Int, shape: MediaArtShape) {
-        for next in (index + 1)..<min(items.count, index + 7) {
+        // The row may have grown shorter since the card was laid out.
+        for next in items.indices.dropFirst(index + 1).prefix(6) {
             let art = MediaItemCard.art(for: items[next], shape: shape, in: media)
             LineupArt.prefetch(art.url, pixels: art.pixels)
         }
@@ -1801,6 +1802,7 @@ struct MediaCatalogsScreen: View {
     }
 
     private func changeShelf(to index: Int, from slot: Int, in shelves: [TVLibraryShelf]) {
+        guard shelves.indices.contains(index) else { return }
         shelfColumns[shelves[min(shelfIndex, shelves.count - 1)].id] = slot
         shelfStepDown = index > shelfIndex
         withAnimation(.easeOut(duration: 0.22)) { shelfIndex = index }
@@ -1809,6 +1811,7 @@ struct MediaCatalogsScreen: View {
 
     /// Onto a shelf at the card it was left on, or its first.
     private func focusShelf(at index: Int, in shelves: [TVLibraryShelf]) {
+        guard shelves.indices.contains(index) else { return }
         let shelf = shelves[index]
         let slots = shelf.items.count + (shelf.catalog == nil ? 0 : 1)
         guard slots > 0 else { return }

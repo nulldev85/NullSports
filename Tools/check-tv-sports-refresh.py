@@ -19,7 +19,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 SOURCES = (
     "Lineup/Views/TVGuideChannelSnapshot.swift",
-    "Lineup/Services/LivePreparationWork.swift",
+    "Lineup/Services/LivePreparationWork.swift", "Lineup/Services/SportsText.swift",
     "Lineup/Services/GuideChannelList.swift",
     "Lineup/Models/XtreamModels.swift", "Lineup/Models/SportsExpansionModels.swift",
     "Lineup/Models/CatchUp.swift", "Lineup/Models/LiveEventChannel.swift",
@@ -67,6 +67,7 @@ def main():
         if args.phone:
             for name in ("iPhone/MobileCombinedCatalog.swift", "iPhone/MobileAudioSessionWork.swift", "Lineup/Services/ExpandedSportsChannelMatcher.swift",
                          "Lineup/Services/EventChannelEvidence.swift", "Lineup/Services/ChannelLanguage.swift",
+                         "Lineup/Services/EventChannelReadings.swift", "Lineup/Services/ConcurrentWork.swift",
                          # The schedule clients count their requests in Network Activity.
                          "Lineup/Services/NetworkActivity.swift"):
                 shutil.copyfile(ROOT / name, source / Path(name).name)
@@ -99,6 +100,9 @@ def main():
             regression = (ROOT / "Tests/iOS/SportsRefreshRegressionTests.swift").read_text(encoding="utf-8")
             (tests / "SportsRefreshRegressionTests.swift").write_text(
                 regression.replace("@testable import LineupiOS", "@testable import Lineup"), encoding="utf-8")
+            saved = (ROOT / "Tests/iOS/SavedGameMatchTests.swift").read_text(encoding="utf-8")
+            (tests / "SavedGameMatchTests.swift").write_text(
+                saved.replace("@testable import LineupiOS", "@testable import Lineup"), encoding="utf-8")
             shutil.copyfile(ROOT / "Tests/iOS/AudioSessionResponsivenessTests.swift", tests / "AudioSessionResponsivenessTests.swift")
         # A macOS host can import SwiftUI, but these Foundation checks do not
         # load the app's theme. Omit only the UI import/property from its copy.

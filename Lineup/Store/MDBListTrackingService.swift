@@ -65,7 +65,7 @@ final class MDBListTrackingService {
         }
         if let data = defaults.data(forKey: queueKey(account)),
            let saved = try? JSONDecoder().decode([MDBListTrackingWrite].self, from: data) { queue = saved }
-        if let data = defaults.data(forKey: snapshotKey(account)),
+        if let data = defaults.unpackedData(forKey: snapshotKey(account)),
            let saved = try? JSONDecoder().decode([MDBListTrackingRecord].self, from: data) { records = saved; hasSnapshot = true }
         pendingCount = queue.count
         retryAt = defaults.object(forKey: retryKey(account)) as? Date
@@ -173,7 +173,7 @@ final class MDBListTrackingService {
                 if self.revision == revision, self.queue.isEmpty {
                     self.records = records
                     self.hasSnapshot = true
-                    if let data = try? JSONEncoder().encode(records) { self.defaults.set(data, forKey: self.snapshotKey(account)) }
+                    if let data = try? JSONEncoder().encode(records) { self.defaults.set(PackedPreference.pack(data), forKey: self.snapshotKey(account)) }
                     self.lastSnapshot = Date(); self.lastSynced = Date(); self.status = "Up to date"
                     self.onSnapshot?(records)
                 }

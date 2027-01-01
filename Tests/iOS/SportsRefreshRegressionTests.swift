@@ -140,24 +140,20 @@ final class SportsRefreshRegressionTests: XCTestCase {
         let expected = SportsLibrary.matchingEventChannels(for: game, candidates: channels,
             programs: programs, categories: [], now: now)
         XCTAssertEqual(Set(expected.map(\.id)), [1, 2], "Archived tennis must remain excluded")
-        var cache: [Int: ProfessionalChannelMatcher.PreparedChannel] = [:]
-        var builds = 0
-        for _ in 0..<5 {
+        let readings = EventChannelReadings()
+        // What the first pass read answers for the rest, so a listing that
+        // says something else by then is not read again.
+        let unread = programs.mapValues { $0.map { program in
+            CurrentProgram(channelID: program.channelID, title: "Evening News", detail: "", start: program.start, end: program.end)
+        } }
+        XCTAssertTrue(SportsLibrary.matchingEventChannels(for: game, candidates: channels,
+            programs: unread, categories: [], now: now).isEmpty)
+        for pass in 0..<5 {
             let actual = SportsLibrary.matchingEventChannels(for: game, candidates: channels,
-                programs: programs, categories: [], now: now, preparedChannel: { stream in
-                    if let found = cache[stream.id] { return found }
-                    builds += 1
-                    let prepared = ProfessionalChannelMatcher.prepare(channel: stream.name,
-                        listings: ProfessionalChannelMatcher.prepare((programs[stream.epgChannelID ?? ""] ?? []).map {
-                            .init(title: $0.title, detail: $0.detail, start: $0.start, end: $0.end)
-                        }))
-                    cache[stream.id] = prepared
-                    return prepared
-                })
+                programs: pass == 0 ? programs : unread, categories: [], now: now, readings: readings)
             XCTAssertEqual(actual.map(\.id), expected.map(\.id))
             XCTAssertEqual(actual.map(\.evidence), expected.map(\.evidence))
         }
-        XCTAssertEqual(builds, channels.count)
     }
 
     func testGuideQueriesPreserveOrderingVisibilityAndRecommendedChannels() async throws {

@@ -164,6 +164,16 @@ struct CurrentProgram: Codable, Hashable, Sendable {
         self.isNew = marked.isNew ? true : isNew
     }
 
+    /// A listing this app saved, whose title was read when it arrived.
+    init(savedChannelID channelID: String, title: String, detail: String, start: Date, end: Date, isNew: Bool?) {
+        self.channelID = channelID
+        self.title = title
+        self.detail = detail
+        self.start = start
+        self.end = end
+        self.isNew = isNew
+    }
+
     private enum CodingKeys: String, CodingKey { case channelID, title, detail, start, end, isNew }
 
     init(from decoder: Decoder) throws {
@@ -181,24 +191,39 @@ struct CurrentProgram: Codable, Hashable, Sendable {
     /// New marks the programme new; any other raised word (ᴸᶦᵛᵉ, ᴴᴰ) only
     /// comes off.
     static func markedTitle(_ raw: String) -> (title: String, isNew: Bool) {
+        // Nothing raised to take off, and no space to trim: most titles.
+        if let first = raw.utf8.first, let last = raw.utf8.last,
+           0x21...0x7E ~= first, 0x21...0x7E ~= last { return (raw, false) }
         var title = Substring(raw)
         var isNew = false
+        // By scalars, from the end: most titles have no tag, and their last
+        // letter says so.
         while true {
-            let trimmed = title.drop(while: { $0 == " " }).reversed().drop(while: { $0 == " " || $0 == "\u{00A0}" })
-            let word = trimmed.prefix(while: isRaisedLetter)
-            guard word.count >= 2, word.count < trimmed.count else { break }
-            let read = String(word.reversed()).precomposedStringWithCompatibilityMapping.lowercased()
-            if read == "new" { isNew = true }
-            title = Substring(String(trimmed.dropFirst(word.count).reversed()))
+            let scalars = title.unicodeScalars
+            var end = scalars.endIndex
+            while end > scalars.startIndex, [" ", "\u{00A0}"].contains(scalars[scalars.index(before: end)]) {
+                end = scalars.index(before: end)
+            }
+            var start = end, letters = 0
+            while start > scalars.startIndex, isRaisedLetter(scalars[scalars.index(before: start)]) {
+                start = scalars.index(before: start)
+                letters += 1
+            }
+            guard letters >= 2, title[..<start].contains(where: { $0 != " " }) else { break }
+            if letters == 3, zip(scalars[start..<end], newLetters).allSatisfy({ $1.contains($0) }) { isNew = true }
+            title = title[..<start]
         }
-        let cleaned = title.trimmingCharacters(in: .whitespaces)
+        let cleaned = String(title).trimmedOf(.whitespaces)
         return (cleaned.isEmpty ? raw : cleaned, isNew)
     }
 
+    /// Every raised way to write N, E and W.
+    private static let newLetters: [[Unicode.Scalar]] = [["\u{1D3A}", "\u{207F}", "\u{2099}"],
+                                                         ["\u{1D31}", "\u{1D49}", "\u{2091}"], ["\u{1D42}", "\u{02B7}"]]
+
     /// A letter written small and raised: the modifier letters, the
     /// superscript and subscript letters, and the small capitals.
-    private static func isRaisedLetter(_ character: Character) -> Bool {
-        guard character.unicodeScalars.count == 1, let scalar = character.unicodeScalars.first else { return false }
+    private static func isRaisedLetter(_ scalar: Unicode.Scalar) -> Bool {
         switch scalar.value {
         case 0x1D00...0x1D6A, 0x1D9B...0x1DBF, 0x02B0...0x02B8, 0x02E0...0x02E4,
              0x2071, 0x207F, 0x2090...0x209C, 0xA7F8...0xA7F9:
@@ -214,10 +239,62 @@ struct CurrentProgram: Codable, Hashable, Sendable {
     }
 }
 
+extension String {
+    /// `trimmingCharacters(in:)`, which has nothing to do for most text.
+    func trimmedOf(_ set: CharacterSet) -> String {
+        // No set trimmed here holds a letter, a digit or ASCII punctuation.
+        if let first = utf8.first, let last = utf8.last, 0x21...0x7E ~= first, 0x21...0x7E ~= last { return self }
+        // A space is in every one.
+        func trims(_ scalar: Unicode.Scalar) -> Bool { scalar == " " || !(0x21...0x7E ~= scalar.value) && set.contains(scalar) }
+        var kept = unicodeScalars[...]
+        while let first = kept.first, trims(first) { kept.removeFirst() }
+        while let last = kept.last, trims(last) { kept.removeLast() }
+        return kept.startIndex == startIndex && kept.endIndex == endIndex ? self : String(kept)
+    }
+
+    /// `caseInsensitiveCompare(_:) == .orderedSame`. Letters outside ASCII are
+    /// Foundation's to compare.
+    fileprivate func isSameIgnoringCase(_ other: String) -> Bool {
+        if self == other { return true }
+        var left = utf8.makeIterator(), right = other.utf8.makeIterator()
+        while true {
+            switch (left.next(), right.next()) {
+            case (nil, nil): return true
+            case (let a?, let b?):
+                if a == b { continue }
+                if a >= 0x80 || b >= 0x80 { return caseInsensitiveCompare(other) == .orderedSame }
+                let lowerA = a >= 65 && a <= 90 ? a | 0x20 : a, lowerB = b >= 65 && b <= 90 ? b | 0x20 : b
+                guard lowerA == lowerB else {
+                    // Different, unless a mark after one changes the letter.
+                    return (left.next() ?? 0) < 0x80 && (right.next() ?? 0) < 0x80
+                        ? false : caseInsensitiveCompare(other) == .orderedSame
+                }
+            case (let rest?, nil), (nil, let rest?):
+                return rest < 0x80 ? false : caseInsensitiveCompare(other) == .orderedSame
+            }
+        }
+    }
+}
+
 extension Array where Element == CurrentProgram {
+    /// Whether the listings are already in order, apart, and no two in a row
+    /// the same show: most channels' are, and need no sorting or copying.
+    private var isTidyEPG: Bool {
+        for index in indices {
+            guard self[index].end > self[index].start else { return false }
+            guard index > startIndex else { continue }
+            guard self[index - 1].end <= self[index].start else { return false }
+            if self[index - 1].end == self[index].start,
+               self[index - 1].title.trimmedOf(.whitespacesAndNewlines)
+                   .isSameIgnoringCase(self[index].title.trimmedOf(.whitespacesAndNewlines)) { return false }
+        }
+        return true
+    }
+
     /// Produces a stable, non-overlapping XMLTV timeline. Providers sometimes
     /// repeat the same listing or publish a corrected listing over an older one.
     func normalizedEPG() -> [CurrentProgram] {
+        if isTidyEPG { return self }
         let sorted = self.sorted {
             $0.start == $1.start ? $0.end < $1.end : $0.start < $1.start
         }
@@ -228,7 +305,7 @@ extension Array where Element == CurrentProgram {
         var previousTitleKey = ""
 
         for program in sorted where program.end > program.start {
-            let titleKey = program.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            let titleKey = program.title.trimmedOf(.whitespacesAndNewlines)
             guard let previous = result.last else {
                 result.append(program)
                 previousTitleKey = titleKey
@@ -239,7 +316,7 @@ extension Array where Element == CurrentProgram {
             // locale-aware collation decides nothing here that a plain
             // case-insensitive comparison does not, and it costs a great deal
             // more over a guide's worth of programmes.
-            let sameTitle = previousTitleKey.caseInsensitiveCompare(titleKey) == .orderedSame
+            let sameTitle = previousTitleKey.isSameIgnoringCase(titleKey)
 
             if sameTitle && program.start <= previous.end {
                 result[result.count - 1] = CurrentProgram(
@@ -653,6 +730,32 @@ enum SportsLeague: String, Codable, CaseIterable, Identifiable, Sendable {
         }
     }
 
+    /// Every league's terms in one scanner, in `allCases` order. The answers
+    /// are `matches`'s, for all thirteen leagues in one reading of the text.
+    private static let scanner = SportsTermScanner(allCases.map { league in
+        switch league {
+        case .ncaaf: .init(words: ncaafBroadcasters.union([league.rawValue]), looseWords: ncaafWords, phrases: ncaafPhrases)
+        case .ncaab: .init(words: ncaafBroadcasters.union([league.rawValue]), looseWords: ncaabWords, phrases: ncaabPhrases)
+        case .ufc: .init(looseWords: ufcWords, phrases: ufcPhrases)
+        case .atp, .wta: .init(looseWords: tennisWords, phrases: tennisPhrases)
+        case .soccer: .init(looseWords: soccerWords, phrases: soccerPhrases)
+        case .f1: .init(looseWords: f1Words, phrases: f1Phrases)
+        case .nascar: .init(looseWords: nascarWords, phrases: nascarPhrases)
+        case .cricket: .init(looseWords: cricketWords, phrases: cricketPhrases)
+        case .nfl, .nba, .nhl, .mlb:
+            .init(words: [league.rawValue], looseWords: teamWords[league] ?? [], phrases: teamPhrases[league] ?? [])
+        }
+    })
+
+    /// The leagues these pieces of text point at, read as one text.
+    static func named(in pieces: some Collection<String>, scannable: Bool = true) -> Set<SportsLeague> {
+        guard let found = scanner.groups(in: pieces, scannable: scannable) else {
+            let text = SportsMatchText(alreadyLowercased: pieces.joined(separator: " ").lowercased(), scannable: scannable)
+            return Set(allCases.filter { $0.matches(text) })
+        }
+        return Set(allCases.enumerated().lazy.filter { found & (1 << UInt32($0.offset)) != 0 }.map(\.element))
+    }
+
     /// A term can be looked up only if it survives tokenizing as one piece.
     /// "pay-per-view" has no space in it but splits into three words, so it
     /// has to keep searching the text; "76ers" does not.
@@ -725,21 +828,6 @@ enum SportsLeague: String, Codable, CaseIterable, Identifiable, Sendable {
 /// listings, and the caller had already lowercased it. Six redundant lowercase
 /// passes and seven tokenizations per channel, across twenty-six thousand
 /// channels, is where a launch spent most of a minute.
-/// A term of more than one word, and the words it is made of.
-///
-/// Checking the words first is what stops a several-thousand-character scan
-/// happening for every team name of every league on every channel.
-struct SportsPhrase: Sendable {
-    let text: String
-    let words: [String]
-
-    init(_ text: String) {
-        self.text = text
-        words = text.components(separatedBy: CharacterSet.alphanumerics.inverted)
-            .filter { !$0.isEmpty }
-    }
-}
-
 struct SportsMatchText {
     let value: String
     let words: Set<String>

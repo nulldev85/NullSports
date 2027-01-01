@@ -232,7 +232,7 @@ struct SportsScheduleClient: Sendable {
                     if let (_, path, query) = Self.directESPNPaths.first(where: { $0.0 == league }),
                        let url = URL(string: "https://site.api.espn.com/apis/site/v2/sports/\(path)/scoreboard?dates=\(day)&\(query)"),
                        let cached = await ESPNScoreboardCache.shared.cachedGames(for: url), !cached.isEmpty {
-                        let cachedByID = Dictionary(uniqueKeysWithValues: cached.map { ($0.id, $0) })
+                        let cachedByID = Dictionary(cached.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
                         result[league] = proxyGames.map { game in
                             guard let saved = cachedByID[game.id],
                                   game.awayScore == "0" && game.homeScore == "0",

@@ -61,7 +61,33 @@ struct MediaLibraryHero: View {
     #if !os(tvOS)
     /// Each title's textless key art once looked for: its URL, or nil when
     /// it has none and keeps its backdrop.
-    @State private var posters: [String: URL?] = [:]
+    @State private var posters: [String: URL?] = Self.knownPosters
+
+    /// The same, for as long as the app is open. Found before the Library is
+    /// opened (`TabWarmup`), the hero draws its first picture at once.
+    private static var knownPosters: [String: URL?] = [:]
+
+    static func remember(_ poster: URL, for item: MediaItem) {
+        if knownPosters.count > 200 { knownPosters.removeAll() }
+        knownPosters[item.libraryKey] = .some(poster)
+    }
+
+    /// The size the hero's picture was last made at, which is the screen's
+    /// width and its margins; the screen's width before there has been one.
+    private static let pixelsKey = "Lineup.library.heroPixels.v1"
+    static var pixels: Int {
+        let saved = UserDefaults.standard.integer(forKey: pixelsKey)
+        return saved > 0 ? saved : LineupArt.pixels(for: UIScreen.main.bounds.width)
+    }
+    private static func rememberPixels(_ pixels: Int) {
+        guard pixels > 0, UserDefaults.standard.integer(forKey: pixelsKey) != pixels else { return }
+        UserDefaults.standard.set(pixels, forKey: pixelsKey)
+    }
+
+    /// The picture for a title whose key art has been looked for.
+    static func picture(for item: MediaItem, poster: URL?, in media: MediaLibrary) -> URL? {
+        poster ?? media.backdropURL(for: item, width: artWidth) ?? media.imageURL(for: item, width: artWidth)
+    }
     #endif
 
     private var items: [MediaItem] {
@@ -111,10 +137,12 @@ struct MediaLibraryHero: View {
                     // the first time.
                     .task(id: isVisible ? items.map(\.libraryKey) : []) {
                         guard isVisible else { return }
+                        Self.rememberPixels(pixels)
                         let ordered = Array(items[current...]) + Array(items[..<current])
                         for title in ordered where posters[title.libraryKey] == nil {
                             let found = await media.textlessPoster(for: title)
                             guard !Task.isCancelled else { return }
+                            if let found { Self.remember(found, for: title) }
                             withAnimation(.easeInOut(duration: 0.35)) { posters[title.libraryKey] = .some(found) }
                         }
                     }
@@ -482,7 +510,7 @@ struct MediaLibraryHero: View {
     #endif
 
     private func artworkURL(for item: MediaItem) -> URL? {
-        media.backdropURL(for: item, width: artWidth) ?? media.imageURL(for: item, width: artWidth)
+        media.backdropURL(for: item, width: Self.artWidth) ?? media.imageURL(for: item, width: Self.artWidth)
     }
 
     private func rotate(pixels: Int) async {
@@ -521,7 +549,7 @@ struct MediaLibraryHero: View {
     }
 
     #if os(tvOS)
-    private var artWidth: Int { 1800 }
+    private static let artWidth = 1800
     // From the physical top edge through the tab-bar chrome and down to the
     // first shelf, this gives tvOS the same cinematic proportion as iPhone.
     private var heroHeight: CGFloat { 700 }
@@ -539,7 +567,7 @@ struct MediaLibraryHero: View {
     private var availabilityIconSize: CGFloat { 16 }
     private var availabilityRowHeight: CGFloat { 24 }
     #else
-    private var artWidth: Int { 1100 }
+    private static let artWidth = 1100
     private var heroHorizontalPadding: CGFloat { 22 }
     // Artwork runs behind the status/navigation area; copy begins below it.
     private var heroTopPadding: CGFloat { 82 }

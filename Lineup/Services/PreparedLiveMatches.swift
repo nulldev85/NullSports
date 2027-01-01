@@ -38,24 +38,29 @@ struct PreparedLiveMatch: Codable, Sendable {
             return ["prepared-tennis-event-v1", game.id, game.league.rawValue,
                     game.eventName ?? "", game.location ?? "", game.broadcast]
         }
-        return previousPreparedIdentity(for: game)
+        // Where a team game is played says nothing about who carries it, and
+        // the schedule fills it in late. Tennis, cricket, racing and fights
+        // read it, so theirs stays.
+        let teamSports: Set<SportsLeague> = [.nfl, .nba, .nhl, .mlb, .ncaaf, .ncaab, .soccer]
+        return identity(for: game, place: game.isEvent || !teamSports.contains(game.league))
     }
 
-    static func previousPreparedIdentity(for game: SportsGame) -> [String] {
+    static func previousPreparedIdentity(for game: SportsGame) -> [String] { identity(for: game, place: true) }
+
+    private static func identity(for game: SportsGame, place: Bool) -> [String] {
         ["prepared-v1", game.league.rawValue, game.awayTeam, game.homeTeam,
          game.awayAbbreviation, game.homeAbbreviation, game.broadcast,
          game.eventName ?? "", game.competition?.id ?? "", game.race?.kind ?? "",
-         String(game.start.timeIntervalSince1970), game.venue ?? "", game.location ?? "",
+         String(game.start.timeIntervalSince1970), place ? game.venue ?? "" : "", place ? game.location ?? "" : "",
          game.race?.eventID ?? "", game.race?.title ?? "", game.race?.circuit ?? "",
          game.league.isCollege && CollegeChannelMatcher.isDelayed(status: game.status) ? "delayed" : ""]
     }
 
-    /// Upgrade only a previous proof of this exact saved tournament card.
+    /// Upgrade only a previous proof of this exact saved event.
     /// Neither its preparation timestamp nor its program expiry is renewed.
     func restored(for game: SportsGame, now: Date) -> Self? {
         if isCurrent(identity: Self.identity(for: game), now: now) { return self }
-        guard game.league.isTennis, game.isEvent,
-              isCurrent(identity: Self.previousPreparedIdentity(for: game), now: now) else { return nil }
+        guard isCurrent(identity: Self.previousPreparedIdentity(for: game), now: now) else { return nil }
         return .init(preparedAt: preparedAt, eventStart: eventStart, identity: Self.identity(for: game),
             primary: primary, alternatives: alternatives, programs: programs, categoryNames: categoryNames)
     }
@@ -176,13 +181,22 @@ struct PreparedLiveSnapshot: Codable, Sendable {
     }
 }
 
-/// Application Support survives ordinary cache eviction. Each atomic write is
+/// Application Support survives ordinary cache eviction, and an iPhone keeps
+/// the snapshot there. An Apple TV has no such place: tvOS refuses the write,
+/// though its simulator allows it, so every launch of a real one found nothing
+/// saved and matched the day's games again. Caches is what tvOS offers, and
+/// where the channel list and guide already are. Each atomic write is
 /// serialized by the owning library; no intermediate empty snapshot is written
 /// while a refresh is waiting for the provider.
 enum PreparedLiveStore {
     private static let writeLock = NSLock()
     static func directory() -> URL {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        #if os(tvOS)
+        let place = FileManager.SearchPathDirectory.cachesDirectory
+        #else
+        let place = FileManager.SearchPathDirectory.applicationSupportDirectory
+        #endif
+        return FileManager.default.urls(for: place, in: .userDomainMask)[0]
             .appendingPathComponent("PreparedLive", isDirectory: true)
     }
 
@@ -197,14 +211,17 @@ enum PreparedLiveStore {
         return saved
     }
 
-    static func write(_ snapshot: PreparedLiveSnapshot, profileID: UUID, directory: URL? = nil) {
+    /// Returns why the snapshot could not be kept, if it could not: a launch
+    /// that finds nothing saved should be able to say so.
+    @discardableResult
+    static func write(_ snapshot: PreparedLiveSnapshot, profileID: UUID, directory: URL? = nil) -> String? {
         writeLock.lock()
         defer { writeLock.unlock() }
         let url = url(profileID: profileID, directory: directory)
         if let data = try? Data(contentsOf: url),
            let previous = try? JSONDecoder().decode(PreparedLiveSnapshot.self, from: data),
-           previous.savedAt > snapshot.savedAt { return }
-        guard let data = try? JSONEncoder().encode(snapshot) else { return }
+           previous.savedAt > snapshot.savedAt { return nil }
+        guard let data = try? JSONEncoder().encode(snapshot) else { return "could not be encoded" }
         do {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try data.write(to: url, options: .atomic)
@@ -212,7 +229,11 @@ enum PreparedLiveStore {
             var values = URLResourceValues()
             values.isExcludedFromBackup = true
             try? resource.setResourceValues(values)
-        } catch { /* Keep the last successfully written snapshot. */ }
+            return nil
+        } catch {
+            // The last successfully written snapshot is still there.
+            return error.localizedDescription
+        }
     }
 
     static func remove(profileID: UUID, directory: URL? = nil) {

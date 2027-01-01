@@ -2,9 +2,15 @@ import Foundation
 
 /// A conservative first pass, never evidence that a channel carries a game.
 /// The college/professional policies still score every retained candidate.
-/// A positive team match must contain at least the first whole word of one
-/// normalized alias. Index only those words from this slate, not a word set
-/// for every listing in the provider's guide.
+/// A positive team match must contain a whole normalized alias, so a channel
+/// missing any word of every alias cannot be one. Index only those words from
+/// this slate, not a word set for every listing in the provider's guide. All
+/// of an alias is asked for: "New Mexico" by its first word alone let through
+/// every channel whose guide said "new".
+///
+/// Names and listings may be the provider's own text: the words are read the
+/// way `ProfessionalChannelMatcher.normalize` would leave them, without a
+/// normalized copy of a whole guide being made to find a few channels in it.
 struct MobileSportsCandidateIndex: Sendable {
     struct Channel: Sendable {
         let id: Int
@@ -12,47 +18,90 @@ struct MobileSportsCandidateIndex: Sendable {
         let guideID: String
     }
 
-    private let coveredWords: Set<String>
-    private var channelsByWord: [String: [Int]] = [:]
+    private let coveredWords: [String: Int]
+    private var channelsByWord: [[Int]] = []
     private(set) var guideChannelsRead = 0
 
     init(channels: [Channel], aliases: [String], listings: (String) -> [String]) throws {
-        coveredWords = Self.firstWords(aliases)
-        guard !coveredWords.isEmpty else { return }
-        var guideWords: [String: Set<String>] = [:]
+        let finder = Self.finder(for: aliases)
+        let read = try (finder.covered.isEmpty ? [] : Self.guides(of: channels)).map { key in
+            try Task.checkCancellation()
+            return (key, Self.wordsFound(in: listings(key), by: finder.words))
+        }
+        try self.init(channels: channels, covered: finder.covered, finder: finder.words,
+                      guideWords: Dictionary(read, uniquingKeysWith: { first, _ in first }))
+    }
+
+    /// The same index, with the guides read side by side.
+    static func build(channels: [Channel], aliases: [String],
+                      listings: @escaping @Sendable (String) -> [String]) async throws -> Self {
+        let finder = finder(for: aliases), words = finder.words
+        let guides = finder.covered.isEmpty ? [] : guides(of: channels)
+        let read = try await ConcurrentWork.map(guides, atLeast: 50) { wordsFound(in: listings($0), by: words) }
+        return try Self(channels: channels, covered: finder.covered, finder: words,
+                        guideWords: Dictionary(zip(guides, read), uniquingKeysWith: { first, _ in first }))
+    }
+
+    private init(channels: [Channel], covered: [String], finder: SportsWordFinder, guideWords: [String: [Int]]) throws {
+        coveredWords = Dictionary(covered.enumerated().map { ($0.element, $0.offset) }, uniquingKeysWith: { first, _ in first })
+        guard !covered.isEmpty else { return }
+        channelsByWord = Array(repeating: [], count: covered.count)
+        guideChannelsRead = guideWords.count
+        var scratch: [UInt8] = []
+        var found = [Bool](repeating: false, count: covered.count)
         for channel in channels {
             try Task.checkCancellation()
-            if guideWords[channel.guideID] == nil {
-                var found: Set<String> = []
-                for text in listings(channel.guideID) {
-                    try Task.checkCancellation()
-                    found.formUnion(words(in: text))
-                }
-                guideWords[channel.guideID] = found
-                guideChannelsRead += 1
+            for word in guideWords[channel.guideID] ?? [] { found[word] = true }
+            finder.mark(channel.name, in: &found, scratch: &scratch)
+            for word in found.indices where found[word] {
+                channelsByWord[word].append(channel.id)
+                found[word] = false
             }
-            let found = words(in: channel.name).union(guideWords[channel.guideID] ?? [])
-            for word in found { channelsByWord[word, default: []].append(channel.id) }
         }
+    }
+
+    private static func finder(for aliases: [String]) -> (covered: [String], words: SportsWordFinder) {
+        let covered = Set(aliases.flatMap(words)).sorted()
+        return (covered, SportsWordFinder(covered))
+    }
+
+    private static func guides(of channels: [Channel]) -> [String] {
+        var seen: Set<String> = []
+        return channels.map(\.guideID).filter { seen.insert($0).inserted }
+    }
+
+    private static func wordsFound(in texts: [String], by finder: SportsWordFinder) -> [Int] {
+        var scratch: [UInt8] = []
+        var found = [Bool](repeating: false, count: finder.count)
+        for text in texts { finder.mark(text, in: &found, scratch: &scratch) }
+        return found.indices.filter { found[$0] }
     }
 
     /// nil means this index does not cover the query: inspect the full pool.
     /// Both teams are deliberately NOT required here. College's verified
     /// one-school/network evidence must also reach the original scorer.
     func candidates(for aliases: [String]) -> Set<Int>? {
-        let words = Self.firstWords(aliases)
-        guard words.isSubset(of: coveredWords) else { return nil }
-        return words.reduce(into: Set<Int>()) { result, word in
-            result.formUnion(channelsByWord[word] ?? [])
+        var result: Set<Int> = []
+        for alias in Set(aliases) {
+            var indexes: [Int] = []
+            for word in Set(Self.words(alias)) {
+                guard let index = coveredWords[word] else { return nil }
+                indexes.append(index)
+            }
+            // Rarest first, so there is little left to compare with the rest.
+            indexes.sort { channelsByWord[$0].count < channelsByWord[$1].count }
+            guard let rarest = indexes.first else { continue }
+            var channels = Set(channelsByWord[rarest])
+            for index in indexes.dropFirst() where !channels.isEmpty {
+                channels.formIntersection(channelsByWord[index])
+            }
+            result.formUnion(channels)
         }
+        return result
     }
 
-    private static func firstWords(_ aliases: [String]) -> Set<String> {
-        Set(aliases.compactMap { $0.split(separator: " ").first.map(String.init) })
-    }
-
-    private func words(in text: String) -> Set<String> {
-        Set(text.split(separator: " ").lazy.map(String.init).filter(coveredWords.contains))
+    private static func words(_ alias: String) -> [String] {
+        alias.split(separator: " ").map(String.init)
     }
 }
 

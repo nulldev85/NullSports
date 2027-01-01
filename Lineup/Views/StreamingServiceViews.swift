@@ -264,6 +264,7 @@ struct StreamingServicePoster: View {
             if let opening = StreamingPosterSchedule.opening(urls, pixels: pixels, order: order) {
                 // Already drawn from the cache; this only keeps it.
                 loaded = opening
+                LineupArt.drawn(opening.url, pixels: pixels)
             } else {
                 let preferred = schedule.index(at: CACurrentMediaTime(), count: urls.count)
                 guard let first = await StreamingPosterSchedule.firstLoading(urls, from: preferred, pixels: pixels),

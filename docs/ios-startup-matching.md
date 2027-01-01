@@ -40,12 +40,12 @@ channel. There is no persistent word set for every listing. Professional text
 preparation reads referenced candidate guides rather than the entire provider
 guide. All original raw guide data remains available in TV Guide.
 
-Small league-classification facts persist with the existing channel index. They
-are keyed by exact SHA-256 fingerprints of the ordered title/detail fields and
-app build. Dates do not affect league classification; full fresh dates and
-listings continue to drive matching and playback validation. Changed text,
-removed listings, or a new build recompute the classification. Cache misses
-compute the original league policy. There is no reduced league/team coverage.
+League classification reads each text once, as bytes, against every league's
+terms together (`SportsTermScanner`). It is quicker than the saved SHA-256
+fingerprints it replaced, so nothing is kept between launches. Names and listings
+are normalized as bytes too (`SportsText`); text with combining marks or outside
+the letter table goes through Foundation as before. Both are tested against the
+plain Foundation versions, which remain in the code as the reference.
 
 The Channels/automatic quality discovery paths can reuse conservative candidate
 hints only for the same index generation and event identity. Full strict event
@@ -76,8 +76,7 @@ remaining probe budget and measured selection now appear in Launch Timing.
 New iOS regressions compare every positive college/professional score against
 the conservative index, including partial/delayed evidence, aliases, wrong
 coverage, and shared HD/FHD guides. A 26,599-channel/49-game fixture checks guide
-deduplication and candidate counts. Cache tests cover text/date changes, field
-boundaries, serialization and app-version invalidation. Work tests await real
+deduplication and candidate counts. Work tests await real
 start/cancel callbacks and protect newer work from obsolete completion.
 
 Quality regressions cover the constrained 720p-TS/1080p-HLS case, cached partial
@@ -119,3 +118,92 @@ for every restored game again.
 Launch Timing's "candidate scores" line says how many channels and guides a
 pass read, how many college matches it kept, and whether shortlists were
 carried or rebuilt.
+
+## Byte matching
+
+Measured on Linux with a made-up provider at a tenth of the size above (2,660
+channels, 104 games), old code against new, with identical channels chosen:
+
+- index: 5.27 s to 0.40 s
+- matching pass: 18.73 s to 0.69 s
+
+These compare the two versions and are not device timings; Apple's Foundation is
+faster than Linux's, so the gain on a device will differ. Launch Timing has the
+real numbers.
+
+## The guide on disk and in the parser
+
+The saved guide was JSON, and reading it back was most of a launch's wait for
+listings. `GuideArchive` keeps the same listings as lengths and bytes in
+`lineup-<profile>-guide.bin`. An earlier version's `-guide.json` is still read,
+and is removed once the new file has been written. Anything that is not a whole
+archive is refused, and the guide is downloaded as if none were saved.
+
+The saved channel list is kept the same way (`ChannelArchive`), in
+`lineup-<profile>-channels.bin`, with the sports index as places in the list
+rather than copies of its channels. An index that does not fit the list is
+dropped and built again. An earlier version's `-channels.json` is still read,
+and is removed once the new file has been written.
+
+A downloaded listing in plain UTF-8 is read straight from its bytes. One with
+CDATA, a comment, markup inside its title, an HTML entity or broken encoding
+goes to the XML parser as before, and listings stay in the provider's order.
+A listing whose markup is broken no longer costs the sound ones beside it.
+
+A large guide is cut between listings into pieces of about 4 MB and read on up
+to four cores (`XMLTVParser.programs(sharing:)`). A guide in an older encoding,
+a compressed one, and one that does not cut cleanly are read whole as before.
+The downloaded channel list is decoded the same way (`SharedJSONList`): a list
+with anything odd about it goes to one decoder, whole.
+
+Reading leagues out of the channels' listings, and finding each game's Channels
+list, are shared between up to four cores (`ConcurrentWork`). Each answer
+depends on its own channel or game and is put back in order, so the result does
+not depend on how the work was split.
+
+Launch Timing names the index's halves "channel names" and "channel listings";
+they were one figure, "channel filter".
+
+Accented letters, capitals included, are lowercased from the letter table while
+the text is read, so a listing with one costs no more than one without. What a
+channel's name says is worked out once for all of a slate's college games, and a
+calendar is asked for only where a name or listing holds a year.
+
+A Channels list asks first what a channel has on at the game's time, which turns
+most of them away, and only then reads its whole guide. Names, listings, and the
+teams they mention are read once for a pass and shared by every game in it
+(`EventChannelReadings`). A pass for a few new games keeps the shortlists of the
+games it did not look at.
+
+On Apple TV, three games' Channels lists are found at once and shown in order.
+
+## Other playlists
+
+With more than one playlist, the others come from `MobileProviderCatalog`. An
+answer stands for two minutes, and used to be thrown away after that: the next
+game opened downloaded and read each playlist's whole guide again. The provider
+is now asked only whether its channels have changed, and its guide is left alone
+while it is today's, under an hour old, not empty, and covers every guide
+channel listed. An answer that has not changed counts as just checked, and
+nothing built from it is built again (`changedAt`).
+
+## The TV Guide
+
+Opening the iPhone's TV Guide read the saved channel numbers and built three maps
+of every channel on the main thread. They are made in the background now and
+handed over whole; the numbers are saved only when a channel was added. Apple
+TV's category page counted every channel each time it was drawn, and now counts
+them once for each channel list.
+
+## Measurements
+
+Measured on Linux with made-up data, old code against new, same results:
+
+- reading a 20 MB guide: 2.28 s to 0.34 s
+- reading a 104 MB guide, on four cores: 1.57 s to 0.65 s
+- decoding 26,600 downloaded channels, on four cores: 0.41 s to 0.16 s
+- restoring that guide from disk: 0.51 s to 0.03 s
+- restoring 26,600 channels from disk: 0.62 s to 0.07 s
+- index for 26,600 channels: 3.62 s to 0.28 s
+- first matching pass, 104 games: 5.02 s to 1.72 s
+- a later pass that keeps its matches: 3.27 s to 0.95 s

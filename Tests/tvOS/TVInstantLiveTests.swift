@@ -38,6 +38,14 @@ final class TVInstantLiveTests: XCTestCase {
         await boot.value
     }
 
+    /// A real Apple TV refuses writes to Application Support. Its simulator
+    /// allows them, so only the location itself can be checked here.
+    func testSavedGamesAreKeptWhereAnAppleTVCanWrite() {
+        let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].standardizedFileURL.path
+        let file = PreparedLiveStore.url(profileID: UUID()).standardizedFileURL.path
+        XCTAssertTrue(file.hasPrefix(caches + "/"), file)
+    }
+
     func testAnEventChangingDuringMatchingCannotDiscardOtherGamesOrTheirDailyPreparation() async throws {
         let start = Date().addingTimeInterval(3600)
         let keep = event("unchanged", league: .nba, start: start)

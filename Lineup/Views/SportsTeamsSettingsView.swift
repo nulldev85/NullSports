@@ -188,7 +188,7 @@ struct SportsTeamsSettingsView: View {
     }
 
     private var browseEntries: [BrowseDestination] {
-        let compsByID = Dictionary(uniqueKeysWithValues: SportsCompetitionCatalog.bundled.competitions.map { ($0.id, $0) })
+        let compsByID = Dictionary(SportsCompetitionCatalog.bundled.competitions.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var entries: [BrowseDestination] = []
         for id in Self.featuredSoccerCompetitionIDs {
             if let comp = compsByID[id] {

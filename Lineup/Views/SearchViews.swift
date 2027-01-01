@@ -1130,6 +1130,14 @@ struct AppSearchGenre: Identifiable, Hashable {
 final class AppSearchGenreArtworkStore {
     static let shared = AppSearchGenreArtworkStore()
 
+    /// The size a genre card's posters are made at, which is also the size
+    /// they are made ahead at (`TabWarmup`).
+    #if os(tvOS)
+    static let posterDecodeWidth: CGFloat = 220
+    #else
+    static let posterDecodeWidth: CGFloat = 130
+    #endif
+
     private(set) var postersByGenre: [String: [URL]] = [:]
     @ObservationIgnored private var isLoading = false
     @ObservationIgnored private var lastLoadedAt: Date?
@@ -1338,7 +1346,6 @@ private struct AppSearchGenreCard: View {
     private let topInset: CGFloat = 18
     private let bottom: CGFloat = 20
     private let posterCorner: CGFloat = 10
-    private let posterDecodeWidth: CGFloat = 220
     #else
     private let titleSize: CGFloat = 17.5
     private let tagSize: CGFloat = 9.5
@@ -1346,7 +1353,6 @@ private struct AppSearchGenreCard: View {
     private let topInset: CGFloat = 11
     private let bottom: CGFloat = 12
     private let posterCorner: CGFloat = 7
-    private let posterDecodeWidth: CGFloat = 130
     #endif
 
     var body: some View {
@@ -1475,7 +1481,7 @@ private struct AppSearchGenreCard: View {
 
     private func fanPoster(url: URL, width: CGFloat, height: CGFloat) -> some View {
         let shape = RoundedRectangle(cornerRadius: posterCorner, style: .continuous)
-        return LineupArtView(url: url, width: posterDecodeWidth) { image in
+        return LineupArtView(url: url, width: AppSearchGenreArtworkStore.posterDecodeWidth) { image in
             if let image {
                 image.resizable().scaledToFill()
             } else {

@@ -86,8 +86,8 @@ struct MobileSportsSettingsPage: View {
     private var spoilerTeams: [FollowedTeam] {
         let keys = SportsSpoilerSettings.teamKeys(from: noSpoilerTeamsRaw)
         guard !keys.isEmpty else { return [] }
-        let byKey = Dictionary(uniqueKeysWithValues: library.followedTeams.teams.map { ($0.key.storageKey, $0) })
-        let dirByKey = Dictionary(uniqueKeysWithValues: SportsTeamDirectory.bundled.teams.map { ($0.key.storageKey, $0.followedTeam) })
+        let byKey = Dictionary(library.followedTeams.teams.map { ($0.key.storageKey, $0) }, uniquingKeysWith: { first, _ in first })
+        let dirByKey = Dictionary(SportsTeamDirectory.bundled.teams.map { ($0.key.storageKey, $0.followedTeam) }, uniquingKeysWith: { first, _ in first })
         return keys.sorted().compactMap { byKey[$0] ?? dirByKey[$0] }
     }
 
@@ -553,7 +553,7 @@ struct MobileSportsLeaguesView: View {
     }
 
     private var sections: [SportSection] {
-        let comps = Dictionary(uniqueKeysWithValues: SportsCompetitionCatalog.bundled.competitions.map { ($0.id, $0) })
+        let comps = Dictionary(SportsCompetitionCatalog.bundled.competitions.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         func soccerItem(_ id: String, region: String, flag: String? = nil) -> LeagueItem? {
             guard let comp = comps[id] else { return nil }
             return LeagueItem(id: "soccer.\(comp.id)", title: comp.name, region: region,
@@ -901,8 +901,8 @@ struct MobileNoSpoilersByTeamView: View {
     private var protectedTeams: [FollowedTeam] {
         let keys = SportsSpoilerSettings.teamKeys(from: teamKeysRaw)
         guard !keys.isEmpty else { return [] }
-        let byKey = Dictionary(uniqueKeysWithValues: library.followedTeams.teams.map { ($0.key.storageKey, $0) })
-        let dirByKey = Dictionary(uniqueKeysWithValues: SportsTeamDirectory.bundled.teams.map { ($0.key.storageKey, $0.followedTeam) })
+        let byKey = Dictionary(library.followedTeams.teams.map { ($0.key.storageKey, $0) }, uniquingKeysWith: { first, _ in first })
+        let dirByKey = Dictionary(SportsTeamDirectory.bundled.teams.map { ($0.key.storageKey, $0.followedTeam) }, uniquingKeysWith: { first, _ in first })
         return keys.sorted().compactMap { byKey[$0] ?? dirByKey[$0] }
     }
 

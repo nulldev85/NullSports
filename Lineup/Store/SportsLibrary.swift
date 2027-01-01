@@ -19,14 +19,17 @@ private struct LibraryCache: Codable, Sendable {
 
 /// The channel list and what is built from it: everything the app needs before
 /// it can put a row on screen, and a fraction of what the guide costs to read.
-private struct ChannelCache: Codable, Sendable {
+///
+/// Kept by `ChannelArchive`; as JSON only by versions before it.
+struct ChannelCache: Codable, Sendable {
     let categories: [XtreamCategory]
     let streams: [XtreamStream]
     let sportsIndex: SportsIndex?
 }
 
-/// The guide. By far the largest of the three, and the last one needed, so it
-/// is read after the channels are on screen rather than in front of them.
+/// The guide as versions before `GuideArchive` kept it. By far the largest of
+/// the three, and the last one needed, so it is read after the channels are on
+/// screen rather than in front of them.
 private struct GuideCache: Codable, Sendable {
     let programsByChannel: [String: [CurrentProgram]]
 }
@@ -63,12 +66,9 @@ private struct LibraryState: Codable, Sendable {
 /// written into the cache file and read back on the next launch, and no code
 /// anywhere consulted it. An older cache file still has it; Codable ignores a
 /// key the type no longer declares.
-private struct SportsIndex: Codable, Sendable {
+struct SportsIndex: Codable, Sendable {
     let professional: [XtreamStream]
     let leagues: [SportsLeague: [XtreamStream]]
-    #if os(iOS)
-    var listingFacts: [String: SportsIndexFacts.Fact]? = nil
-    #endif
 }
 
 private struct ScheduleCache: Codable, Sendable {
@@ -93,6 +93,8 @@ private struct RestoredLibrary: Sendable {
     let channels: ChannelCache
     let state: LibraryState?
     let guide: [String: [CurrentProgram]]?
+    /// Read from an earlier version's file, and due to be written as this one's.
+    let isOldFile: Bool
 }
 
 @MainActor
@@ -119,14 +121,24 @@ final class SportsLibrary {
     @ObservationIgnored private var mirroredStreamsRevision = -1
     @ObservationIgnored private var mirroredGuideRevision = -1
     @ObservationIgnored private var mirroredPreparedRevision = -1
+    /// The catalog answer this holds: when it last changed, and when it was
+    /// last checked. One checked again and the same needs no rebuilding.
+    @ObservationIgnored private var mirroredAnswer: (changedAt: Date, checkedAt: Date)?
     @ObservationIgnored private var combinedSources: [Int: MobileProviderPlaybackSource] = [:]
     @ObservationIgnored private var combinedDisplayIDs: [MobileProviderChannel.ID: Int] = [:]
     @ObservationIgnored private var nextCrossProviderDisplayID = -1_000_000
     @ObservationIgnored private var combinedProviderContexts: [UUID: SportsLibrary] = [:]
     @ObservationIgnored private var combinedSignature: [MobileCombinedCatalogVersion] = []
     @ObservationIgnored private var combinedIndexSignature: [String] = []
+    /// A combined catalog, who plays each of its channels, and each channel
+    /// by its provider's own number. Made together, away from the screen.
+    private struct CombinedCatalogWork: Sendable {
+        let catalog: MobileCombinedCatalog
+        let sources: [Int: MobileProviderPlaybackSource]
+        let displayIDs: [MobileProviderChannel.ID: Int]
+    }
     @ObservationIgnored private var combinedCatalogBuild: (id: UUID, versions: [MobileCombinedCatalogVersion],
-        registryRevision: Int, task: Task<MobileCombinedCatalog?, Never>)?
+        registryRevision: Int, task: Task<CombinedCatalogWork?, Never>)?
     @ObservationIgnored private var combinedLoadCount = 0
     private(set) var providerProblems: [UUID: String] = [:]
     #endif
@@ -276,7 +288,6 @@ final class SportsLibrary {
     private let mobileSportsWork = MobileSportsWork()
     @ObservationIgnored private let mobileMatchingQueue = SportsMatchingQueue()
     @ObservationIgnored private var preparationSuspended = false
-    private let mobileIndexFacts = SportsIndexFacts()
     private var mobileEventCandidates: (generation: UUID, identities: [String: [String]],
         games: [String: Set<Int>], collegePool: Set<Int>)?
     #endif
@@ -426,6 +437,35 @@ final class SportsLibrary {
         }
     }
 
+    /// Whether the channel list and guide in hand are the ones to say that a
+    /// game has no channel: both checked this session, or both still fresh.
+    /// Until then a matching pass only fills gaps. It never replaces or takes
+    /// away a saved channel, or calls a game unmatched, on the strength of
+    /// data that is about to be replaced itself.
+    private var providerDataIsSettled: Bool {
+        (channelsValidatedThisSession && guideValidatedThisSession) || (isLibraryFresh && isGuideFresh)
+    }
+
+    private var hasUnpreparedGames: Bool {
+        let now = Date()
+        return gamesByLeague.values.joined().contains {
+            ($0.isLive || $0.isUpcoming) && preparedMatch(for: $0, now: now) == nil
+        }
+    }
+
+    /// How old the channel list and guide on disk may be and still find a
+    /// game's channel at launch, before the provider has been asked again.
+    private static let keptDataLifetime: TimeInterval = 24 * 60 * 60
+
+    /// Games with no saved channel are matched against the channel list and
+    /// guide already on disk, rather than left until both have been downloaded
+    /// again. The refresh that follows checks whatever this finds.
+    private func matchFromKeptData() async {
+        guard hasFullCatalog, hasFullGuide, let fetched = providerFetchedAt,
+              Date().timeIntervalSince(fetched) < Self.keptDataLifetime, hasUnpreparedGames else { return }
+        if sportsIndexReady { await rebuildGameStreamCache() } else { await rebuildProfessionalStreams() }
+    }
+
     // A channel's guide usually only names the game once it is under way, and a
     // scoreless opening gives the schedule nothing to change, so nothing asks
     // matching to look again. Retry rather than leave a live game unmatched:
@@ -494,17 +534,12 @@ final class SportsLibrary {
         let currentCategories = categories
         let currentStreams = streams
         let currentPrograms = programsByChannel
-        #if os(iOS)
-        let facts: SportsIndexFacts? = mobileIndexFacts
-        #else
-        let facts: SportsIndexFacts? = nil
-        #endif
         // Timed apart from the matching that follows it. One number for the
         // pair could not say which half was slow, and for two rounds it was
         // read as though it were all the matching's.
-        let worker = Task.detached(priority: .utility) {
-            try Self.makeSportsIndex(categories: currentCategories, streams: currentStreams,
-                                     programs: currentPrograms, facts: facts)
+        let worker = Task.detached(priority: .userInitiated) {
+            try await Self.makeSportsIndex(categories: currentCategories, streams: currentStreams,
+                                     programs: currentPrograms)
         }
         #if os(tvOS)
         tvIndexWorkerCancel = { worker.cancel() }
@@ -538,6 +573,8 @@ final class SportsLibrary {
                 eventsNeedingPreparation.insert(game.id)
             }
         }
+        // A new channel list or guide may carry a game the last one did not.
+        eventsNeedingPreparation.formUnion(preparedMatches.filter { $0.value.streams.isEmpty }.keys)
         let byLeague = SportsLeague.allCases
             .map { "\($0.rawValue) \(index.leagues[$0]?.count ?? 0)" }.joined(separator: ", ")
         StartupTrace.shared.note("index built",
@@ -552,89 +589,81 @@ final class SportsLibrary {
     /// runs off the main actor, and because one number for the whole thing was
     /// read wrongly twice.
     nonisolated private static func makeSportsIndex(
-        categories: [XtreamCategory], streams: [XtreamStream], programs: [String: [CurrentProgram]],
-        facts: SportsIndexFacts? = nil
-    ) throws -> (index: SportsIndex, phases: [(name: String, seconds: Double)]) {
+        categories: [XtreamCategory], streams: [XtreamStream], programs: [String: [CurrentProgram]]
+    ) async throws -> (index: SportsIndex, phases: [(name: String, seconds: Double)]) {
         var phases: [(name: String, seconds: Double)] = []
-        func time<T>(_ name: String, _ work: () throws -> T) rethrows -> T {
-            let start = ProcessInfo.processInfo.systemUptime
-            let value = try work()
-            phases.append((name, ProcessInfo.processInfo.systemUptime - start))
-            return value
-        }
-
+        func clock() -> Double { ProcessInfo.processInfo.systemUptime }
         let categoryNames = categories.reduce(into: [String: String]()) { $0[$1.id] = $1.matchingName }
-        // Prepared once per guide channel rather than once per stream. A
-        // provider lists the same channel several times over -- HD, FHD, SD,
-        // a backup feed -- and every one of them points at these same listings.
-        // Deliberately not prepared up front. Preparing all of them held a
-        // word set for every guide channel at once -- five thousand days of
-        // television, something like a hundred megabytes -- for the length of
-        // the build, on a phone that is also holding twenty-six thousand
-        // channels, a guide, and whatever the viewer is watching. Each one is
-        // built where it is needed and dropped once it has answered, so one
-        // exists at a time instead of five thousand.
-        let blocked = ["radio", "audio", "sirius", "xm ", "music", "podcast", "fm ", "am ", "nfhs", "high school", "wnba"]
-        let college = ["ncaa", "ncaaf", "college", "university", "acc network", "sec network", "big ten network", "big 12", "pac-12"]
+
+        // What each channel's own name and category say, or nil for one that
+        // stays out of the index whatever its guide says.
+        var started = clock()
+        let named = try await ConcurrentWork.map(streams, atLeast: 500) { stream -> (isCollege: Bool, leagues: Set<SportsLeague>)? in
+            let category = categoryNames[stream.categoryID ?? ""] ?? ""
+            let type = stream.streamType?.lowercased()
+            guard type != "radio_streams", type != "radio" else { return nil }
+            let marks = indexMarks(name: stream.name, category: category)
+            guard !marks.blocked else { return nil }
+            return (marks.college, SportsLeague.named(in: [stream.name, category]))
+        }
+        phases.append(("channel names", clock() - started))
 
         // Which leagues a guide channel's listings point at, worked out once
-        // for the channel rather than once for every stream that carries it.
-        //
-        // This is the shape of the thing: five thousand guide channels behind
-        // twenty-six thousand streams, and the answer for a channel's listings
-        // is the same whichever stream is asking. It used to be recomputed per
-        // stream, and then a second pass recomputed all of it again per
-        // league. A day of television was scanned for thirty team names, over
-        // and over, for an answer already known.
-        var listingLeagues: [String: Set<SportsLeague>] = [:]
+        // for the channel rather than once for every stream that carries it:
+        // HD, FHD, SD and a backup feed all point at the same listings. The
+        // listings are read where they are; what is kept is the answer.
+        started = clock()
+        var guides: [String] = [], seen: Set<String> = []
+        for (stream, found) in zip(streams, named) where found != nil {
+            if let key = stream.epgChannelID, programs[key] != nil, seen.insert(key).inserted { guides.append(key) }
+        }
+        let listed = try await ConcurrentWork.map(guides, atLeast: 50) { key in
+            SportsLeague.named(in: (programs[key] ?? []).flatMap { [$0.title, $0.detail] }, scannable: false)
+        }
+        let listingLeagues = Dictionary(uniqueKeysWithValues: zip(guides, listed))
+        phases.append(("channel listings", clock() - started))
+
+        // No matching happens here. The two readings above settled which
+        // leagues each channel belongs to; this only sorts them.
+        started = clock()
+        // By id, so a channel the provider lists twice is filed one way.
+        var professional: [XtreamStream] = []
         var streamLeagues: [Int: Set<SportsLeague>] = [:]
         var collegeStreamIDs: Set<Int> = []
-
-        func leagues(listedOn stream: XtreamStream) -> Set<SportsLeague> {
-            guard let epgID = stream.epgChannelID, let listings = programs[epgID] else { return [] }
-            if let known = listingLeagues[epgID] { return known }
-            // Built here and gone at the end of this call. What is kept is the
-            // answer: at most six league cases, against a day of listings.
-            func compute() -> Set<SportsLeague> {
-                let text = SportsMatchText(
-                    alreadyLowercased: listings.map { "\($0.title) \($0.detail)" }
-                        .joined(separator: " ").lowercased(), scannable: false)
-                return Set(SportsLeague.allCases.filter { $0.matches(text) })
-            }
-            let found = facts?.leagues(channelID: epgID, listings: listings, compute: compute) ?? compute()
-            listingLeagues[epgID] = found
-            return found
+        for (stream, found) in zip(streams, named) {
+            guard let found else { continue }
+            if found.isCollege { collegeStreamIDs.insert(stream.id) }
+            let leagues = found.leagues.union(stream.epgChannelID.flatMap { listingLeagues[$0] } ?? [])
+            guard !leagues.isEmpty else { continue }
+            professional.append(stream)
+            streamLeagues[stream.id] = leagues
         }
-
-        let professional = try time("channel filter") {
-            try streams.filter { stream in
-                try Task.checkCancellation()
-                let category = categoryNames[stream.categoryID ?? ""] ?? ""
-                let type = stream.streamType?.lowercased()
-                guard type != "radio_streams", type != "radio" else { return false }
-                let base = "\(stream.name) \(category)".lowercased()
-                guard !blocked.contains(where: { base.contains($0) }) else { return false }
-                if college.contains(where: { base.contains($0) }) { collegeStreamIDs.insert(stream.id) }
-                // Short: a name and a category, and already lowercase.
-                let baseText = SportsMatchText(alreadyLowercased: base)
-                let found = Set(SportsLeague.allCases.filter { $0.matches(baseText) })
-                    .union(leagues(listedOn: stream))
-                guard !found.isEmpty else { return false }
-                streamLeagues[stream.id] = found
-                return true
+        var buckets = Dictionary(uniqueKeysWithValues: SportsLeague.allCases.map { ($0, [XtreamStream]()) })
+        for stream in professional {
+            let isCollege = collegeStreamIDs.contains(stream.id)
+            for league in streamLeagues[stream.id] ?? [] where league.isCollege || !isCollege {
+                buckets[league]?.append(stream)
             }
         }
-        // No matching happens here any more. The filter above already settled
-        // which leagues each channel belongs to; this only sorts them.
-        let leagueBuckets = time("league buckets") {
-            Dictionary(uniqueKeysWithValues: SportsLeague.allCases.map { league in
-                (league, professional.filter { stream in
-                    guard league.isCollege || !collegeStreamIDs.contains(stream.id) else { return false }
-                    return streamLeagues[stream.id]?.contains(league) ?? false
-                })
-            })
+        phases.append(("league buckets", clock() - started))
+        return (SportsIndex(professional: professional, leagues: buckets), phases)
+    }
+
+    nonisolated private static let blockedFromIndex: Set<String> = ["radio", "audio", "sirius", "xm ", "music", "podcast",
+        "fm ", "am ", "nfhs", "high school", "wnba"]
+    nonisolated private static let collegeMarks: Set<String> = ["ncaa", "ncaaf", "college", "university", "acc network",
+        "sec network", "big ten network", "big 12", "pac-12"]
+    nonisolated private static let indexMarkScanner = SportsTermScanner([.init(anywhere: blockedFromIndex),
+                                                                         .init(anywhere: collegeMarks)])
+
+    /// Whether a channel's own words keep it out of the index, or mark it as
+    /// college's.
+    nonisolated private static func indexMarks(name: String, category: String) -> (blocked: Bool, college: Bool) {
+        if let found = indexMarkScanner.groups(in: [name, category], scannable: true) {
+            return (found & 1 != 0, found & 2 != 0)
         }
-        return (SportsIndex(professional: professional, leagues: leagueBuckets), phases)
+        let text = "\(name) \(category)".lowercased()
+        return (blockedFromIndex.contains { text.contains($0) }, collegeMarks.contains { text.contains($0) })
     }
 
     func addProfile(name: String, serverURL: String, username: String, password: String) async -> Bool {
@@ -711,7 +740,7 @@ final class SportsLibrary {
             let key = scheduleKey
             let location = scheduleCacheLocation ?? Self.scheduleURL()
             let legacy = profileDefaults.data(forKey: key)
-            let cached = await Task.detached(priority: .utility) { () -> ScheduleCache? in
+            let cached = await Task.detached(priority: .userInitiated) { () -> ScheduleCache? in
                 // Earlier versions kept it in preferences; it is read from
                 // there once and taken out.
                 let saved = (try? Data(contentsOf: location)) ?? legacy
@@ -738,6 +767,8 @@ final class SportsLibrary {
         if !didRestoreProviderCache {
             trace.note("restore provider", preparedMatches.isEmpty ? "no prepared games" : "prepared playback already available")
         }
+        // Read beside the channels, and waited for once they are on screen.
+        let guideRead = didRestoreProviderCache ? nil : Task { await Self.readGuide(profileID: profile.id) }
         let head: RestoredLibrary?
         if !didRestoreProviderCache {
             head = await trace.measure("read cache: channels + state", { await Self.readHead(profileID: profile.id) })
@@ -803,7 +834,9 @@ final class SportsLibrary {
             // place before either of them runs -- but not before the channels
             // are, which is the whole change.
             trace.note("channels on screen", "\(streams.count) channels, \(categories.count) categories")
+            var rewritesGuide = false
             if let carried = restored.guide {
+                rewritesGuide = true
                 legacyCacheNeedsRetiring = true
                 programsByChannel = carried
                 hasFullGuide = true
@@ -817,11 +850,12 @@ final class SportsLibrary {
                 // worth telling anyone about.
                 isGuideLoading = true
                 let guide = await trace.measure("read cache: guide",
-                                                { await Self.readGuide(profileID: profile.id) })
+                                                { await guideRead?.value })
                 guard providerGeneration == requestGeneration, activeProfile?.id == profile.id else {
                     return
                 }
-                if let guide { programsByChannel = guide; hasFullGuide = true }
+                if let guide { programsByChannel = guide.programs; hasFullGuide = true }
+                rewritesGuide = guide?.isOldFile ?? false
                 isGuideLoading = false
                 trace.note("guide on screen", "\(programsByChannel.count) channels with listings")
             }
@@ -853,8 +887,8 @@ final class SportsLibrary {
                 profileDefaults.set(true, forKey: repairKey)
             }
             guideListCache = nil
-            savedChannelsDigest = channelsSignature
-            savedGuideDigest = guideSignature
+            savedChannelsDigest = restored.isOldFile ? nil : channelsSignature
+            savedGuideDigest = rewritesGuide ? nil : guideSignature
             let now = Date()
             if preparedMatches.isEmpty, state?.matchCacheVersion == 2, let saved = state?.dailyMatches {
                 let identities = matchIdentities(now: now)
@@ -889,9 +923,6 @@ final class SportsLibrary {
                 professionalStreams = index.professional
                 leagueStreamCache = index.leagues
                 sportsIndexReady = true
-                #if os(iOS)
-                mobileIndexFacts.restore(index.listingFacts ?? [:])
-                #endif
                 trace.note("sports index restored", "from cache")
                 // An incomplete slate is matched behind the screen below.
             } else {
@@ -919,6 +950,8 @@ final class SportsLibrary {
         // saved preferences are all usable while it runs, and matching
         // re-verifies itself when it lands — accuracy unchanged, wait removed.
         guard streams.isEmpty else {
+            await matchFromKeptData()
+            guard providerGeneration == requestGeneration, activeProfile?.id == profile.id else { return }
             refreshInBackground()
             return
         }
@@ -1016,7 +1049,7 @@ final class SportsLibrary {
         let games = gamesByLeague.values.flatMap { $0 }
         let selected = gameStreamCache, programs = programsByChannel, groups = categories
         let now = Date()
-        let prepared = await Task.detached(priority: .utility) {
+        let prepared = await Task.detached(priority: .userInitiated) {
             var result: [String: PreparedLiveMatch] = [:]
             let names = Dictionary(groups.map { ($0.id, $0.matchingName) }, uniquingKeysWith: { first, _ in first })
             let board = Self.tournamentBoard(games)
@@ -1064,7 +1097,9 @@ final class SportsLibrary {
                     let urls = PlaylistCache.read(profileID: request.profile.id, secret: secret)?.urls ?? request.sourceURLs
                     saved.playlistSources = PreparedPlaylistSources.seal(urls.filter { ids.contains($0.key) }, secret: secret)
                 }
-                PreparedLiveStore.write(saved, profileID: request.profile.id, directory: request.directory)
+                if let problem = PreparedLiveStore.write(saved, profileID: request.profile.id, directory: request.directory) {
+                    await StartupTrace.shared.note("prepared games not saved", problem)
+                }
             }.value
         }
     }
@@ -1084,9 +1119,15 @@ final class SportsLibrary {
             let channels = incomingStreams ?? streams
             let groups = incomingCategories ?? categories
             let programs = incomingPrograms ?? programsByChannel
-            let result = await Task.detached(priority: .utility) {
+            let games = Dictionary(gamesByLeague.values.joined().map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            let board = Self.tournamentBoard(Array(games.values))
+            let result = await Task.detached(priority: .userInitiated) {
                 PreparedMatchReconciliation(matches: matches, streams: channels,
-                    categories: groups, programs: programs, checkGuide: checkGuide)
+                    categories: groups, programs: programs, checkGuide: checkGuide) { id, saved, candidates in
+                    guard let game = games[id] else { return nil }
+                    return Self.recheck(saved, game: game, candidates: candidates, programs: programs,
+                                        categories: groups, board: board, preparedAt: checkGuide ? Date() : saved.preparedAt)
+                }
             }.value
             guard providerGeneration == generation, !Task.isCancelled else { return false }
             guard revision == (preparedMatchesRevision, streamsRevision, guideRevision, providerEvidenceRevision) else { continue }
@@ -1250,6 +1291,8 @@ final class SportsLibrary {
         guard !isSwitchingProfile else { return }
         dailyPreparedAt = nil
         if automaticRefreshes { refreshSchedule() }
+        // Asked for by hand: the other providers are read again in full too.
+        await MobileProviderCatalog.shared.invalidate()
         await refreshLibrary(forceGuide: true)
     }
 
@@ -1350,7 +1393,7 @@ final class SportsLibrary {
             let newCategories = freshCategories.payload
             let newStreams = freshStreams.payload
             let changes = await trace.measure("compare channel list") {
-                await Task.detached(priority: .utility) {
+                await Task.detached(priority: .userInitiated) {
                     let oldByID = Dictionary(oldStreams.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
                     let oldGroups = Dictionary(oldCategories.map { ($0.id, $0.matchingName) }, uniquingKeysWith: { first, _ in first })
                     let groups = Dictionary((newCategories?.value ?? oldCategories).map { ($0.id, $0.matchingName) },
@@ -1369,7 +1412,7 @@ final class SportsLibrary {
             }
             guard providerGeneration == requestGeneration, activeProfile?.id == profile.id else { return }
             // Playlist decryption/decoding can be as large as the channel list.
-            let playlistURLs = profile.isPlaylist ? await Task.detached(priority: .utility) {
+            let playlistURLs = profile.isPlaylist ? await Task.detached(priority: .userInitiated) {
                 PlaylistCache.read(profileID: profile.id, secret: password)?.urls
             }.value : nil
             guard await installProviderEvidence(streams: newStreams?.value,
@@ -1396,8 +1439,14 @@ final class SportsLibrary {
             // Input is now installed. Track the current index/match operations
             // separately, so an obsolete overlapping pass cannot hold this open.
             progress.finish(channelWork)
-            // Saved event playback is independent of this refresh, so both
-            // responses can settle before one index/matching pass starts.
+            // The guide is a hundred megabytes behind this list. An event
+            // channel named for its game needs no guide to be found, so games
+            // still without a channel are looked for now; the pass after the
+            // guide arrives checks them, and settles the rest.
+            if guideTask != nil, isGuideLoading, !sportsIndexReady, hasUnpreparedGames {
+                await rebuildProfessionalStreams()
+                guard providerGeneration == requestGeneration, activeProfile?.id == profile.id else { return }
+            }
             await guideTask?.value
             guard providerGeneration == requestGeneration, activeProfile?.id == profile.id else { return }
             if changes.0 || changes.1 || oldGuideRevision != guideRevision || !sportsIndexReady {
@@ -1470,7 +1519,7 @@ final class SportsLibrary {
             guard self.providerGeneration == requestGeneration, self.activeProfile?.id == profileID else { return }
             let previousPrograms = self.programsByChannel
             let incoming = answer.payload
-            let changed = await Task.detached(priority: .utility) {
+            let changed = await Task.detached(priority: .userInitiated) {
                 incoming.map { previousPrograms != $0.value } ?? false
             }.value
             guard await self.installProviderEvidence(programs: incoming?.value,
@@ -1559,19 +1608,16 @@ final class SportsLibrary {
         // Written only when they would say something new.
         var channels: ChannelCache?
         if LibraryCachePolicy.needsWriting(signature: channelsSignature, lastWritten: savedChannelsDigest) {
-            var index: SportsIndex? = sportsIndexReady
+            let index: SportsIndex? = sportsIndexReady
                 ? SportsIndex(professional: professionalStreams, leagues: leagueStreamCache) : nil
-            #if os(iOS)
-            index?.listingFacts = mobileIndexFacts.snapshot()
-            #endif
             channels = ChannelCache(categories: categories, streams: streams, sportsIndex: index)
         }
         // Never a partial guide over a whole one: a copy holding only the
         // matched games' listings, saved, came back at the next launch as
         // the guide, with most channels empty and nothing due to fix it.
-        let guide: GuideCache? = !guideIsPartial && LibraryCachePolicy.needsWriting(
+        let guide: [String: [CurrentProgram]]? = !guideIsPartial && LibraryCachePolicy.needsWriting(
             signature: guideSignature, lastWritten: savedGuideDigest)
-            ? GuideCache(programsByChannel: programsByChannel) : nil
+            ? programsByChannel : nil
         savedChannelsDigest = channelsSignature
         savedGuideDigest = guideSignature
         let retireLegacy = legacyCacheNeedsRetiring
@@ -1580,8 +1626,14 @@ final class SportsLibrary {
         let previousWrite = cacheWriteTask
         cacheWriteTask = Task.detached(priority: .utility) {
             await previousWrite?.value
-            if let channels { Self.write(channels, to: Self.channelsURL(profileID: profileID)) }
-            if let guide { Self.write(guide, to: Self.guideURL(profileID: profileID)) }
+            if let channels, (try? ChannelArchive.encode(channels)
+                .write(to: Self.channelsURL(profileID: profileID), options: .atomic)) != nil {
+                try? FileManager.default.removeItem(at: Self.oldChannelsURL(profileID: profileID))
+            }
+            if let guide, (try? GuideArchive.encode(guide)
+                .write(to: Self.guideURL(profileID: profileID), options: .atomic)) != nil {
+                try? FileManager.default.removeItem(at: Self.oldGuideURL(profileID: profileID))
+            }
             Self.write(state, to: Self.stateURL(profileID: profileID))
             // Only once the three that replace it are on disk.
             if retireLegacy {
@@ -1595,14 +1647,19 @@ final class SportsLibrary {
         try? data.write(to: url, options: .atomic)
     }
 
+    // Someone is looking at an empty screen while these are read. At a lower
+    // priority the system may give them to its slowest cores.
     nonisolated private static func readHead(profileID: UUID) async -> RestoredLibrary? {
-        await Task.detached(priority: .utility) {
+        await Task.detached(priority: .userInitiated) {
             let decoder = JSONDecoder()
-            if let data = try? Data(contentsOf: channelsURL(profileID: profileID)),
-               let channels = try? decoder.decode(ChannelCache.self, from: data) {
+            // An earlier version's file first, for the reason `readGuide` gives.
+            let old = (try? Data(contentsOf: oldChannelsURL(profileID: profileID)))
+                .flatMap { try? decoder.decode(ChannelCache.self, from: $0) }
+            if let channels = old ?? (try? Data(contentsOf: channelsURL(profileID: profileID), options: .mappedIfSafe))
+                .flatMap(ChannelArchive.decode) {
                 let state = (try? Data(contentsOf: stateURL(profileID: profileID)))
                     .flatMap { try? decoder.decode(LibraryState.self, from: $0) }
-                return RestoredLibrary(channels: channels, state: state, guide: nil)
+                return RestoredLibrary(channels: channels, state: state, guide: nil, isOldFile: old != nil)
             }
             guard let data = try? Data(contentsOf: cacheURL(profileID: profileID)),
                   let legacy = try? decoder.decode(LibraryCache.self, from: data) else { return nil }
@@ -1618,7 +1675,8 @@ final class SportsLibrary {
                                     // always did, and records them for the one
                                     // after that.
                                     categoriesDigest: nil, streamsDigest: nil, guideDigest: nil),
-                guide: legacy.programsByChannel
+                guide: legacy.programsByChannel,
+                isOldFile: true
             )
         }.value
     }
@@ -1638,11 +1696,16 @@ final class SportsLibrary {
         return (kept + evidence).sorted { $0.start < $1.start }
     }
 
-    nonisolated private static func readGuide(profileID: UUID) async -> [String: [CurrentProgram]]? {
-        await Task.detached(priority: .utility) {
-            guard let data = try? Data(contentsOf: guideURL(profileID: profileID)),
-                  let guide = try? JSONDecoder().decode(GuideCache.self, from: data) else { return nil }
-            return guide.programsByChannel
+    /// Writing the guide removes the older file, so where there is one it was
+    /// written last: by a version before this, or by one gone back to.
+    nonisolated private static func readGuide(profileID: UUID) async -> (programs: [String: [CurrentProgram]], isOldFile: Bool)? {
+        await Task.detached(priority: .userInitiated) {
+            if let data = try? Data(contentsOf: oldGuideURL(profileID: profileID)),
+               let guide = try? JSONDecoder().decode(GuideCache.self, from: data) {
+                return (guide.programsByChannel, true)
+            }
+            guard let data = try? Data(contentsOf: guideURL(profileID: profileID), options: .mappedIfSafe) else { return nil }
+            return GuideArchive.decode(data).map { ($0, false) }
         }.value
     }
 
@@ -1663,10 +1726,18 @@ final class SportsLibrary {
     }
 
     nonisolated private static func channelsURL(profileID: UUID) -> URL {
+        cacheDirectory().appendingPathComponent("lineup-\(profileID.uuidString)-channels.bin")
+    }
+
+    nonisolated private static func oldChannelsURL(profileID: UUID) -> URL {
         cacheDirectory().appendingPathComponent("lineup-\(profileID.uuidString)-channels.json")
     }
 
     nonisolated private static func guideURL(profileID: UUID) -> URL {
+        cacheDirectory().appendingPathComponent("lineup-\(profileID.uuidString)-guide.bin")
+    }
+
+    nonisolated private static func oldGuideURL(profileID: UUID) -> URL {
         cacheDirectory().appendingPathComponent("lineup-\(profileID.uuidString)-guide.json")
     }
 
@@ -1677,8 +1748,8 @@ final class SportsLibrary {
     nonisolated private static func removeCaches(profileID: UUID) {
         PlaylistCache.remove(profileID: profileID)
         let manager = FileManager.default
-        for url in [cacheURL(profileID: profileID), channelsURL(profileID: profileID),
-                    guideURL(profileID: profileID), stateURL(profileID: profileID)] {
+        for url in [cacheURL(profileID: profileID), channelsURL(profileID: profileID), oldChannelsURL(profileID: profileID),
+                    guideURL(profileID: profileID), oldGuideURL(profileID: profileID), stateURL(profileID: profileID)] {
             try? manager.removeItem(at: url)
         }
     }
@@ -2546,15 +2617,26 @@ final class SportsLibrary {
                   start: game.start, isLive: game.isLive))
     }
 
+    /// The college policy reads what is on now, and what is on as the game
+    /// starts. The rest of the day need not be prepared to be ignored.
+    nonisolated private static func nearCollegeGame(_ listing: CurrentProgram, game: SportsGame, now: Date) -> Bool {
+        (listing.start <= now && now < listing.end)
+            || (listing.start <= game.start.addingTimeInterval(1800) && game.start < listing.end)
+    }
+
     nonisolated private static func professionalScore(_ stream: XtreamStream, game: SportsGame,
                                                        preparedGame: ProfessionalChannelMatcher.PreparedGame,
                                                        channel: ProfessionalChannelMatcher.PreparedChannel,
                                                        listings: [CurrentProgram],
+                                                       matchup: CollegeChannelMatcher.Matchup? = nil,
+                                                       collegeChannel: CollegeChannelMatcher.Candidate? = nil,
                                                        now: Date) -> Int? {
         guard game.isLive || game.isUpcoming else { return nil }
         if game.league.isCollege {
-            return CollegeChannelMatcher.score(channel: stream.name, listings: Self.collegeListings(listings),
-                game: Self.collegeMatchup(game), now: now, allowNetworkFallback: false)
+            return CollegeChannelMatcher.score(
+                candidate: collegeChannel ?? .init(id: stream.id, name: stream.name, listings:
+                    Self.collegeListings(listings.filter { nearCollegeGame($0, game: game, now: now) })),
+                game: matchup ?? Self.collegeMatchup(game), now: now, allowNetworkFallback: false)
         }
         if game.isNFLRedZone {
             return NFLRedZoneChannelMatcher.score(channel: stream.name)
@@ -2689,10 +2771,10 @@ final class SportsLibrary {
     nonisolated private static func currentTennisListings(_ listings: [ProfessionalChannelMatcher.PreparedListing],
                                                           game: SportsGame, now: Date) -> [ProfessionalChannelMatcher.PreparedListing] {
         let point = game.isLive ? now : max(now, game.start)
+        let current = listings.filter { $0.start <= point && point < $0.end }
+        guard !current.isEmpty else { return [] }
         let year = Calendar.current.component(.year, from: game.start)
-        return listings.filter {
-            $0.start <= point && point < $0.end && !isArchive($0, season: year, start: game.start)
-        }
+        return current.filter { !isArchive($0, season: year, start: game.start) }
     }
 
     /// A tournament by the words a listing would use for it, padded for a
@@ -2796,21 +2878,19 @@ final class SportsLibrary {
         return best
     }
 
-    nonisolated private static func matchedStream(for game: SportsGame, candidates: [XtreamStream],
-                                                  programs: [String: [CurrentProgram]],
+    /// The best of the channels that scored, which is to say of those that
+    /// carry the game.
+    nonisolated private static func matchedStream(for game: SportsGame,
+                                                  scored: [(stream: XtreamStream, score: Int)],
                                                   channels: [Int: ProfessionalChannelMatcher.PreparedChannel],
-                                                  preparedGame: ProfessionalChannelMatcher.PreparedGame,
                                                   foreign: Set<Int> = [],
                                                   qualities: [Int: LiveChannelQuality] = [:],
                                                   board: [[String]] = [],
                                                   now: Date) -> XtreamStream? {
         var best: (stream: XtreamStream, score: Int)?
         var shared: Set<Int> = []
-        for candidate in candidates {
+        for (candidate, score) in scored {
             guard let prepared = channels[candidate.id] else { continue }
-            guard let score = professionalScore(candidate, game: game, preparedGame: preparedGame,
-                channel: prepared, listings: programs[candidate.epgChannelID ?? ""] ?? [],
-                now: now) else { continue }
             if sharesCoverage(prepared, game: game, board: board, now: now) { shared.insert(candidate.id) }
             if let current = best {
                 guard Self.ranksAhead((candidate.id, score), of: (current.stream.id, current.score),
@@ -2861,18 +2941,55 @@ final class SportsLibrary {
     nonisolated private static func eventChannelScore(_ stream: XtreamStream, game: SportsGame,
                                                       preparedGame: ProfessionalChannelMatcher.PreparedGame,
                                                       listings: [CurrentProgram], category: String, now: Date,
-                                                      preparedChannel: ProfessionalChannelMatcher.PreparedChannel? = nil) -> Int? {
+                                                      readings: EventChannelReadings = .init(),
+                                                      matchup: CollegeChannelMatcher.Matchup? = nil) -> Int? {
         guard !["radio", "radio_streams", "movie", "series", "episode", "video", "vod"]
             .contains(stream.streamType?.lowercased() ?? "") else { return nil }
-        func score(_ entries: [CurrentProgram], prepared: ProfessionalChannelMatcher.PreparedChannel? = nil) -> Int? {
-            let channel = prepared ?? ProfessionalChannelMatcher.prepare(channel: stream.name,
-                listings: ProfessionalChannelMatcher.prepare(entries.map {
-                    .init(title: $0.title, detail: $0.detail, start: $0.start, end: $0.end)
-                }))
-            return Self.professionalScore(stream, game: game, preparedGame: preparedGame,
-                channel: channel, listings: entries, now: now)
+        // A college score reads the matchup and the listings, not this.
+        let unread = ProfessionalChannelMatcher.PreparedChannel(padded: "", eligible: true, listings: [])
+        // The listings at `places` as if they were the channel's whole guide.
+        func score(at places: [Int], titlesOnly: Bool = false) -> Int? {
+            let entries = places.map { index in
+                let program = listings[index]
+                return titlesOnly ? CurrentProgram(channelID: program.channelID, title: program.title,
+                    detail: "", start: program.start, end: program.end) : program
+            }
+            if game.league.isCollege {
+                let near = places.filter { nearCollegeGame(listings[$0], game: game, now: now) }
+                return professionalScore(stream, game: game, preparedGame: preparedGame, channel: unread,
+                    listings: entries, matchup: matchup, collegeChannel: readings.collegeChannel(stream,
+                        guide: listings, at: near, titlesOnly: titlesOnly), now: now)
+            }
+            return professionalScore(stream, game: game, preparedGame: preparedGame,
+                channel: readings.channel(stream, guide: listings, at: places, titlesOnly: titlesOnly),
+                listings: entries, now: now)
         }
-        guard let evidence = score(listings, prepared: preparedChannel) else { return nil }
+        func evidence() -> Int? {
+            if game.league.isCollege { return score(at: Array(listings.indices)) }
+            return professionalScore(stream, game: game, preparedGame: preparedGame,
+                channel: readings.channel(stream, guide: listings), listings: listings, now: now)
+        }
+        // Every check from here has to pass, so they run cheapest first. What
+        // is on at the game's time turns most channels away, and is one
+        // listing to read; the evidence reads the channel's whole guide.
+        let point = game.isLive ? now : game.start
+        var current = listings.indices.filter {
+            listings[$0].end > listings[$0].start && listings[$0].start <= point && point < listings[$0].end
+        }
+        if game.league == .ufc, !game.isLive {
+            // Before a card, its channel is often off air or counting down
+            // until the main card: what it lists across the card that names
+            // the card is what counts, not what is on as the prelims begin.
+            let cardEnd = game.start.addingTimeInterval(ufcCardLength)
+            current = listings.indices.filter {
+                listings[$0].end > listings[$0].start && listings[$0].start < cardEnd
+                    && listings[$0].end > game.start && score(at: [$0]) != nil
+            }
+        }
+        // A truly guide-free, explicit event feed remains usable. An expired
+        // guide is not evidence of what an old event-channel name carries now.
+        guard !current.isEmpty || listings.isEmpty,
+              current.allSatisfy({ score(at: [$0]) != nil }) else { return nil }
         if game.league == .soccer {
             let women = ["fifa.wwc", "usa.nwsl"].contains(game.competition?.id ?? "")
             guard EventChannelEvidence.allowsSoccerContext(stream.name + " " + category, women: women) else { return nil }
@@ -2882,52 +2999,37 @@ final class SportsLibrary {
         }
         let teams = eventChannelTeams[game.league] ?? []
         let participants = Set(preparedGame.away + preparedGame.home)
+        let source = readings.source(stream, category: category, league: game.league, date: game.start, teams: teams)
+        guard source.isAllowed, !source.names(anyBut: participants) else { return nil }
         if !game.isEvent, !game.league.isRacing,
-           !preparedGame.away.isEmpty, !preparedGame.home.isEmpty,
-           EventChannelEvidence.namesMatchup(stream.name) {
-            let name = ProfessionalChannelMatcher.pad(ProfessionalChannelMatcher.normalize(stream.name))
+           !preparedGame.away.isEmpty, !preparedGame.home.isEmpty, source.namesMatchup {
+            let name = readings.paddedName(stream)
             guard preparedGame.away.contains(where: name.contains),
                   preparedGame.home.contains(where: name.contains) else { return nil }
         }
-        guard EventChannelEvidence.allowsSource(league: game.league.rawValue, channel: stream.name,
-            category: category, date: game.start, participants: participants, teams: teams) else { return nil }
-        let point = game.isLive ? now : game.start
-        var current = listings.filter { $0.end > $0.start && $0.start <= point && point < $0.end }
-        if game.league == .ufc, !game.isLive {
-            // Before a card, its channel is often off air or counting down
-            // until the main card: what it lists across the card that names
-            // the card is what counts, not what is on as the prelims begin.
-            let cardEnd = game.start.addingTimeInterval(ufcCardLength)
-            let card = listings.filter { $0.end > $0.start && $0.start < cardEnd && $0.end > game.start }
-            current = card.filter { score([$0]) != nil }
-            guard !current.isEmpty else { return card.isEmpty && listings.isEmpty ? evidence : nil }
-        }
-        // A truly guide-free, explicit event feed remains usable. An expired
-        // guide is not evidence of what an old event-channel name carries now.
-        guard !current.isEmpty else { return listings.isEmpty ? evidence : nil }
-        for program in current {
-            guard EventChannelEvidence.allowsProgram(title: program.title, detail: program.detail,
-                league: game.league.rawValue, date: game.start), score([program]) != nil else { return nil }
-            if EventChannelEvidence.isGenericTitle(program.title, league: game.league.rawValue) {
-                let detail = ProfessionalChannelMatcher.pad(ProfessionalChannelMatcher.normalize(program.detail))
-                guard !EventChannelEvidence.hasOtherTeam(in: detail, participants: participants, teams: teams) else { return nil }
+        for index in current {
+            let program = readings.program(stream, guide: listings, at: index, league: game.league,
+                                           date: game.start, teams: teams)
+            guard program.isAllowed else { return nil }
+            if program.isGeneric {
+                guard !program.names(anyBut: participants) else { return nil }
             } else {
                 // Mentions in a synopsis cannot turn an unrelated titled show
                 // into this event. Preserve the original description's vetoes.
-                let titleOnly = CurrentProgram(channelID: program.channelID, title: program.title,
-                    detail: "", start: program.start, end: program.end)
-                guard score([titleOnly]) != nil else { return nil }
+                guard score(at: [index], titlesOnly: true) != nil else { return nil }
             }
         }
-        return evidence
+        return evidence()
     }
 
     nonisolated static func matchingEventChannels(for game: SportsGame, candidates: [XtreamStream],
                                                   programs: [String: [CurrentProgram]], categories: [XtreamCategory],
                                                   board: [[String]] = [],
                                                   now: Date, deadline: TimeInterval? = nil,
-                                                  preparedChannel: ((XtreamStream) -> ProfessionalChannelMatcher.PreparedChannel)? = nil) -> [LiveEventChannel] {
+                                                  readings: EventChannelReadings = .init()) -> [LiveEventChannel] {
         let prepared = Self.prepared(game)
+        // Worked out once for the game, not once per channel per listing.
+        let matchup = game.league.isCollege ? Self.collegeMatchup(game) : nil
         let groups = Dictionary(categories.map { ($0.id, $0.matchingName) }, uniquingKeysWith: { first, _ in first })
         var result: [LiveEventChannel] = []
         var seen: Set<Int> = []
@@ -2940,30 +3042,51 @@ final class SportsLibrary {
             if categoryEligibility[categoryID] == nil {
                 // Category vetoes are independent of the channel/guide. Check
                 // once before preparing an excluded pool's thousands of feeds.
-                categoryEligibility[categoryID] = EventChannelEvidence.allowsSource(
-                    league: game.league.rawValue, channel: "", category: groups[categoryID] ?? "",
-                    date: game.start, participants: [], teams: [])
+                categoryEligibility[categoryID] = readings.allows(category: groups[categoryID] ?? "", league: game.league)
             }
             guard categoryEligibility[categoryID] == true else { continue }
             let listings = programs[stream.epgChannelID ?? ""] ?? []
             guard let score = Self.eventChannelScore(stream, game: game, preparedGame: prepared,
                 listings: listings, category: groups[stream.categoryID ?? ""] ?? "", now: now,
-                preparedChannel: preparedChannel?(stream)) else { continue }
+                readings: readings, matchup: matchup) else { continue }
             let point = game.isLive ? now : game.start
             let program = listings.first { $0.start <= point && point < $0.end }
-            let shared = game.league.isTennis && game.isEvent && sharesCoverage(
-                preparedChannel?(stream) ?? ProfessionalChannelMatcher.prepare(channel: stream.name, listings: ProfessionalChannelMatcher.prepare(
-                    listings.map { .init(title: $0.title, detail: $0.detail, start: $0.start, end: $0.end) })),
-                game: game, board: board, now: now)
+            let shared = game.league.isTennis && game.isEvent
+                && sharesCoverage(readings.channel(stream, guide: listings), game: game, board: board, now: now)
             result.append(.init(stream: stream, program: program, evidence: score, quality: .init(name: stream.name),
                                 sharedCoverage: shared))
         }
         let foreign = Set(result.filter { ChannelLanguage.isForeign(name: $0.stream.name,
             category: groups[$0.stream.categoryID ?? ""] ?? "") }.map(\.id))
-        let qualities = Dictionary(uniqueKeysWithValues: result.map { ($0.id, $0.quality) })
+        let qualities = Dictionary(result.map { ($0.id, $0.quality) }, uniquingKeysWith: { first, _ in first })
         let shared = Set(result.filter(\.sharedCoverage).map(\.id))
         return result.sorted { ranksAhead(($0.id, $0.evidence), of: ($1.id, $1.evidence), foreign: foreign,
                                           qualities: qualities, shared: shared) }
+    }
+
+    /// A saved match whose channels' names or listings have changed, judged
+    /// again on what they say now. A guide that moved a game by five minutes
+    /// or reworded its listing still names the game, and its channel should
+    /// not disappear until the whole slate has been searched again. The rules
+    /// are the ones that found it: a channel now showing something else fails.
+    nonisolated static func recheck(_ saved: PreparedLiveMatch, game: SportsGame, candidates: [XtreamStream],
+                                            programs: [String: [CurrentProgram]], categories: [XtreamCategory],
+                                            board: [[String]], preparedAt: Date, now: Date = Date()) -> PreparedLiveMatch? {
+        guard game.isLive || game.isUpcoming, PreparedLiveMatch.identity(for: game) == saved.identity else { return nil }
+        let verified = matchingEventChannels(for: game, candidates: candidates, programs: programs,
+                                             categories: categories, board: board, now: now)
+        guard !verified.isEmpty else { return nil }
+        let primary = verified.first { $0.id == saved.primary?.id } ?? verified.first { !$0.sharedCoverage }
+        var evidence: [String: [CurrentProgram]] = [:], names: [String: String] = [:]
+        let groups = Dictionary(categories.map { ($0.id, $0.matchingName) }, uniquingKeysWith: { first, _ in first })
+        for stream in verified.map(\.stream) {
+            if let key = stream.epgChannelID {
+                evidence[key] = PreparedLiveMatch.evidence(programs[key] ?? [], eventStart: game.start, preparedAt: preparedAt)
+            }
+            if let key = stream.categoryID { names[key] = groups[key] ?? "" }
+        }
+        return PreparedLiveMatch(preparedAt: preparedAt, eventStart: game.start, identity: saved.identity,
+            primary: primary?.stream, alternatives: verified, programs: evidence, categoryNames: names)
     }
 
     /// Match today's games to channels.
@@ -2999,11 +3122,13 @@ final class SportsLibrary {
         // The completed index rebuild will match the latest schedule itself.
         guard sportsIndexReady else { return }
         let now = Date()
+        let settled = providerDataIsSettled
         let allGames = SportsLeague.allCases.flatMap { gamesByLeague[$0] ?? [] }
         let dailyDue = channelsValidatedThisSession && guideValidatedThisSession
             && PreparedMatchPolicy.needsRefresh(preparedAt: dailyPreparedAt, now: now)
         let games = allGames.filter { game in
             guard game.isLive || game.isUpcoming else { return false }
+            guard settled else { return preparedMatch(for: game, now: now) == nil }
             if eventsNeedingPreparation.contains(game.id) { return true }
             guard !dailyDue, let saved = preparedMatch(for: game, now: now) else { return true }
             if saved.primary != nil || !saved.alternatives.isEmpty { return false }
@@ -3047,7 +3172,8 @@ final class SportsLibrary {
         let carriedShortlists = mobileEventCandidates.flatMap { snapshot in
             snapshot.generation == sourceGeneration ? (identities: snapshot.identities, games: snapshot.games) : nil
         }
-        let worker = Task.detached(priority: .utility) {
+        // Short work now, and the thing someone opening Sports is waiting for.
+        let worker = Task.detached(priority: .userInitiated) {
             try Task.checkCancellation()
             // Timed in two halves. The detail above counts only the league
             // buckets, and four rounds of tuning went into the half they
@@ -3098,84 +3224,101 @@ final class SportsLibrary {
 
             let collegeSlate = games.filter { $0.league.isCollege && ($0.isLive || $0.isUpcoming) }.map(Self.collegeMatchup)
             let categoryNames = currentCategories.reduce(into: [String: String]()) { $0[$1.id] = $1.matchingName.lowercased() }
+            let excludedFromCollege = Set(categoryNames.filter { _, name in
+                ["radio", "audio", "wnba", "high school", "nfhs"].contains(where: { name.contains($0) })
+            }.keys)
             let collegeStreams = collegeSlate.isEmpty ? [] : currentStreams.filter { stream in
-                let category = categoryNames[stream.categoryID ?? ""] ?? ""
-                return !["radio", "radio_streams"].contains(stream.streamType?.lowercased() ?? "")
-                    && !["radio", "audio", "wnba", "high school", "nfhs"].contains(where: { category.contains($0) })
+                !["radio", "radio_streams"].contains(stream.streamType?.lowercased() ?? "")
+                    && !excludedFromCollege.contains(stream.categoryID ?? "")
             }
             let collegeStreamsByID = Dictionary(grouping: collegeStreams, by: \.id)
             let collegeStreamIDs = Set(collegeStreamsByID.keys)
-            // Each guide channel normalized once, including duplicate stream qualities.
+            // Only a shortlisted channel's guide is ever normalized, once,
+            // including for its duplicate stream qualities.
             var collegeGuides: [String: [CollegeChannelMatcher.Listing]] = [:]
+            // What a channel's name says, which is the same for every game.
+            let collegeNames = SharedAnswers<Int, CollegeChannelMatcher.Candidate>()
+            @Sendable func collegeChannel(_ stream: XtreamStream) -> CollegeChannelMatcher.Candidate {
+                collegeNames.answer(for: stream.id) { .init(id: stream.id, name: stream.name, listings: []) }
+            }
             func collegeCandidate(_ stream: XtreamStream) -> CollegeChannelMatcher.Candidate {
                 let key = stream.epgChannelID ?? ""
                 if collegeGuides[key] == nil { collegeGuides[key] = Self.collegeListings(guide(key)) }
-                return CollegeChannelMatcher.Candidate(id: stream.id, name: stream.name, listings: collegeGuides[key] ?? [])
+                return CollegeChannelMatcher.Candidate(collegeChannel(stream), listings: collegeGuides[key] ?? [])
             }
-            // The whole college pool, built the first time a game needs it.
-            var collegePool: [CollegeChannelMatcher.Candidate]?
-            func allCollegeCandidates() throws -> [CollegeChannelMatcher.Candidate] {
-                if let collegePool { return collegePool }
-                let pool = try collegeStreams.map { stream in
-                    try Task.checkCancellation()
-                    return collegeCandidate(stream)
+            // The same readings, for many channels at once.
+            func unread(_ streams: [XtreamStream], _ isRead: (String) -> Bool) -> [String] {
+                var seen: Set<String> = []
+                return streams.compactMap { stream in
+                    let key = stream.epgChannelID ?? ""
+                    return !isRead(key) && seen.insert(key).inserted ? key : nil
                 }
-                collegePool = pool
-                return pool
+            }
+            func readCollegeGuides(_ streams: [XtreamStream]) async throws {
+                let keys = unread(streams) { collegeGuides[$0] != nil }
+                let read = try await ConcurrentWork.map(keys, atLeast: 8) { key in
+                    Self.collegeListings((listings[key] ?? []).filter { $0.end > now })
+                }
+                for (key, entries) in zip(keys, read) { collegeGuides[key] = entries }
+            }
+            func readGuides(_ streams: [XtreamStream]) async throws {
+                let keys = unread(streams) { preparedGuides[$0] != nil }
+                let read = try await ConcurrentWork.map(keys, atLeast: 8) { key in
+                    let entries = (listings[key] ?? []).filter { $0.end > now }
+                    return (entries, ProfessionalChannelMatcher.prepare(entries.map {
+                        .init(title: $0.title, detail: $0.detail, start: $0.start, end: $0.end)
+                    }))
+                }
+                for (key, (entries, prepared)) in zip(keys, read) {
+                    currentGuides[key] = entries
+                    preparedGuides[key] = prepared
+                }
             }
             func carried(_ game: SportsGame) -> Set<Int>?? {
                 guard let carriedShortlists, carriedShortlists.identities[game.id] == Self.matchIdentity(game) else { return nil }
                 return .some(carriedShortlists.games[game.id])
             }
-            // The indexes are built only when a game has no shortlist carried:
+            // The index is built only when a game has no shortlist carried:
             // the first pass for a channel list and guide, or a game new to it.
-            var collegeIndex: MobileSportsCandidateIndex?
-            func collegeShortlist(_ game: SportsGame, _ matchup: CollegeChannelMatcher.Matchup) throws -> Set<Int>? {
+            // One reading of the guide answers for every league. College looks
+            // at every channel the provider has; the rest only at channels in
+            // their own leagues' pools, which is all a score may read.
+            var candidateIndex: MobileSportsCandidateIndex?
+            func shortlist(_ game: SportsGame, aliases: [String]) async throws -> Set<Int>? {
                 if let shortlist = carried(game) { return shortlist }
-                if collegeIndex == nil {
-                    let pool = try allCollegeCandidates()
-                    collegeIndex = try MobileSportsCandidateIndex(channels: zip(collegeStreams, pool).map {
-                        .init(id: $0.1.id, name: $0.1.normalizedName, guideID: $0.0.epgChannelID ?? "")
-                    }, aliases: collegeSlate.flatMap { $0.awayAliases + $0.homeAliases }, listings: {
-                        (collegeGuides[$0] ?? []).map(\.text)
+                if candidateIndex == nil {
+                    var seen = collegeStreamIDs
+                    let channels = collegeStreams + leagues.values.joined().filter { seen.insert($0.id).inserted }
+                    let slate = collegeSlate.flatMap { $0.awayAliases + $0.homeAliases }
+                        + games.filter { !$0.league.isCollege }.flatMap { game in
+                            let prepared = Self.prepared(game)
+                            return prepared.away + prepared.home
+                        }
+                    candidateIndex = try await MobileSportsCandidateIndex.build(channels: channels.map {
+                        .init(id: $0.id, name: $0.name, guideID: $0.epgChannelID ?? "")
+                    }, aliases: slate, listings: { key in
+                        (listings[key] ?? []).filter { $0.end > now }.flatMap { [$0.title, $0.detail] }
                     })
                 }
-                return collegeIndex?.candidates(for: matchup.awayAliases + matchup.homeAliases)
-            }
-            var professionalIndex: MobileSportsCandidateIndex?
-            func professionalShortlist(_ game: SportsGame,
-                                       _ preparedGame: ProfessionalChannelMatcher.PreparedGame) throws -> Set<Int>? {
-                if let shortlist = carried(game) { return shortlist }
-                if professionalIndex == nil {
-                    // A guide for a channel outside these pools cannot be read
-                    // by a professional score. Keep all raw listings for the
-                    // Guide/college.
-                    let channels = try leagues.values.flatMap { $0 }.map { stream -> MobileSportsCandidateIndex.Channel in
-                        try Task.checkCancellation()
-                        return .init(id: stream.id, name: preparedChannel(stream).padded, guideID: stream.epgChannelID ?? "")
-                    }
-                    let aliases = games.filter { !$0.league.isCollege }.flatMap { game in
-                        let prepared = Self.prepared(game)
-                        return prepared.away + prepared.home
-                    }
-                    professionalIndex = try MobileSportsCandidateIndex(channels: channels, aliases: aliases, listings: {
-                        (preparedGuides[$0] ?? []).map(\.text)
-                    })
-                }
-                return professionalIndex?.candidates(for: preparedGame.away + preparedGame.home)
+                return candidateIndex?.candidates(for: aliases)
             }
             var collegeScores = 0
             var professionalCandidatesScored = 0
             var collegeKept = 0
             var eventCandidates: [String: Set<Int>] = [:]
             try Task.checkCancellation()
-            // Channels in another language, settled once for the pass: an
-            // English channel carrying the game comes before any of them.
-            let foreign = Set(currentStreams.filter { stream in
-                ChannelLanguage.isForeign(name: stream.name, category: categoryNames[stream.categoryID ?? ""] ?? "")
-            }.map(\.id))
-            let qualities = Dictionary(currentStreams.map { ($0.id, LiveChannelQuality(name: $0.name)) },
-                                      uniquingKeysWith: { first, _ in first })
+            // Channels in another language, and what picture each advertises,
+            // settled once for the pass and only for channels a game considers:
+            // an English channel carrying the game comes before any of them.
+            var foreign: Set<Int> = [], described: Set<Int> = []
+            var qualities: [Int: LiveChannelQuality] = [:]
+            func describe(_ stream: XtreamStream) {
+                guard described.insert(stream.id).inserted else { return }
+                qualities[stream.id] = LiveChannelQuality(name: stream.name)
+                if ChannelLanguage.isForeign(name: stream.name, category: categoryNames[stream.categoryID ?? ""] ?? "") {
+                    foreign.insert(stream.id)
+                }
+            }
             // The tournaments with a card, for telling a channel one shares.
             let board = Self.tournamentBoard(allGames)
             let activeIDs = Set(allGames.filter { $0.isLive || $0.isUpcoming }.map(\.id))
@@ -3200,13 +3343,13 @@ final class SportsLibrary {
                     currentSignature: signature, hasMatch: matches[game.id] != nil)
                 // A match in another language is not kept as it stands: it is
                 // looked for again, in case an English channel carries the game.
-                let keptForeign = matches[game.id].map { foreign.contains($0.id) } ?? false
+                let keptForeign = matches[game.id].map { describe($0); return foreign.contains($0.id) } ?? false
                 if game.league.isCollege {
                     guard game.isLive || game.isUpcoming else { matches[game.id] = nil; continue }
                     let collegeStart = clock()
                     defer { collegeSeconds += clock() - collegeStart }
                     let matchup = Self.collegeMatchup(game)
-                    let possibleIDs = try collegeShortlist(game, matchup)
+                    let possibleIDs = try await shortlist(game, aliases: matchup.awayAliases + matchup.homeAliases)
                     eventCandidates[game.id] = possibleIDs
                     // Kept the way every other league keeps its matches: a
                     // channel still showing the game is not looked past for
@@ -3220,18 +3363,24 @@ final class SportsLibrary {
                         Logger(subsystem: "com.nulldev85.NullSports", category: "ChannelMatch").info("\(diagnostic, privacy: .public)")
                         continue
                     }
-                    let scoringPool = try possibleIDs.map { ids in
-                        ids.sorted().flatMap { (collegeStreamsByID[$0] ?? []).map(collegeCandidate) }
-                    } ?? allCollegeCandidates()
+                    let scoringPool = possibleIDs.map { ids in
+                        ids.sorted().flatMap { collegeStreamsByID[$0] ?? [] }
+                    } ?? collegeStreams
+                    // A channel's score is its own question; which of them is
+                    // best is settled below, in the pool's order.
+                    try await readCollegeGuides(scoringPool)
+                    let scores = try await ConcurrentWork.map(scoringPool.map(collegeCandidate), atLeast: 64) { candidate in
+                        CollegeChannelMatcher.score(candidate: candidate, game: matchup,
+                                                    now: now, allowNetworkFallback: false)
+                    }
+                    collegeScores += scoringPool.count
                     var best: (id: Int, score: Int)?
-                    for candidate in scoringPool {
-                        try Task.checkCancellation()
-                        collegeScores += 1
-                        guard let score = CollegeChannelMatcher.score(candidate: candidate, game: matchup,
-                            now: now, allowNetworkFallback: false) else { continue }
-                        if let current = best, !Self.ranksAhead((candidate.id, score), of: current,
+                    for (stream, score) in zip(scoringPool, scores) {
+                        guard let score else { continue }
+                        describe(stream)
+                        if let current = best, !Self.ranksAhead((stream.id, score), of: current,
                             foreign: foreign, qualities: qualities) { continue }
-                        best = (candidate.id, score)
+                        best = (stream.id, score)
                     }
                     let selected = best.flatMap { match in collegeStreamsByID[match.id]?.first }
                     matches[game.id] = selected
@@ -3252,7 +3401,7 @@ final class SportsLibrary {
                 // Worked out once for this game, not once per candidate.
                 let preparedGame = Self.prepared(game)
                 let canIndex = [SportsLeague.nfl, .nba, .nhl, .mlb, .soccer].contains(game.league) && !game.isNFLRedZone
-                let possibleIDs = try canIndex ? professionalShortlist(game, preparedGame) : nil
+                let possibleIDs = canIndex ? try await shortlist(game, aliases: preparedGame.away + preparedGame.home) : nil
                 eventCandidates[game.id] = possibleIDs
                 // So is a tournament's channel it shares, in case one starts
                 // showing that tournament alone.
@@ -3276,16 +3425,20 @@ final class SportsLibrary {
                         candidates = candidates.filter { possibleIDs.contains($0.id) }
                     }
                     professionalCandidatesScored += candidates.count
-                    var candidateGuides: [String: [CurrentProgram]] = [:]
-                    for candidate in candidates {
-                        try Task.checkCancellation()
-                        _ = preparedChannel(candidate)
-                        let key = candidate.epgChannelID ?? ""
-                        if candidateGuides[key] == nil { candidateGuides[key] = guide(key) }
+                    try await readGuides(candidates)
+                    try Task.checkCancellation()
+                    let scores = try await ConcurrentWork.map(candidates.map { candidate in
+                        (candidate, preparedChannel(candidate), guide(candidate.epgChannelID ?? ""))
+                    }, atLeast: 64) { candidate, channel, entries in
+                        Self.professionalScore(candidate, game: game, preparedGame: preparedGame,
+                                               channel: channel, listings: entries, now: now)
                     }
-                    if let stream = Self.matchedStream(for: game, candidates: candidates,
-                                                       programs: candidateGuides, channels: preparedChannels,
-                                                       preparedGame: preparedGame, foreign: foreign, qualities: qualities,
+                    let scored = zip(candidates, scores).compactMap { candidate, score in
+                        score.map { (stream: candidate, score: $0) }
+                    }
+                    for entry in scored { describe(entry.stream) }
+                    if let stream = Self.matchedStream(for: game, scored: scored, channels: preparedChannels,
+                                                       foreign: foreign, qualities: qualities,
                                                        board: board, now: now) {
                         matches[game.id] = stream
                         signatures[game.id] = signature
@@ -3308,23 +3461,32 @@ final class SportsLibrary {
             // only real matches and their evidence, not the provider's catalog.
             var preparedResults = previousPrepared.filter { activeIDs.contains($0.key) }
             let alternativesStarted = clock()
-            for (offset, game) in games.enumerated() {
-                try Task.checkCancellation()
-                let completed = games.count + offset
+            let outsideCollege = collegeSlate.isEmpty ? [] : currentStreams.filter { !collegeStreamIDs.contains($0.id) }
+            // Each game's channels are its own question, so they are worked out
+            // side by side, and put together in the slate's order below.
+            let possibleByGame = eventCandidates
+            let readings = EventChannelReadings(channels: preparedChannels, collegeNames: collegeNames, from: now)
+            var alternativesByGame: [[LiveEventChannel]] = []
+            for first in stride(from: 0, to: games.count, by: 16) {
+                let completed = games.count + first
                 let percent = completed * 100 / max(1, games.count * 2)
                 if percent != reportedPercent {
                     await progress.advance(matchingWork, completed: completed, total: games.count * 2)
                     reportedPercent = percent
                 }
-                var candidates = game.league.isCollege ? currentStreams : (leagues[game.league] ?? [])
-                if let possible = eventCandidates[game.id] {
-                    candidates = candidates.filter {
-                        possible.contains($0.id) || (game.league.isCollege && !collegeStreamIDs.contains($0.id))
+                let batch = Array(games[first..<min(first + 16, games.count)])
+                alternativesByGame += try await ConcurrentWork.map(batch) { game in
+                    var candidates = game.league.isCollege ? currentStreams : (leagues[game.league] ?? [])
+                    if let possible = possibleByGame[game.id] {
+                        candidates = game.league.isCollege
+                            ? possible.sorted().flatMap { collegeStreamsByID[$0] ?? [] } + outsideCollege
+                            : candidates.filter { possible.contains($0.id) }
                     }
+                    return Self.matchingEventChannels(for: game, candidates: candidates,
+                        programs: listings, categories: currentCategories, board: board, now: now, readings: readings)
                 }
-                let alternatives = Self.matchingEventChannels(for: game, candidates: candidates,
-                    programs: listings, categories: currentCategories, board: board, now: now,
-                    preparedChannel: preparedChannel)
+            }
+            for (game, alternatives) in zip(games, alternativesByGame) {
                 try Task.checkCancellation()
                 let selected = matches[game.id] ?? alternatives.first(where: { !$0.sharedCoverage })?.stream
                 if let selected {
@@ -3354,7 +3516,7 @@ final class SportsLibrary {
             await trace.append("prepare event channels", seconds: clock() - alternativesStarted,
                 detail: "\(games.count) games; reused prepared channel/guide facts")
             await progress.advance(matchingWork, completed: games.count * 2, total: games.count * 2)
-            await trace.note("candidate scores", "college \(collegeScores) (\(collegeKept) kept), professional \(professionalCandidatesScored); \(preparedChannels.count) channels and \(currentGuides.count) guides read; shortlists \(professionalIndex == nil && collegeIndex == nil ? "carried" : "rebuilt"); full evidence checks retained")
+            await trace.note("candidate scores", "college \(collegeScores) (\(collegeKept) kept), professional \(professionalCandidatesScored); \(preparedChannels.count) channels and \(Set(currentGuides.keys).union(collegeGuides.keys).count) guides read; shortlists \(candidateIndex.map { "rebuilt from \($0.guideChannelsRead) guides" } ?? "carried"); full evidence checks retained")
             return (matches, signatures, matches != previousMatches, evidenceByGame,
                     collegeSlate.count, collegeStreams.count, collegeSeconds, professionalSeconds,
                     (eventCandidates, collegeStreamIDs), preparedResults)
@@ -3380,7 +3542,7 @@ final class SportsLibrary {
         guard DailyCachePolicy.shouldApplyRebuild(resultGeneration: generation, currentGeneration: matchGeneration,
             resultProfileID: profileID, currentProfileID: activeProfile?.id) else { return }
         #if os(tvOS)
-        await beforeTVMatchPublication?()
+        if settled { await beforeTVMatchPublication?() }
         guard DailyCachePolicy.shouldApplyRebuild(resultGeneration: generation, currentGeneration: matchGeneration,
             resultProfileID: profileID, currentProfileID: activeProfile?.id) else { return }
         #endif
@@ -3394,7 +3556,10 @@ final class SportsLibrary {
         var freshPrepared = preparedMatches.filter { currentIdentities[$0.key] == $0.value.identity }
         var freshSignatures = gameMatchSignatures.filter { currentIdentities[$0.key] != nil }
         var freshEvidence = matchEvidenceScores.filter { currentIdentities[$0.key] != nil }
-        for id in publication.accepted {
+        // Unsettled data can find a game's channel, not rule one out.
+        let published = settled ? publication.accepted
+            : publication.accepted.filter { result.9[$0].map { !$0.streams.isEmpty } ?? false }
+        for id in published {
             freshMatches[id] = result.0[id]
             freshIdentities[id] = result.0[id] == nil ? nil : currentIdentities[id]
             freshPrepared[id] = result.9[id]
@@ -3407,23 +3572,35 @@ final class SportsLibrary {
         preparedMatches = freshPrepared
         gameMatchSignatures = freshSignatures
         if matchEvidenceScores != freshEvidence { matchEvidenceScores = freshEvidence }
-        didCompleteMatching = publication.rejected.isEmpty
-        mobileEventCandidates = (sourceGeneration,
-            Dictionary(games.filter { publication.accepted.contains($0.id) }.map {
-                ($0.id, Self.matchIdentity($0))
-            }, uniquingKeysWith: { first, _ in first }), result.8.0, result.8.1)
+        if settled { didCompleteMatching = publication.rejected.isEmpty }
+        // A pass for a few new games leaves the others' shortlists standing:
+        // they are from the same channels and guide, and the Channels menu and
+        // the next full pass would otherwise search everything again.
+        let keptShortlists = mobileEventCandidates.flatMap { $0.generation == sourceGeneration ? $0 : nil }
+        var shortlistIdentities = (keptShortlists?.identities ?? [:]).filter { currentIdentities[$0.key] == $0.value }
+        var shortlists = (keptShortlists?.games ?? [:]).filter { shortlistIdentities[$0.key] != nil }
+        for game in games where publication.accepted.contains(game.id) {
+            shortlistIdentities[game.id] = Self.matchIdentity(game)
+            shortlists[game.id] = result.8.0[game.id]
+        }
+        mobileEventCandidates = (sourceGeneration, shortlistIdentities, shortlists,
+                                 result.8.1.isEmpty ? keptShortlists?.collegePool ?? [] : result.8.1)
         // The completed daily baseline remains useful. Only changed/new events
         // need a follow-up; they must not trigger another provider download.
         if dailyDue { dailyPreparedAt = now }
-        eventsNeedingPreparation.subtract(publication.accepted)
-        eventsNeedingPreparation.formUnion(publication.rejected.filter { currentIdentities[$0] != nil })
+        if settled {
+            eventsNeedingPreparation.subtract(publication.accepted)
+            eventsNeedingPreparation.formUnion(publication.rejected.filter { currentIdentities[$0] != nil })
+        } else {
+            eventsNeedingPreparation.formUnion(published)
+        }
         persistPreparedMatches()
         await promoteCachedMatchesIfSafe()
         guard DailyCachePolicy.shouldApplyRebuild(resultGeneration: generation, currentGeneration: matchGeneration,
             resultProfileID: profileID, currentProfileID: activeProfile?.id) else { return }
         // Save changed matching results without rewriting the full guide on
         // every score/clock update. Writes remain serialized and atomic.
-        if let profileID, force || result.2 || identityChanged || matchIdentities(now: now) != lastSavedMatchIdentities
+        if settled, let profileID, force || result.2 || identityChanged || matchIdentities(now: now) != lastSavedMatchIdentities
             || lastSavedMatchDay.map({ !Calendar.current.isDate($0, inSameDayAs: now) }) != false {
             saveCache(profileID: profileID)
         }
@@ -3469,65 +3646,72 @@ final class SportsLibrary {
         let programs = programsByChannel, groups = categories, allStreams = streams
         let board = Self.tournamentBoard(allGames)
         let names = Dictionary(groups.map { ($0.id, $0.matchingName) }, uniquingKeysWith: { first, _ in first })
-        // Pre-index live college candidates once for the batch instead of
-        // scanning and normalizing tens of thousands of channels per live game.
-        let liveCollege = live.filter(\.league.isCollege)
-        let collegeIndexResult: (shortlists: [String: Set<Int>], indexedIDs: Set<Int>)?
-        if !liveCollege.isEmpty {
-            let indexWorker = Task.detached(priority: .userInitiated) { () throws -> (shortlists: [String: Set<Int>], indexedIDs: Set<Int>) in
-                let lowerNames = groups.reduce(into: [String: String]()) { $0[$1.id] = $1.matchingName.lowercased() }
-                let collegeStreams = allStreams.filter { stream in
-                    let category = lowerNames[stream.categoryID ?? ""] ?? ""
-                    return !["radio", "radio_streams"].contains(stream.streamType?.lowercased() ?? "")
-                        && !["radio", "audio", "wnba", "high school", "nfhs"].contains(where: { category.contains($0) })
+        // One reading of the guide finds the few channels worth scoring for
+        // every live game, instead of the whole pool being read for each.
+        let pools = leagueStreamCache
+        let indexWorker = Task.detached(priority: .userInitiated) { () async throws -> (shortlists: [String: Set<Int>], collegeIDs: Set<Int>) in
+            var collegeStreams: [XtreamStream] = []
+            if live.contains(where: \.league.isCollege) {
+                let excluded = Set(groups.filter { group in
+                    let name = group.matchingName.lowercased()
+                    return ["radio", "audio", "wnba", "high school", "nfhs"].contains(where: { name.contains($0) })
+                }.map(\.id))
+                collegeStreams = allStreams.filter {
+                    !["radio", "radio_streams"].contains($0.streamType?.lowercased() ?? "")
+                        && !excluded.contains($0.categoryID ?? "")
                 }
-                let matchups = liveCollege.map { ($0.id, Self.collegeMatchup($0)) }
-                var collegeGuides: [String: [CollegeChannelMatcher.Listing]] = [:]
-                let indexed = try collegeStreams.map { stream -> MobileSportsCandidateIndex.Channel in
-                    try Task.checkCancellation()
-                    let key = stream.epgChannelID ?? ""
-                    if collegeGuides[key] == nil {
-                        collegeGuides[key] = Self.collegeListings((programs[key] ?? []).filter { $0.end > now })
-                    }
-                    let normalized = CollegeChannelMatcher.Candidate(id: stream.id, name: stream.name,
-                                                                     listings: collegeGuides[key] ?? []).normalizedName
-                    return .init(id: stream.id, name: normalized, guideID: key)
-                }
-                let index = try MobileSportsCandidateIndex(channels: indexed,
-                    aliases: matchups.flatMap { $0.1.awayAliases + $0.1.homeAliases },
-                    listings: { (collegeGuides[$0] ?? []).map(\.text) })
-                var shortlists: [String: Set<Int>] = [:]
-                for (gameID, matchup) in matchups {
-                    if let ids = index.candidates(for: matchup.awayAliases + matchup.homeAliases) {
-                        shortlists[gameID] = ids
-                    }
-                }
-                return (shortlists, Set(collegeStreams.map(\.id)))
             }
-            collegeIndexResult = await withTaskCancellationHandler {
-                try? await indexWorker.value
-            } onCancel: { indexWorker.cancel() }
-        } else {
-            collegeIndexResult = nil
+            var aliases: [String: [String]] = [:]
+            for game in live {
+                if game.league.isCollege {
+                    let matchup = Self.collegeMatchup(game)
+                    aliases[game.id] = matchup.awayAliases + matchup.homeAliases
+                } else if [.nfl, .nba, .nhl, .mlb, .soccer].contains(game.league), !game.isNFLRedZone {
+                    let prepared = Self.prepared(game)
+                    aliases[game.id] = prepared.away + prepared.home
+                }
+            }
+            let collegeIDs = Set(collegeStreams.map(\.id))
+            var seen = collegeIDs
+            let others = Set(live.filter { !$0.league.isCollege && aliases[$0.id] != nil }.map(\.league))
+                .flatMap { pools[$0] ?? [] }.filter { seen.insert($0.id).inserted }
+            let candidates = try await MobileSportsCandidateIndex.build(channels: (collegeStreams + others).map {
+                .init(id: $0.id, name: $0.name, guideID: $0.epgChannelID ?? "")
+            }, aliases: aliases.values.flatMap { $0 }, listings: { key in
+                (programs[key] ?? []).filter { $0.end > now }.flatMap { [$0.title, $0.detail] }
+            })
+            return (aliases.compactMapValues { candidates.candidates(for: $0) }, collegeIDs)
         }
+        let indexed = await withTaskCancellationHandler {
+            try? await indexWorker.value
+        } onCancel: { indexWorker.cancel() }
         guard !Task.isCancelled, providerGeneration == provider, indexGeneration == index,
               streamsRevision == channelRevision, guideRevision == listingRevision,
               sportsIndexReady else { return }
+        // The next few games are looked up while this one is, and share what
+        // they read. Each is still published in its turn, the moment it is ready.
+        let readings = EventChannelReadings()
+        var workers: [Task<[LiveEventChannel], Never>] = []
+        defer { for worker in workers { worker.cancel() } }
+        func startLookup(_ game: SportsGame) {
+            var candidates = game.league.isCollege ? allStreams : (pools[game.league] ?? [])
+            if let indexed, let possible = indexed.shortlists[game.id] {
+                candidates = candidates.filter {
+                    possible.contains($0.id) || (game.league.isCollege && !indexed.collegeIDs.contains($0.id))
+                }
+            }
+            workers.append(Task.detached(priority: .userInitiated) { [candidates] in
+                Self.matchingEventChannels(for: game, candidates: candidates, programs: programs,
+                    categories: groups, board: board, now: now, readings: readings)
+            })
+        }
         for (offset, game) in live.enumerated() {
             progress.advance(work, completed: offset, total: live.count)
             guard !Task.isCancelled, providerGeneration == provider, indexGeneration == index,
                   streamsRevision == channelRevision, guideRevision == listingRevision,
                   sportsIndexReady else { return }
-            var candidates = game.league.isCollege ? allStreams : (leagueStreamCache[game.league] ?? [])
-            if game.league.isCollege, let collegeIndexResult, let possible = collegeIndexResult.shortlists[game.id] {
-                candidates = candidates.filter {
-                    possible.contains($0.id) || !collegeIndexResult.indexedIDs.contains($0.id)
-                }
-            }
-            let worker = Task.detached(priority: .userInitiated) {
-                Self.matchingEventChannels(for: game, candidates: candidates, programs: programs,
-                    categories: groups, board: board, now: now)
-            }
+            while workers.count < min(offset + 3, live.count) { startLookup(live[workers.count]) }
+            let worker = workers[offset]
             let channels = await withTaskCancellationHandler {
                 await worker.value
             } onCancel: { worker.cancel() }
@@ -3599,7 +3783,7 @@ final class SportsLibrary {
         let generation = UUID()
         promoteGeneration = generation
 
-        let found = await Task.detached(priority: .utility) {
+        let found = await Task.detached(priority: .userInitiated) {
             let freshByID = Dictionary(grouping: currentStreams, by: \.id).compactMapValues { $0.first }
             var matches: [String: XtreamStream] = [:]
             var evidenceByGame: [String: Int] = [:]
@@ -4689,7 +4873,8 @@ final class SportsLibrary {
         let changed = usesPrimary
             ? context.mirroredCategoriesRevision != categoriesRevision
                 || context.mirroredStreamsRevision != streamsRevision || context.mirroredGuideRevision != guideRevision
-            : context.libraryUpdatedAt != snapshot.fetchedAt
+            : context.mirroredAnswer?.changedAt != (snapshot.changedAt ?? snapshot.fetchedAt)
+                || context.libraryUpdatedAt != context.mirroredAnswer?.checkedAt
         if changed && !usesPrepared {
             context.categories = snapshot.categories
             context.streams = snapshot.streams
@@ -4698,11 +4883,14 @@ final class SportsLibrary {
             // copy taken while the root still held only part of one is never
             // saved over the whole one on disk.
             context.guideChannelCount = usesPrimary ? guideChannelCount : snapshot.programs.count
-            context.libraryUpdatedAt = snapshot.fetchedAt
-            context.guideUpdatedAt = snapshot.fetchedAt
             context.categoriesDigest = nil; context.streamsDigest = nil; context.guideDigest = nil
             context.savedChannelsDigest = nil; context.savedGuideDigest = nil
             context.passwordCache = nil
+        }
+        if !usesPrepared, changed || !usesPrimary {
+            context.libraryUpdatedAt = snapshot.fetchedAt
+            context.guideUpdatedAt = snapshot.guideFetchedAt ?? snapshot.fetchedAt
+            context.mirroredAnswer = (snapshot.changedAt ?? snapshot.fetchedAt, snapshot.fetchedAt)
         }
         if usesPrimary {
             context.mirroredCategoriesRevision = categoriesRevision
@@ -4875,6 +5063,13 @@ final class SportsLibrary {
     func combinedGuide(catalog: MobileProviderCatalog = .shared,
                        onUpdate: @MainActor (SportsLibrary) -> Void = { _ in }) async -> SportsLibrary {
         if let combinedRoot { return await combinedRoot.combinedGuide(catalog: catalog, onUpdate: onUpdate) }
+        if combinedRegistry == nil {
+            let saved = await MobileProviderStreamRegistry.saved(in: profileDefaults)
+            // The Sports tab and the Guide can both be first to ask.
+            if combinedRegistry == nil {
+                combinedRegistry = MobileProviderStreamRegistry(defaults: profileDefaults, saved: saved)
+            }
+        }
         let facade = combinedGuideContext ?? SportsLibrary(profileDefaults: profileDefaults,
             credentials: credentials, persistsActiveSelection: false)
         combinedGuideContext = facade
@@ -4882,7 +5077,6 @@ final class SportsLibrary {
         facade.isLoading = true
         defer { combinedLoadCount -= 1; facade.isLoading = combinedLoadCount > 0 }
         facade.combinedRoot = self
-        if combinedRegistry == nil { combinedRegistry = MobileProviderStreamRegistry(defaults: profileDefaults) }
         let ids = enabledProfiles.map(\.id)
         var loaded = providerContexts.filter { isProviderEnabled($0.key) }
         await installCombinedGuide(facade, contexts: loaded)
@@ -4950,7 +5144,7 @@ final class SportsLibrary {
         if facade.combinedSignature != signature {
             let registryRevision = registry.revision
             let work: (id: UUID, versions: [MobileCombinedCatalogVersion], registryRevision: Int,
-                       task: Task<MobileCombinedCatalog?, Never>)
+                       task: Task<CombinedCatalogWork?, Never>)
             if let existing = combinedCatalogBuild,
                existing.versions == signature, existing.registryRevision == registryRevision {
                 work = existing
@@ -4962,14 +5156,19 @@ final class SportsLibrary {
                         streams: context.streams, programs: context.programsByChannel)
                 }
                 let ids = registry.snapshot
-                work = (UUID(), signature, registryRevision, Task.detached(priority: .utility) {
-                    try? MobileCombinedCatalog.build(providers: snapshots, registry: ids)
+                work = (UUID(), signature, registryRevision, Task.detached(priority: .userInitiated) {
+                    guard let catalog = try? MobileCombinedCatalog.build(providers: snapshots, registry: ids) else { return nil }
+                    return CombinedCatalogWork(catalog: catalog, sources: catalog.sources.compactMapValues { source in
+                        available[source.providerID].map { MobileProviderPlaybackSource(library: $0, stream: source.stream) }
+                    }, displayIDs: Dictionary(catalog.sources.map { id, source in
+                        (MobileProviderChannel.ID(providerID: source.providerID, streamID: source.stream.id), id)
+                    }, uniquingKeysWith: { first, _ in first }))
                 })
                 combinedCatalogBuild = work
             }
             let generation = providerGeneration
             let profiles = enabledProfiles
-            let built = await work.task.value
+            let result = await work.task.value
             if combinedCatalogBuild?.id == work.id { combinedCatalogBuild = nil }
             let latestContexts = currentCombinedContexts(contexts)
             guard !Task.isCancelled, !preparationSuspended, providerGeneration == generation,
@@ -4977,21 +5176,18 @@ final class SportsLibrary {
                   signature == combinedCatalogVersions(enabledProfiles.compactMap { latestContexts[$0.id] }),
                   ordered.allSatisfy({ context in
                       context.activeProfile.map { providerContexts[$0.id] === context } ?? false
-                  }), let built else { return }
+                  }), let result else { return }
             guard registry.revision == registryRevision else {
                 await installCombinedGuide(facade, contexts: contexts)
                 return
             }
             // A joined waiter may already have installed these exact maps.
             if facade.combinedSignature != signature {
+                let built = result.catalog
                 registry.install(built.registry)
                 facade.combinedSignature = signature
-                facade.combinedSources = built.sources.compactMapValues { source in
-                    available[source.providerID].map { MobileProviderPlaybackSource(library: $0, stream: source.stream) }
-                }
-                facade.combinedDisplayIDs = Dictionary(built.sources.map { id, source in
-                    (MobileProviderChannel.ID(providerID: source.providerID, streamID: source.stream.id), id)
-                }, uniquingKeysWith: { first, _ in first })
+                facade.combinedSources = result.sources
+                facade.combinedDisplayIDs = result.displayIDs
                 facade.categories = built.categories
                 facade.streams = built.channels
                 facade.streamIndexCache = built.channelsByID
@@ -5237,7 +5433,6 @@ final class SportsLibrary {
         mobileMatchingQueue.cancel()
         combinedCatalogBuild?.task.cancel()
         combinedCatalogBuild = nil
-        mobileIndexFacts.restore([:])
         mobileEventCandidates = nil
         #endif
         refreshProgress.cancel()

@@ -216,7 +216,8 @@ actor ExpandedSportsScheduleClient {
                             // surrounding weekend, then cut out the local window.
                             let path = league == .f1 ? "f1" : "nascar-premier"
                             let range = Self.feedDates(from: start.addingTimeInterval(-7 * 86_400), to: sportEnd)
-                            let query = "\(range.first!)-\(range.last!)"
+                            guard let first = range.first, let last = range.last else { throw URLError(.badURL) }
+                            let query = "\(first)-\(last)"
                             games = try await self.feed(path: "racing/\(path)", day: query, league: league).games
                         }
                         let unique = Dictionary(grouping: games.filter {
@@ -519,7 +520,7 @@ actor ExpandedSportsScheduleClient {
 
     private static func soccerGames(events: [[String: Any]], competitions: [SportsCompetition],
                                      competition: SportsCompetition? = nil) -> [SportsGame] {
-        let catalog = Dictionary(uniqueKeysWithValues: competitions.map { ($0.feedID, $0) })
+        let catalog = Dictionary(competitions.map { ($0.feedID, $0) }, uniquingKeysWith: { first, _ in first })
         return events.compactMap { event in
             let uid = text(event["uid"])
             let feedID = uid.components(separatedBy: "~l:").dropFirst().first?.components(separatedBy: "~").first

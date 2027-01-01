@@ -27,7 +27,7 @@ enum MobileGameChannels {
         #endif
         let profiles = root.enabledProfiles
         let board = root.eventChannelTournamentBoard
-        let order = Dictionary(uniqueKeysWithValues: profiles.enumerated().map { ($1.id, $0) })
+        let order = Dictionary(profiles.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
         func ordered(_ list: [MobileProviderChannel]) -> [MobileProviderChannel] {
             list.enumerated().sorted {
                 let left = order[$0.element.profile.id] ?? Int.max

@@ -203,8 +203,9 @@ struct MobileTVRemoteSheet: View {
             if let artworkURL {
                 Color.clear
                     .overlay {
-                        AsyncImage(url: artworkURL) { phase in
-                            if case .success(let image) = phase {
+                        // Blurred past recognising, so a small copy is plenty.
+                        LineupArtView(url: artworkURL, width: 160) { image in
+                            if let image {
                                 image
                                     .resizable()
                                     .scaledToFill()
@@ -707,9 +708,8 @@ struct MobileTVRemoteSheet: View {
             if let url {
                 Color.clear
                     .overlay {
-                        AsyncImage(url: url) { phase in
-                            switch phase {
-                            case .success(let image):
+                        LineupArtView(url: url, width: 112) { image in
+                            if let image {
                                 if isLive {
                                     image
                                         .resizable()
@@ -720,7 +720,7 @@ struct MobileTVRemoteSheet: View {
                                         .resizable()
                                         .scaledToFill()
                                 }
-                            default:
+                            } else {
                                 Image(systemName: isLive ? "tv.fill" : "film.fill")
                                     .font(.system(size: 20, weight: .bold))
                                     .foregroundStyle(accent.opacity(0.85))

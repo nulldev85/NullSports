@@ -77,6 +77,7 @@ struct RootView: View {
             guard !Task.isCancelled else { return }
             media.loadShelvesIfNeeded()
             media.loadMDBListIntegrationIfNeeded()
+            TabWarmup.shared.start(library: library, media: media)
             try? await Task.sleep(for: .milliseconds(650))
             guard !Task.isCancelled else { return }
             await AppSearchGenreArtworkStore.shared.loadIfNeeded(using: media)
@@ -87,6 +88,7 @@ struct RootView: View {
         }
         #endif
         .onChange(of: scenePhase) { _, phase in
+            TabWarmup.shared.scenePhaseChanged(phase)
             if phase == .active && library.hasProfile && !library.streams.isEmpty {
                 library.refreshSchedule()
             }

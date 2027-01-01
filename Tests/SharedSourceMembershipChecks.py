@@ -34,7 +34,10 @@ SHARED = (
     "Lineup/Services/LiveStartMemory.swift",
     "Lineup/Services/M3UPlaylist.swift",
     "Lineup/Services/MediaPlaybackRequest.swift",
-    "Lineup/Services/SportsIndexFacts.swift",
+    "Lineup/Services/SportsText.swift",
+    "Lineup/Services/ConcurrentWork.swift",
+    "Lineup/Services/GuideArchive.swift",
+    "Lineup/Services/XMLTVParser.swift",
     # IntroDB's skip prompts play on both: the phone's player and the TV's.
     "Lineup/Services/PlaybackSegments.swift",
     "Lineup/Services/IntroDB.swift",
@@ -67,6 +70,10 @@ SHARED = (
     "Lineup/Services/TrackMemory.swift",
     "Lineup/Services/OpenSubtitles.swift",
     "Lineup/Services/SeekPreview.swift",
+    # Every tab's pictures, made before it is opened.
+    "Lineup/Services/ArtworkWarming.swift",
+    "Lineup/Services/PackedPreference.swift",
+    "Lineup/Views/TabWarmup.swift",
 )
 
 

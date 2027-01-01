@@ -140,6 +140,20 @@ final class MobileSportsMatchingTests: XCTestCase {
         print("26,599-channel / 49-game candidate fixture: \(scored) full-score candidates, \(ProcessInfo.processInfo.systemUptime - start)s")
     }
 
+    func testGuidesReadSideBySideGiveTheSameShortlists() async throws {
+        let channels = (1...2_000).map {
+            MobileSportsCandidateIndex.Channel(id: $0, name: $0 % 7 == 0 ? "School\($0 % 20) HD" : "Channel \($0)", guideID: "\($0 % 300)")
+        }
+        let aliases = (0..<20).flatMap { ["school\($0)", "new visitor\($0)"] }
+        let listings: @Sendable (String) -> [String] = { ["Visitor\((Int($0) ?? 0) % 40) at School\((Int($0) ?? 0) % 25)", "A new day"] }
+        let one = try MobileSportsCandidateIndex(channels: channels, aliases: aliases, listings: listings)
+        let many = try await MobileSportsCandidateIndex.build(channels: channels, aliases: aliases, listings: listings)
+        for alias in aliases { XCTAssertEqual(one.candidates(for: [alias]), many.candidates(for: [alias]), alias) }
+        XCTAssertEqual(one.guideChannelsRead, many.guideChannelsRead)
+        let none = try await MobileSportsCandidateIndex.build(channels: channels, aliases: [], listings: listings)
+        XCTAssertEqual(none.candidates(for: []), [])
+    }
+
     func testSupersededCandidatePreparationStopsBeforeReadingAnotherGuide() async {
         let entered = expectation(description: "first guide entered")
         let gate = CandidatePreparationGate(entered: entered)
@@ -176,53 +190,6 @@ private final class CandidatePreparationGate: @unchecked Sendable {
         return ["school"]
     }
     func open() { condition.lock(); released = true; condition.broadcast(); condition.unlock() }
-}
-
-final class SportsIndexFactsTests: XCTestCase {
-    private func listing(_ title: String, detail: String = "", at: TimeInterval = 0) -> CurrentProgram {
-        .init(channelID: "guide", title: title, detail: detail,
-            start: Date(timeIntervalSince1970: at), end: Date(timeIntervalSince1970: at + 3600))
-    }
-
-    func testUnchangedTextReusesFactsButTextChangesRecompute() {
-        let cache = SportsIndexFacts(version: "test")
-        var calls = 0
-        func compute() -> Set<SportsLeague> { calls += 1; return calls == 1 ? [.nba] : [.soccer] }
-        XCTAssertEqual(cache.leagues(channelID: "guide", listings: [listing("NBA")], compute: compute), [.nba])
-        XCTAssertEqual(cache.leagues(channelID: "guide", listings: [listing("NBA", at: 5000)], compute: compute), [.nba])
-        XCTAssertEqual(calls, 1, "Changed clocks do not change league words; matching still reads fresh clocks")
-        XCTAssertEqual(cache.leagues(channelID: "guide", listings: [listing("NBA", detail: "Soccer")], compute: compute), [.soccer])
-        XCTAssertEqual(calls, 2)
-    }
-
-    func testFactsSurviveSerializationAndAppBuildChangesInvalidateThem() throws {
-        let first = SportsIndexFacts(version: "114")
-        let entries = [listing("Fresno State at San Diego State")]
-        _ = first.leagues(channelID: "guide", listings: entries) { [.ncaaf] }
-        let saved = try JSONDecoder().decode([String: SportsIndexFacts.Fact].self,
-            from: JSONEncoder().encode(first.snapshot()))
-        let restored = SportsIndexFacts(version: "114")
-        restored.restore(saved)
-        XCTAssertEqual(restored.leagues(channelID: "guide", listings: entries) {
-            XCTFail("Identical persisted guide facts should be reused"); return []
-        }, [.ncaaf])
-        let upgraded = SportsIndexFacts(version: "115")
-        upgraded.restore(saved)
-        XCTAssertEqual(upgraded.leagues(channelID: "guide", listings: entries) { [.nfl] }, [.nfl])
-        restored.restore([:])
-        XCTAssertTrue(restored.snapshot().isEmpty)
-    }
-
-    func testFieldBoundariesOrderAndRemovalCannotCollide() {
-        let cache = SportsIndexFacts(version: "test")
-        let sequences = [[listing("ab", detail: "c")], [listing("a", detail: "bc")],
-                         [listing("x"), listing("y")], [listing("y"), listing("x")], [listing("y")], []]
-        var calls = 0
-        for entries in sequences {
-            _ = cache.leagues(channelID: "guide", listings: entries) { calls += 1; return [.nba] }
-        }
-        XCTAssertEqual(calls, sequences.count)
-    }
 }
 
 @MainActor

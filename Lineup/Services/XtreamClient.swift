@@ -117,7 +117,8 @@ struct XtreamClient {
         } else {
             rawDigest = nil
         }
-        let answer: XtreamAnswer<[XtreamStream]> = try await request(action: "get_live_streams", ifChangedFrom: rawDigest, progress: progress)
+        let answer: XtreamAnswer<[XtreamStream]> = try await request(action: "get_live_streams", ifChangedFrom: rawDigest,
+                                                                     progress: progress, read: SharedJSONList.decode)
         switch answer {
         case .unchanged(let bytes):
             return .unchanged(bytes: bytes)
@@ -306,8 +307,9 @@ struct XtreamClient {
             validators.record(entry, for: url)
             return .unchanged(bytes: data.count)
         }
-        let programs = try await Task.detached(priority: .utility) {
-            try XMLTVParser.programs(fromGuide: data)
+        // Sports can name no channel until this is read.
+        let programs = try await Task.detached(priority: .userInitiated) {
+            try await XMLTVParser.programs(sharing: data)
         }.value
         // Only for a guide that read: the validators stand for what is held.
         validators.record(entry, for: url)
@@ -413,13 +415,17 @@ struct XtreamClient {
     }
 
     private func request<T: Decodable & Sendable>(action: String?, ifChangedFrom digest: String?,
-                                                 progress: DownloadProgress? = nil) async throws -> XtreamAnswer<T> {
+                                                 progress: DownloadProgress? = nil,
+                                                 read: (Data) async throws -> T = { try JSONDecoder().decode(T.self, from: $0) }
+    ) async throws -> XtreamAnswer<T> {
         let data = try await payload(action: action, progress: progress)
         let fresh = XtreamPayloadDigest.of(data)
         if let digest, digest == fresh { return .unchanged(bytes: data.count) }
         do {
-            return .fresh(XtreamPayload(value: try JSONDecoder().decode(T.self, from: data),
-                                        digest: fresh, bytes: data.count))
+            return .fresh(XtreamPayload(value: try await read(data), digest: fresh, bytes: data.count))
+        } catch is CancellationError {
+            // Nobody is waiting any more; the answer was not at fault.
+            throw CancellationError()
         } catch { throw XtreamError.invalidResponse }
     }
 

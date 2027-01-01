@@ -112,12 +112,26 @@ enum CollegeChannelMatcher {
             self.listings = listings
             let normalized = CollegeChannelMatcher.normalized(name)
             normalizedName = normalized
-            networkIDs = CollegeChannelMatcher.networks(name)
+            networkIDs = CollegeChannelMatcher.networks(normalized: normalized)
             let padded = " " + normalized + " "
-            isBlocked = CollegeChannelMatcher.blockedPhrases.contains(where: padded.contains)
+            isBlocked = CollegeChannelMatcher.blockedPhrases.contains { SportsText.contains(padded, $0) }
             namesFootball = padded.contains(" football ")
             namesBasketball = padded.contains(" basketball ")
-            namesWomen = CollegeChannelMatcher.womenPhrases.contains(where: padded.contains)
+            namesWomen = CollegeChannelMatcher.womenPhrases.contains { SportsText.contains(padded, $0) }
+        }
+
+        /// The same channel with other listings. What its name says is kept:
+        /// that is the same for every game, and is most of the work.
+        init(_ channel: Candidate, listings: [Listing]) {
+            id = channel.id
+            name = channel.name
+            self.listings = listings
+            normalizedName = channel.normalizedName
+            networkIDs = channel.networkIDs
+            isBlocked = channel.isBlocked
+            namesFootball = channel.namesFootball
+            namesBasketball = channel.namesBasketball
+            namesWomen = channel.namesWomen
         }
     }
 
@@ -187,19 +201,18 @@ enum CollegeChannelMatcher {
         }
         if relevant.contains(where: { listing in
             let text = listing.text
-            return !markers.contains(where: { contains(text, phrase: $0) }) && teams(listing)
+            return teams(listing) && !markers.contains(where: { contains(text, phrase: $0) })
         }) { return networkMatch ? 400 : 300 }
 
         // Generic or absent listings are common. An explicit different program
         // must not be overridden by the channel's event name or network label.
-        let generic: Set<String> = game.basketball
-            ? ["", "college basketball", "ncaa basketball", "mens college basketball", "men s college basketball", "ncaab", "cbb", "basketball", "live", "no information", "no program information", "to be announced", "tba"]
-            : ["", "college football", "ncaa football", "ncaaf", "cfb", "football", "live", "no information", "no program information", "to be announced", "tba"]
-        let otherSport = game.basketball ? "football" : "basketball"
+        let generic = game.basketball ? genericBasketballTitles : genericFootballTitles
+        let notGeneric = game.basketball ? basketballElsewhere : footballElsewhere
         let genericGuide = current.allSatisfy({
-            let detail = normalized($0.detail)
-            return generic.contains(normalized($0.title)) &&
-                !["vs", "versus", "at", "replay", "highlights", otherSport].contains(where: { contains(detail, phrase: $0) })
+            // Few titles get as far as their description, which is long.
+            guard generic.contains(normalized($0.title)) else { return false }
+            let detail = " " + normalized($0.detail) + " "
+            return !notGeneric.contains { SportsText.contains(detail, $0) }
         })
         // Only known interruption/studio coverage may stand in for a delayed
         // game. Another named game still requires manual selection.
@@ -243,6 +256,13 @@ enum CollegeChannelMatcher {
         return current.isEmpty ? 100 : 120
     }
 
+    /// Words that say a generic title's listing is something in particular.
+    private static let basketballElsewhere = ["vs", "versus", "at", "replay", "highlights", "football"].map { " " + $0 + " " }
+    private static let footballElsewhere = ["vs", "versus", "at", "replay", "highlights", "basketball"].map { " " + $0 + " " }
+
+    private static let genericBasketballTitles: Set<String> = ["", "college basketball", "ncaa basketball", "mens college basketball", "men s college basketball", "ncaab", "cbb", "basketball", "live", "no information", "no program information", "to be announced", "tba"]
+    private static let genericFootballTitles: Set<String> = ["", "college football", "ncaa football", "ncaaf", "cfb", "football", "live", "no information", "no program information", "to be announced", "tba"]
+
     // Programming that is about a game without being the game itself, or that is
     // plainly another sport. Shared by the evidence and partial-evidence checks.
     static let sharedNonGameMarkers: [String] = ["replay", "classic", "highlights", "sportscenter", "gameday", "preview", "baseball", "soccer", "volleyball", "softball", "lacrosse", "hockey", "tennis"]
@@ -283,20 +303,35 @@ enum CollegeChannelMatcher {
     static let leadingQualifiers: [String] = ["west", "east", "north", "south", "western", "eastern", "northern", "southern", "central", "southeastern", "northeastern", "southwestern", "northwestern", "middle", "sam", "prairie", "abilene", "stephen", "f", "houston", "texas", "charleston", "gardner", "holy", "saint", "old", "georgia"]
 
     static func normalized(_ value: String) -> String {
-        value.folding(options: [.diacriticInsensitive, .widthInsensitive], locale: Locale(identifier: "en_US_POSIX"))
-            .lowercased().replacingOccurrences(of: "+", with: " plus ")
-            .components(separatedBy: CharacterSet.alphanumerics.inverted)
-            .filter { !$0.isEmpty }.joined(separator: " ")
+        SportsText.normalize(value, plusIsWord: true)
     }
 
     static func contains(_ text: String, phrase: String) -> Bool {
-        (" " + text + " ").contains(" " + phrase + " ")
+        SportsText.contains(" " + text + " ", " " + phrase + " ")
     }
 
+    /// The words a network's name starts with. A channel with none of them, as
+    /// most of a provider's have, names no network and needs no further reading.
+    private static let networkWords: Set<String> = ["usa", "espn", "espnplus", "espnews", "espn2", "espnu", "fs1", "fs2",
+        "fox", "cbssn", "cbs", "nbc", "abc", "btn", "big", "acc", "accnx", "accn", "secn", "sec", "cw", "peacock"]
+    private static let qualitySuffixes = ["hd", "sd", "uhd", "fhd"]
+    private static let suffixedNetworks: Set<String> = ["espn2", "espnu", "espn", "fs1", "fs2", "cbssn", "accn", "secn"]
+
     static func networks(_ value: String) -> Set<String> {
-        let text = normalized(value).replacingOccurrences(
-            of: "\\b(espn2|espnu|espn|fs1|fs2|cbssn|accn|secn)(uhd|fhd|hd|sd)\\b",
-            with: "$1", options: .regularExpression)
+        networks(normalized: normalized(value))
+    }
+
+    private static func networks(normalized value: String) -> Set<String> {
+        var words = value.split(separator: " ").map(String.init)
+        // "ESPN2HD" is ESPN2, and "ESPNUHD" is ESPNU rather than ESPN in UHD.
+        for index in words.indices {
+            for suffix in qualitySuffixes where words[index].hasSuffix(suffix) {
+                let base = String(words[index].dropLast(suffix.count))
+                if suffixedNetworks.contains(base) { words[index] = base; break }
+            }
+        }
+        guard words.contains(where: networkWords.contains) else { return [] }
+        let text = words.joined(separator: " ")
         guard !contains(text, phrase: "news"), !contains(text, phrase: "business") else { return [] }
         let aliases: [(String, [String])] = [
             // Only the full name: providers prefix channels "USA:" by country.
@@ -370,11 +405,10 @@ enum CollegeChannelMatcher {
     // The first occurrence of `phrase` that names the school itself rather than
     // part of a longer school name. Later occurrences still count, so "Washington"
     // is found in "Washington State at Washington".
-    /// The qualifiers with their separators already attached, because the
-    /// alternative is building fifty-six short strings every time a school
-    /// name is found in a title.
-    private static let trailingQualifierPrefixes = trailingQualifiers.map { $0 + " " }
-    private static let leadingQualifierSuffixes = leadingQualifiers.map { " " + $0 }
+    /// A leading qualifier keeps the separator in front of it, so "etexas"
+    /// is not "e texas".
+    private static let trailingQualifierBytes = trailingQualifiers.map { Array($0.utf8) }
+    private static let leadingQualifierBytes = leadingQualifiers.map { Array((" " + $0).utf8) }
 
     private static func schoolRange(_ padded: String, phrase: String) -> Range<String.Index>? {
         schoolRange(padded, needle: " " + phrase + " ")
@@ -387,18 +421,32 @@ enum CollegeChannelMatcher {
     /// Copying it made two new strings of most of the title, every time, to
     /// answer whether the word before or after disqualifies the match.
     private static func schoolRange(_ padded: String, needle: String) -> Range<String.Index>? {
-        var searchStart = padded.startIndex
-        while let range = padded.range(of: needle, range: searchStart..<padded.endIndex) {
-            let following = padded[range.upperBound...]
-            let preceding = padded[..<range.lowerBound]
-            if !trailingQualifiers.contains(where: { following.elementsEqual($0) })
-                && !trailingQualifierPrefixes.contains(where: { following.hasPrefix($0) })
-                && !leadingQualifierSuffixes.contains(where: { preceding.hasSuffix($0) }) {
-                return range
+        guard let offset = schoolOffset(padded, needle: needle) else { return nil }
+        let lower = padded.utf8.index(padded.startIndex, offsetBy: offset)
+        return lower..<padded.utf8.index(lower, offsetBy: needle.utf8.count)
+    }
+
+    /// Normalized text, so a school is its bytes. The needle starts with a
+    /// space, which is a whole character wherever it is found.
+    private static func schoolOffset(_ padded: String, needle: String) -> Int? {
+        var padded = padded, needle = needle
+        return padded.withUTF8 { text in
+            needle.withUTF8 { wanted in
+                var start = 0
+                while let found = SportsText.offset(of: wanted, in: text, from: start) {
+                    let end = found + wanted.count, left = text.count - end
+                    let follows = trailingQualifierBytes.contains { word in
+                        (left == word.count || (left > word.count && text[end + word.count] == 0x20))
+                            && SportsText.matches(word, in: text, at: end)
+                    }
+                    if !follows, !leadingQualifierBytes.contains(where: { word in
+                        found >= word.count && SportsText.matches(word, in: text, at: found - word.count)
+                    }) { return found }
+                    start = found + 1
+                }
+                return nil
             }
-            searchStart = padded.index(after: range.lowerBound)
         }
-        return nil
     }
 
     // One side of a matchup, for guide text that names a school we can identify

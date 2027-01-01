@@ -62,9 +62,7 @@ enum ProfessionalChannelMatcher {
     }
 
     static func normalize(_ text: String) -> String {
-        text.folding(options: [.diacriticInsensitive, .widthInsensitive], locale: Locale(identifier: "en_US_POSIX"))
-            .lowercased().components(separatedBy: CharacterSet.alphanumerics.inverted)
-            .filter { !$0.isEmpty }.joined(separator: " ")
+        SportsText.normalize(text)
     }
 
     static func prepare(_ listings: [Listing]) -> [PreparedListing] {
@@ -87,8 +85,8 @@ enum ProfessionalChannelMatcher {
 
     static func prepare(channel: String, listings: [PreparedListing]) -> PreparedChannel {
         let padded = pad(normalize(channel))
-        let eligible = !blockedPhrases.contains(where: padded.contains)
-            && !whipAroundPhrases.contains(where: padded.contains)
+        let eligible = !blockedPhrases.contains { SportsText.contains(padded, $0) }
+            && !whipAroundPhrases.contains { SportsText.contains(padded, $0) }
         return PreparedChannel(padded: padded, eligible: eligible, listings: listings)
     }
 
@@ -111,13 +109,17 @@ enum ProfessionalChannelMatcher {
               game: prepare(game), now: now)
     }
 
+    private static let genericTitles: Set<String> = ["", "live", "tba", "to be announced", "no information", "no guide information",
+        "no program information", "baseball", "mlb baseball", "basketball", "nba basketball",
+        "football", "nfl football", "hockey", "nhl hockey"]
+
     /// Both sides are padded already, so a word match is a plain substring
     /// search with nothing allocated.
     static func score(channel: PreparedChannel, game: PreparedGame, now: Date) -> Int? {
         let away = game.away
         let home = game.home
         func matchup(_ padded: String) -> Bool {
-            away.contains(where: padded.contains) && home.contains(where: padded.contains)
+            away.contains { SportsText.contains(padded, $0) } && home.contains { SportsText.contains(padded, $0) }
         }
         // Decided when the channel was prepared, not here.
         guard channel.eligible, !away.isEmpty, !home.isEmpty else { return nil }
@@ -129,15 +131,12 @@ enum ProfessionalChannelMatcher {
         let listingConfirms = current.contains { listing in
             listing.start <= game.start.addingTimeInterval(1800)
                 && listing.end > game.start
-                && !Self.blockedPhrases.contains(where: listing.text.contains)
+                && !Self.blockedPhrases.contains { SportsText.contains(listing.text, $0) }
                 && matchup(listing.text)
         }
         // A named event feed is usable without guide data, but never overrides
         // a current listing identifying different coverage.
-        let generic: Set<String> = ["", "live", "tba", "to be announced", "no information", "no guide information",
-            "no program information", "baseball", "mlb baseball", "basketball", "nba basketball",
-            "football", "nfl football", "hockey", "nhl hockey"]
-        let guideSilent = current.allSatisfy { generic.contains($0.title) && $0.detail.isEmpty }
+        let guideSilent = current.allSatisfy { $0.detail.isEmpty && genericTitles.contains($0.title) }
 
         // A channel named for this matchup exists to carry this one game, so it
         // outranks a national channel whose guide merely schedules it: the

@@ -158,12 +158,12 @@ final class CloudSettingsSync: ObservableObject {
         return Snapshot(
             updatedAt: updatedAt,
             values: values,
-            providerPasswords: Dictionary(uniqueKeysWithValues: providerIDs.compactMap { id in
+            providerPasswords: Dictionary(providerIDs.compactMap { id in
                 KeychainStore.password(profileID: id).map { (id.uuidString, $0) }
-            }),
-            mediaTokens: Dictionary(uniqueKeysWithValues: mediaIDs.compactMap { id in
+            }, uniquingKeysWith: { first, _ in first }),
+            mediaTokens: Dictionary(mediaIDs.compactMap { id in
                 MediaKeychainStore.token(profileID: id).map { (id.uuidString, $0) }
-            })
+            }, uniquingKeysWith: { first, _ in first })
         )
     }
 

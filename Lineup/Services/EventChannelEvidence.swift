@@ -37,12 +37,12 @@ enum EventChannelEvidence {
         ("bundesliga", ["soccer"]), ("serie a", ["soccer"]), ("mls", ["soccer"]), ("nwsl", ["soccer"]),
         ("f1", ["f1"]), ("formula 1", ["f1"]), ("formula one", ["f1"]), ("nascar", ["nascar"]),
         ("ufc", ["ufc"]), ("mma", ["ufc"]), ("atp", ["atp"]), ("wta", ["wta"])
-    ]
+    ].map { (ProfessionalChannelMatcher.pad($0.0), $0.1) }
     private static let sportLabels: [(String, Set<String>)] = [
         ("basketball", ["nba", "wnba", "ncaab"]), ("baseball", ["mlb"]), ("hockey", ["nhl"]),
         ("football", ["nfl", "ncaaf", "soccer"]), ("tennis", ["atp", "wta"]),
         ("softball", ["softball"]), ("volleyball", ["volleyball"]), ("lacrosse", ["lacrosse"])
-    ]
+    ].map { (ProfessionalChannelMatcher.pad($0.0), $0.1) }
     private static let placeholders: Set<String> = ["", "live", "tba", "to be announced", "no information",
         "no guide information", "no program information", "live sports", "sports"]
     private static let genericTitles: [String: Set<String>] = [
@@ -70,18 +70,24 @@ enum EventChannelEvidence {
     static func allowsProgram(title: String, detail: String, league: String, date: Date) -> Bool {
         let normalized = ProfessionalChannelMatcher.normalize(title)
         let padded = ProfessionalChannelMatcher.pad(normalized)
-        guard !nonGame.contains(where: padded.contains), !historical(normalized, date: date) else { return false }
+        guard !nonGame.contains(where: { SportsText.contains(padded, $0) }), !historical(normalized, date: date) else { return false }
         if isGenericTitle(title, league: league) {
             let description = ProfessionalChannelMatcher.pad(ProfessionalChannelMatcher.normalize(detail))
-            if nonGame.contains(where: description.contains) { return false }
+            if nonGame.contains(where: { SportsText.contains(description, $0) }) { return false }
         }
         return true
     }
 
     static func hasOtherTeam(in padded: String, participants: Set<String>, teams: [Team]) -> Bool {
         teams.contains { team in
-            team.aliases.isDisjoint(with: participants) && team.aliases.contains(where: padded.contains)
+            team.aliases.contains { SportsText.contains(padded, $0) } && team.aliases.isDisjoint(with: participants)
         }
+    }
+
+    /// The teams a text names, whichever game is asking: the slow half of
+    /// `hasOtherTeam`, and the same for every game in a league.
+    static func teamsNamed(in padded: String, teams: [Team]) -> [Team] {
+        teams.filter { team in team.aliases.contains { SportsText.contains(padded, $0) } }
     }
 
     static func namesMatchup(_ name: String) -> Bool {
@@ -132,22 +138,32 @@ enum EventChannelEvidence {
         let name = ProfessionalChannelMatcher.normalize(channel)
         let padded = ProfessionalChannelMatcher.pad(name)
         let group = ProfessionalChannelMatcher.pad(ProfessionalChannelMatcher.normalize(category))
-        guard !historical(name, date: date), !nonGame.contains(where: padded.contains),
-              !unrelatedChannels.contains(where: padded.contains),
-              !unrelatedCategories.contains(where: group.contains),
+        guard !historical(name, date: date), !nonGame.contains(where: { SportsText.contains(padded, $0) }),
+              !unrelatedChannels.contains(where: { SportsText.contains(padded, $0) }),
+              !unrelatedCategories.contains(where: { SportsText.contains(group, $0) }),
               !hasOtherTeam(in: padded, participants: participants, teams: teams) else { return false }
         // Check the most specific league labels first: "NBA basketball" must
         // not admit another basketball league merely because the sport agrees.
         for text in [padded, group] {
-            let explicit = leagueLabels.filter { text.contains(ProfessionalChannelMatcher.pad($0.0)) }
-            let found = explicit.isEmpty ? sportLabels.filter { text.contains(ProfessionalChannelMatcher.pad($0.0)) } : explicit
+            let explicit = leagueLabels.filter { SportsText.contains(text, $0.0) }
+            let found = explicit.isEmpty ? sportLabels.filter { SportsText.contains(text, $0.0) } : explicit
             if !found.isEmpty && !found.contains(where: { $0.1.contains(league) }) { return false }
         }
         return true
     }
 
+    /// The years a name or title gives. Without one, the date it is read for
+    /// makes no difference to it.
+    static func years(in normalized: String) -> [Int] {
+        guard normalized.utf8.contains(where: { (0x30...0x39).contains($0) }) else { return [] }
+        return normalized.split(separator: " ").compactMap { Int($0) }.filter { (1968...2100).contains($0) }
+    }
+
     private static func historical(_ normalized: String, date: Date) -> Bool {
+        // Few names hold a year, and a calendar costs more than reading one.
+        let years = years(in: normalized)
+        guard !years.isEmpty else { return false }
         let year = Calendar(identifier: .gregorian).component(.year, from: date)
-        return normalized.split(separator: " ").compactMap { Int($0) }.contains { (1968...2100).contains($0) && $0 != year }
+        return years.contains { $0 != year }
     }
 }

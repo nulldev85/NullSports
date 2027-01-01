@@ -355,7 +355,7 @@ final class ContentPreferencesStore {
         case .defaultOrder:
             let manual = customOrder(for: kind)
             guard !manual.isEmpty else { return categories }
-            let rank = Dictionary(uniqueKeysWithValues: manual.enumerated().map { ($0.element, $0.offset) })
+            let rank = Dictionary(manual.enumerated().map { ($0.element, $0.offset) }, uniquingKeysWith: { first, _ in first })
             return categories.enumerated().sorted { lhs, rhs in
                 let r0 = rank[lhs.element.id] ?? (manual.count + lhs.offset)
                 let r1 = rank[rhs.element.id] ?? (manual.count + rhs.offset)

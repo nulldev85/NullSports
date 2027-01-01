@@ -250,6 +250,49 @@ final class GuideReadingTests: XCTestCase {
         XCTAssertEqual(titles, ["Café", "Café & Bar"])
     }
 
+    func testAGuideReadInPiecesIsTheSameGuide() async throws {
+        var xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<tv>\n<channel id=\"ch0\"><display-name>A</display-name></channel>\n"
+        for index in 0..<400 {
+            let offset = TimeInterval((index % 40) - 8) * 1800
+            xml += programme("ch\(index % 7)", at: offset, title: index % 9 == 0 ? "<![CDATA[Law & Order]]>" : "Show \(index) &amp; Café",
+                             desc: index % 11 == 0 ? "Law & Order <!-- <programme --> here" : "Episode \(index)")
+        }
+        let whole = Data((xml + "</tv>\n").utf8), cutShort = Data(xml.utf8.dropLast(20))
+        for data in [whole, cutShort, try gzip(whole)] {
+            let expected = try XMLTVParser.programs(fromGuide: data, now: now)
+            XCTAssertFalse(expected.isEmpty)
+            // Pieces smaller than a listing, a few listings long, and one.
+            for size in [40, 900, 5000, 1 << 22] {
+                let shared = try await XMLTVParser.programs(sharing: data, now: now, pieceSize: size)
+                XCTAssertEqual(shared, expected, "pieces of \(size)")
+            }
+        }
+        do {
+            _ = try await XMLTVParser.programs(sharing: Data("<html>Sign in</html>".utf8), now: now, pieceSize: 4)
+            XCTFail("A sign-in page is not a guide")
+        } catch {}
+    }
+
+    func testAListReadInPiecesIsTheSameList() async throws {
+        struct Entry: Codable, Equatable, Sendable { let id: Int; let name: String; let groups: [Int]? }
+        let entries = (0..<300).map {
+            Entry(id: $0, name: $0 % 5 == 0 ? "a \"quoted\" ], [ { \\ name, \($0)" : "ESPN é \($0)", groups: $0 % 3 == 0 ? [1, $0] : nil)
+        }
+        let data = try JSONEncoder().encode(entries)
+        for size in [1, 70, 2000, 1 << 20] {
+            let read: [Entry] = try await SharedJSONList.decode(data, pieceSize: size)
+            XCTAssertEqual(read, entries, "pieces of \(size)")
+        }
+        XCTAssertGreaterThan(SharedJSONList.pieces(of: data, size: 2000)?.count ?? 0, 3)
+        // Whatever one decoder makes of a broken list, pieces make the same.
+        for broken in ["", "{}", "[{\"id\":1,\"name\":\"a\"},]", "[{\"id\":1,\"name\":\"a\"}", "[{\"id\":1,\"name\":\"a\"},,{\"id\":2,\"name\":\"b\"}]",
+                       "[{\"id\":1,\"name\":\"a\"},{\"id\":\"x\",\"name\":\"b\"}]"] {
+            let whole = try? JSONDecoder().decode([Entry].self, from: Data(broken.utf8))
+            let read: [Entry]? = try? await SharedJSONList.decode(Data(broken.utf8), pieceSize: 1)
+            XCTAssertEqual(read, whole, broken)
+        }
+    }
+
     func testWhatIsNotAGuideStillFails() {
         XCTAssertThrowsError(try XMLTVParser.programs(fromGuide: Data(), now: now))
         XCTAssertThrowsError(try XMLTVParser.programs(fromGuide: Data("<!doctype html><html><body>Sign in</body></html>".utf8), now: now))

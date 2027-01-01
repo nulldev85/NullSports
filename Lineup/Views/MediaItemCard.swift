@@ -268,6 +268,7 @@ struct TVRatedPoster<Content: View>: View {
             return
         }
         if let held = candidates.lazy.compactMap({ LineupArt.ready($0, pixels: pixels) }).first {
+            LineupArt.drawn(candidates.first { LineupArt.ready($0, pixels: pixels) != nil }, pixels: pixels)
             if ordinaryImage !== held { ordinaryImage = held }
             hasSettled = true
             return
@@ -298,6 +299,7 @@ struct TVRatedPoster<Content: View>: View {
             return
         }
         if let held = LineupArt.ready(ratedURL, pixels: pixels) {
+            LineupArt.drawn(ratedURL, pixels: pixels)
             if ratedImage !== held { ratedImage = held }
             return
         }

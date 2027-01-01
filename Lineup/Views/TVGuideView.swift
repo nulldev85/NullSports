@@ -76,6 +76,7 @@ struct GuideView: View {
     /// provider, so Set Up with iPhone brings the phone's own across.
     @AppStorage(MobileGuideCategoryVisibility.storageKey) private var hiddenCategoriesRaw = "{}"
     @State private var hiddenMemo = TVGuideHiddenCategories()
+    @State private var countMemo = TVGuideChannelCounts()
     @State private var searchActive = false
     @State private var query = ""
     /// What is full screen, with the preview's player when it carries on;
@@ -643,20 +644,12 @@ struct GuideView: View {
         if previous != channelRequest.query { returnGridFocus = nil }
     }
 
-    private var categoryCounts: [String: Int] {
-        var counts: [String: Int] = [:]
-        for stream in library.streams {
-            if let cat = stream.categoryID { counts[cat, default: 0] += 1 }
-        }
-        return counts
-    }
+    private var categoryCounts: [String: Int] { countMemo.counts(in: library) }
 
     private var categoryList: some View {
         let hidden = hiddenCategoryIDs
         let counts = categoryCounts
-        let visibleChannelCount = library.streams.reduce(into: 0) { total, stream in
-            if !hidden.contains(stream.categoryID ?? "") { total += 1 }
-        }
+        let visibleChannelCount = library.streams.count - hidden.reduce(0) { $0 + (counts[$1] ?? 0) }
         return TVGuideCategoryList(
             categories: library.categories.filter { !hidden.contains($0.id) },
             hiddenCategories: library.categories.filter { hidden.contains($0.id) },
@@ -1064,6 +1057,28 @@ private final class TVGuideHiddenCategories {
             self.raw = raw
             self.provider = provider
             held = MobileGuideCategoryVisibility(raw).hiddenIDs(provider: provider)
+        }
+        return held
+    }
+}
+
+/// How many channels each category holds, counted once for each channel list:
+/// the page that shows them redraws far more often than the list changes.
+@MainActor
+private final class TVGuideChannelCounts {
+    private var library: ObjectIdentifier?
+    private var revision = 0
+    private var held: [String: Int] = [:]
+
+    func counts(in library: SportsLibrary) -> [String: Int] {
+        let id = ObjectIdentifier(library), revision = library.streamsRevision
+        if id != self.library || revision != self.revision {
+            self.library = id
+            self.revision = revision
+            held = [:]
+            for stream in library.streams {
+                if let category = stream.categoryID { held[category, default: 0] += 1 }
+            }
         }
         return held
     }
