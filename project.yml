@@ -282,6 +282,7 @@ targets:
       - Lineup/Views/SeerrViews.swift
       - Lineup/Views/SiloViews.swift
       - Lineup/Views/SportsTeamsSettingsView.swift
+      - Lineup/Views/TabWarmup.swift
       - iPhone
     dependencies:
       - target: LineupAetherPlaybackiOS

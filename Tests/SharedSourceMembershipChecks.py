@@ -70,6 +70,10 @@ SHARED = (
     "Lineup/Services/TrackMemory.swift",
     "Lineup/Services/OpenSubtitles.swift",
     "Lineup/Services/SeekPreview.swift",
+    # Every tab's pictures, made before it is opened.
+    "Lineup/Services/ArtworkWarming.swift",
+    "Lineup/Services/PackedPreference.swift",
+    "Lineup/Views/TabWarmup.swift",
 )
 
 
