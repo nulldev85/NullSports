@@ -130,3 +130,35 @@ channels, 104 games), old code against new, with identical channels chosen:
 These compare the two versions and are not device timings; Apple's Foundation is
 faster than Linux's, so the gain on a device will differ. Launch Timing has the
 real numbers.
+
+## The guide on disk and in the parser
+
+The saved guide was JSON, and reading it back was most of a launch's wait for
+listings. `GuideArchive` keeps the same listings as lengths and bytes in
+`lineup-<profile>-guide.bin`. An earlier version's `-guide.json` is still read,
+and is removed once the new file has been written. Anything that is not a whole
+archive is refused, and the guide is downloaded as if none were saved.
+
+The saved channel list held the sports index as full copies of every channel in
+it. The index is now places in the channel list. The older form is still read.
+
+A downloaded listing in plain UTF-8 is read straight from its bytes. One with
+CDATA, a comment, markup inside its title, an HTML entity or broken encoding
+goes to the XML parser as before, and listings stay in the provider's order.
+A listing whose markup is broken no longer costs the sound ones beside it.
+
+Reading leagues out of the channels' listings, and finding each game's Channels
+list, are shared between up to four cores (`ConcurrentWork`). Each answer
+depends on its own channel or game and is put back in order, so the result does
+not depend on how the work was split.
+
+Launch Timing names the index's halves "channel names" and "channel listings";
+they were one figure, "channel filter".
+
+Measured on Linux with made-up data, old code against new, same results:
+
+- reading a 20 MB guide: 2.28 s to 0.34 s
+- restoring that guide from disk: 0.51 s to 0.03 s
+- index for 26,600 channels: 3.62 s to 1.89 s
+- first matching pass, 104 games: 5.02 s to 3.74 s
+- a later pass that keeps its matches: 3.27 s to 2.04 s

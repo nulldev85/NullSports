@@ -306,7 +306,8 @@ struct XtreamClient {
             validators.record(entry, for: url)
             return .unchanged(bytes: data.count)
         }
-        let programs = try await Task.detached(priority: .utility) {
+        // Sports can name no channel until this is read.
+        let programs = try await Task.detached(priority: .userInitiated) {
             try XMLTVParser.programs(fromGuide: data)
         }.value
         // Only for a guide that read: the validators stand for what is held.

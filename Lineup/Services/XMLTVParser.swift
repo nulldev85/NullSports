@@ -49,9 +49,26 @@ final class XMLTVParser: NSObject, XMLParserDelegate {
         hasTVRoot = false
         hasSeenRoot = false
         programs = [:]
-        isValid = run(data) && hasTVRoot
+        run.removeAll()
+        isValid = parses(data) && hasTVRoot
         commit()
         return normalizedPrograms
+    }
+
+    /// A listing the guide reader read for itself.
+    func keep(_ program: CurrentProgram) {
+        if program.channelID != runChannel { closeRun(); runChannel = program.channelID }
+        run.append(program)
+    }
+
+    /// Guides list a channel at a time, so listings join their channel a run
+    /// at a time rather than looking it up for each.
+    private var run: [CurrentProgram] = []
+    private var runChannel = ""
+    private func closeRun() {
+        guard !run.isEmpty else { return }
+        programs[runChannel, default: []].append(contentsOf: run)
+        run.removeAll(keepingCapacity: true)
     }
 
     /// One batch of a guide read piece by piece (`programs(fromGuide:)`). Its
@@ -59,14 +76,17 @@ final class XMLTVParser: NSObject, XMLParserDelegate {
     func read(_ document: Data) -> Bool {
         hasTVRoot = false
         hasSeenRoot = false
-        let whole = run(document) && hasTVRoot
+        let whole = parses(document) && hasTVRoot
         if whole { commit() } else { pending.removeAll(keepingCapacity: true) }
         return whole
     }
 
-    var normalizedPrograms: [String: [CurrentProgram]] { programs.mapValues { $0.normalizedEPG() } }
+    var normalizedPrograms: [String: [CurrentProgram]] {
+        closeRun()
+        return programs.mapValues { $0.normalizedEPG() }
+    }
 
-    private func run(_ data: Data) -> Bool {
+    private func parses(_ data: Data) -> Bool {
         pending.removeAll(keepingCapacity: true)
         let parser = XMLParser(data: data)
         parser.delegate = self
@@ -74,6 +94,7 @@ final class XMLTVParser: NSObject, XMLParserDelegate {
     }
 
     private func commit() {
+        closeRun()
         for program in pending { programs[program.channelID, default: []].append(program) }
         pending.removeAll(keepingCapacity: true)
     }
@@ -122,7 +143,11 @@ final class XMLTVParser: NSObject, XMLParserDelegate {
     /// that would change which programmes a guide contains, which is a
     /// different decision from making it fast.
     static func timestamp(_ value: String) -> Date? {
-        let bytes = Array(value.utf8)
+        var value = value
+        return value.withUTF8 { timestamp($0) }
+    }
+
+    static func timestamp(_ bytes: UnsafeBufferPointer<UInt8>) -> Date? {
         var index = 0
 
         func digits(_ count: Int) -> Int? {
@@ -266,8 +291,12 @@ enum XMLTVChunks {
     }
 }
 
-/// Finds each `<programme>` in a guide as its bytes arrive, keeps the ones
-/// inside the window, and parses those in batches.
+/// Finds each `<programme>` in a guide as its bytes arrive and keeps the ones
+/// inside the window.
+///
+/// A plain listing, which nearly all are, is read straight off its bytes
+/// (`XMLTVListing`). One with anything out of the ordinary in it goes to the
+/// XML parser, in batches, and both give the same listing.
 final class XMLTVGuideReader {
     private static let programmeOpen = Array("<programme".utf8)
     private static let programmeClose = Array("</programme".utf8)
@@ -286,6 +315,9 @@ final class XMLTVGuideReader {
     private var encoding = "UTF-8"
     private var batch: [[UInt8]] = []
     private var batchSize = 0
+    /// The last listing's channel: the next is nearly always the same one.
+    private var lastChannelBytes: [UInt8] = []
+    private var lastChannel = ""
     /// Listings that could not be read even on their own.
     private(set) var skipped = 0
 
@@ -397,29 +429,14 @@ final class XMLTVGuideReader {
         let value = rest.dropFirst().prefix { $0 != quote }
         guard !value.isEmpty, value.allSatisfy({ $0.isLetter || $0.isNumber || "-_.:".contains($0) }) else { return }
         encoding = String(value)
+        isUTF8 = ["utf-8", "utf8"].contains(encoding.lowercased())
     }
 
-    private var isUTF8: Bool {
-        let name = encoding.lowercased()
-        return name == "utf-8" || name == "utf8"
-    }
+    private var isUTF8 = true
 
     /// The `>` that ends a start tag, outside any quoted attribute value.
     private func endOfTag(from start: Int) -> Int? {
-        var quote: UInt8 = 0
-        var position = start
-        while position < buffer.count {
-            let byte = buffer[position]
-            if quote != 0 {
-                if byte == quote { quote = 0 }
-            } else if byte == UInt8(ascii: "\"") || byte == UInt8(ascii: "'") {
-                quote = byte
-            } else if byte == UInt8(ascii: ">") {
-                return position
-            }
-            position += 1
-        }
-        return nil
+        buffer.withUnsafeBufferPointer { XMLTVListing.endOfTag(in: $0, from: start) }
     }
 
     private func find(_ needle: [UInt8], from start: Int) -> Int? {
@@ -440,60 +457,40 @@ final class XMLTVGuideReader {
         }
     }
 
-    private static func endsName(_ byte: UInt8) -> Bool {
-        byte == UInt8(ascii: " ") || byte == UInt8(ascii: "\t") || byte == UInt8(ascii: "\n")
-            || byte == UInt8(ascii: "\r") || byte == UInt8(ascii: ">") || byte == UInt8(ascii: "/")
-    }
+    private static func endsName(_ byte: UInt8) -> Bool { XMLTVListing.endsName(byte) }
 
     // MARK: Keeping and reading listings
 
-    /// A listing is kept for parsing only when it falls inside the window,
-    /// by the same rule the parser applies, read straight off its start tag.
+    /// A listing is read only when it falls inside the window, by the same
+    /// rule the parser applies, straight off its start tag.
     private func take(start: Int, tagEnd: Int, end: Int) {
-        let attributes = Self.attributes(buffer[(start + Self.programmeOpen.count)..<tagEnd])
-        guard let channel = attributes["channel"], !channel.isEmpty,
-              let from = attributes["start"].flatMap(XMLTVParser.timestamp),
-              let to = attributes["stop"].flatMap(XMLTVParser.timestamp),
-              to > startOfWindow, from < endOfWindow else { return }
-        batch.append(Array(buffer[start..<end]))
-        batchSize += end - start
-        if batch.count >= Self.batchListings || batchSize >= Self.batchBytes { flush() }
-    }
-
-    /// `channel`, `start` and `stop`, as written. Timestamps never carry
-    /// entities; the channel is only checked for being there.
-    private static func attributes(_ tag: ArraySlice<UInt8>) -> [String: String] {
-        var found: [String: String] = [:]
-        var position = tag.startIndex
-        func skipSpace() { while position < tag.endIndex, endsName(tag[position]), tag[position] != UInt8(ascii: ">") { position += 1 } }
-        while position < tag.endIndex {
-            skipSpace()
-            let nameStart = position
-            while position < tag.endIndex, tag[position] != UInt8(ascii: "="), !endsName(tag[position]) { position += 1 }
-            let name = String(decoding: tag[nameStart..<position], as: UTF8.self)
-            skipSpace()
-            guard position < tag.endIndex, tag[position] == UInt8(ascii: "=") else {
-                if position == nameStart { position += 1 }
-                continue
+        let read: XMLTVListing.Reading = buffer.withUnsafeBufferPointer { bytes in
+            guard let tag = XMLTVListing.tag(in: bytes, from: start + Self.programmeOpen.count, to: tagEnd),
+                  let from = XMLTVParser.timestamp(UnsafeBufferPointer(rebasing: bytes[tag.start])),
+                  let to = XMLTVParser.timestamp(UnsafeBufferPointer(rebasing: bytes[tag.stop])),
+                  to > startOfWindow, from < endOfWindow else { return .outside }
+            guard isUTF8 else { return .unusual }
+            let name = UnsafeBufferPointer(rebasing: bytes[tag.channel])
+            if !lastChannelBytes.elementsEqual(name) {
+                guard let channel = XMLTVListing.text(name, isAttribute: true) else { return .unusual }
+                lastChannelBytes = Array(name)
+                lastChannel = channel
             }
-            position += 1
-            skipSpace()
-            guard position < tag.endIndex else { break }
-            let quote = tag[position]
-            guard quote == UInt8(ascii: "\"") || quote == UInt8(ascii: "'") else {
-                // An unquoted value: step over it.
-                while position < tag.endIndex, !endsName(tag[position]) { position += 1 }
-                continue
-            }
-            position += 1
-            let valueStart = position
-            while position < tag.endIndex, tag[position] != quote { position += 1 }
-            if name == "channel" || name == "start" || name == "stop" {
-                found[name] = String(decoding: tag[valueStart..<position], as: UTF8.self)
-            }
-            position += 1
+            guard !lastChannel.isEmpty else { return .outside }
+            return XMLTVListing.body(of: bytes, tagEnd: tagEnd, end: end,
+                                     channel: lastChannel, start: from, stop: to)
         }
-        return found
+        switch read {
+        case .outside: return
+        case .listing(let program):
+            // Kept in the guide's order, whichever way each was read.
+            if !batch.isEmpty { flush() }
+            collector.keep(program)
+        case .unusual:
+            batch.append(Array(buffer[start..<end]))
+            batchSize += end - start
+            if batch.count >= Self.batchListings || batchSize >= Self.batchBytes { flush() }
+        }
     }
 
     private func flush() {
@@ -516,6 +513,227 @@ final class XMLTVGuideReader {
         for listing in listings { data.append(contentsOf: listing) }
         data.append(contentsOf: Array("</tv>".utf8))
         return data
+    }
+}
+
+/// One `<programme>`, read from its bytes.
+///
+/// It reads what `XMLParser` would: the last title and description, trimmed,
+/// with XML's own entities resolved. Anything else -- CDATA, a comment, markup
+/// inside a title, an HTML entity, a control character, broken UTF-8 -- is
+/// `unusual`, and left to the parser and its repairs.
+enum XMLTVListing {
+    enum Reading {
+        case listing(CurrentProgram)
+        /// Not a listing to keep: outside the window, or without a channel or times.
+        case outside
+        case unusual
+    }
+
+    private static let title = Array("title".utf8), desc = Array("desc".utf8), new = Array("new".utf8)
+    private static let programme = Array("programme".utf8)
+    private static let channelName = Array("channel".utf8), startName = Array("start".utf8), stopName = Array("stop".utf8)
+
+    static func endsName(_ byte: UInt8) -> Bool {
+        byte == 0x20 || byte == 0x3E || byte == 0x2F || byte == 0x0A || byte == 0x0D || byte == 0x09
+    }
+
+    static func endOfTag(in bytes: UnsafeBufferPointer<UInt8>, from start: Int) -> Int? {
+        var quote: UInt8 = 0
+        var position = start
+        while position < bytes.count {
+            let byte = bytes[position]
+            if quote != 0 {
+                if byte == quote { quote = 0 }
+            } else if byte == 0x22 || byte == 0x27 {
+                quote = byte
+            } else if byte == 0x3E {
+                return position
+            }
+            position += 1
+        }
+        return nil
+    }
+
+    /// Where `channel`, `start` and `stop` are written in a start tag.
+    static func tag(in bytes: UnsafeBufferPointer<UInt8>, from first: Int, to end: Int)
+        -> (channel: Range<Int>, start: Range<Int>, stop: Range<Int>)? {
+        var channel: Range<Int>?, start: Range<Int>?, stop: Range<Int>?
+        var position = first
+        func skipSpace() { while position < end, endsName(bytes[position]) { position += 1 } }
+        while position < end {
+            skipSpace()
+            let nameStart = position
+            while position < end, bytes[position] != 0x3D, !endsName(bytes[position]) { position += 1 }
+            let name = nameStart..<position
+            skipSpace()
+            guard position < end, bytes[position] == 0x3D else {
+                if position == nameStart { position += 1 }
+                continue
+            }
+            position += 1
+            skipSpace()
+            guard position < end else { break }
+            let quote = bytes[position]
+            guard quote == 0x22 || quote == 0x27 else {
+                // An unquoted value: step over it.
+                while position < end, !endsName(bytes[position]) { position += 1 }
+                continue
+            }
+            position += 1
+            let valueStart = position
+            while position < end, bytes[position] != quote { position += 1 }
+            let value = valueStart..<position
+            if equal(bytes, name, channelName) { channel = value }
+            else if equal(bytes, name, startName) { start = value }
+            else if equal(bytes, name, stopName) { stop = value }
+            position += 1
+        }
+        guard let channel, let start, let stop, !channel.isEmpty else { return nil }
+        return (channel, start, stop)
+    }
+
+    static func body(of bytes: UnsafeBufferPointer<UInt8>, tagEnd: Int, end: Int,
+                     channel: String, start: Date, stop: Date) -> Reading {
+        var name = "", detail = "", isNew = false
+        func done() -> Reading {
+            .listing(CurrentProgram(channelID: channel, title: name, detail: detail, start: start, end: stop, isNew: isNew))
+        }
+        if bytes[tagEnd - 1] == 0x2F { return done() }
+        guard let base = bytes.baseAddress else { return .unusual }
+        func next(_ from: Int) -> Int? {
+            guard from < end, let hit = memchr(base + from, 0x3C, end - from) else { return nil }
+            return UnsafeRawPointer(base).distance(to: UnsafeRawPointer(hit))
+        }
+        var position = tagEnd + 1
+        while let open = next(position), open + 1 < end {
+            let isClosing = bytes[open + 1] == 0x2F
+            let nameStart = isClosing ? open + 2 : open + 1
+            var nameEnd = nameStart
+            while nameEnd < end, !endsName(bytes[nameEnd]) { nameEnd += 1 }
+            let element = nameStart..<nameEnd
+            guard !element.isEmpty, bytes[nameStart] != 0x21, bytes[nameStart] != 0x3F,
+                  let close = endOfTag(in: bytes, from: nameEnd), close < end else { return .unusual }
+            let isTitle = equal(bytes, element, title), isDetail = equal(bytes, element, desc)
+            let marksNew = equal(bytes, element, new)
+            if isClosing {
+                if equal(bytes, element, programme) { return done() }
+                // The ends of these three are taken with their beginnings.
+                guard !isTitle, !isDetail, !marksNew else { return .unusual }
+                position = close + 1
+                continue
+            }
+            if equal(bytes, element, programme) { return .unusual }
+            guard isTitle || isDetail || marksNew else { position = close + 1; continue }
+            var written = ""
+            position = close + 1
+            if bytes[close - 1] != 0x2F {
+                guard let finish = next(close + 1), finish + 2 + element.count < end, bytes[finish + 1] == 0x2F,
+                      equal(bytes, (finish + 2)..<(finish + 2 + element.count), title) && isTitle
+                        || equal(bytes, (finish + 2)..<(finish + 2 + element.count), desc) && isDetail
+                        || equal(bytes, (finish + 2)..<(finish + 2 + element.count), new) && marksNew,
+                      let after = endOfTag(in: bytes, from: finish + 2 + element.count), after < end,
+                      endsName(bytes[finish + 2 + element.count]),
+                      let read = text(UnsafeBufferPointer(rebasing: bytes[(close + 1)..<finish]), isAttribute: false)
+                else { return .unusual }
+                written = read
+                position = after + 1
+            }
+            if isTitle { name = written } else if isDetail { detail = written } else { isNew = true }
+        }
+        return .unusual
+    }
+
+    /// Text as XML reads it: line ends made one kind and entities resolved,
+    /// and an element's text trimmed. Nil when it needs the parser.
+    static func text(_ bytes: UnsafeBufferPointer<UInt8>, isAttribute: Bool) -> String? {
+        var isPlain = true, isASCII = true
+        for byte in bytes {
+            if byte >= 0x80 { isASCII = false }
+            else if byte == 0x26 || byte == 0x0D { isPlain = false }
+            else if byte < 0x20 {
+                // A tab or line end in an attribute reads as a space.
+                guard !isAttribute, byte == 0x09 || byte == 0x0A else { return nil }
+            }
+        }
+        if isPlain { return string(bytes, isASCII: isASCII, trimmed: !isAttribute) }
+        var output: [UInt8] = []
+        output.reserveCapacity(bytes.count)
+        var position = 0
+        while position < bytes.count {
+            let byte = bytes[position]
+            if byte == 0x0D {
+                guard !isAttribute else { return nil }
+                output.append(0x0A)
+                position += position + 1 < bytes.count && bytes[position + 1] == 0x0A ? 2 : 1
+            } else if byte == 0x26 {
+                guard let found = entity(bytes, at: position) else { return nil }
+                output.append(contentsOf: String(found.scalar).utf8)
+                if !found.scalar.isASCII { isASCII = false }
+                position += found.length
+            } else {
+                output.append(byte)
+                position += 1
+            }
+        }
+        return output.withUnsafeBufferPointer { string($0, isASCII: isASCII, trimmed: !isAttribute) }
+    }
+
+    /// One of XML's five names, or a character's number.
+    private static func entity(_ bytes: UnsafeBufferPointer<UInt8>, at index: Int) -> (scalar: Unicode.Scalar, length: Int)? {
+        var end = index + 1
+        while end < bytes.count, end - index <= 10, bytes[end] != 0x3B { end += 1 }
+        guard end < bytes.count, bytes[end] == 0x3B else { return nil }
+        let length = end - index + 1
+        let name = String(decoding: bytes[(index + 1)..<end], as: UTF8.self)
+        switch name {
+        case "amp": return ("&", length)
+        case "lt": return ("<", length)
+        case "gt": return (">", length)
+        case "quot": return ("\"", length)
+        case "apos": return ("'", length)
+        default:
+            guard name.hasPrefix("#") else { return nil }
+            let isHex = name.hasPrefix("#x"), digits = name.dropFirst(isHex ? 2 : 1)
+            guard digits.first?.isHexDigit == true, let value = UInt32(digits, radix: isHex ? 16 : 10),
+                  value >= 0x20, value < 0xFFFD || value > 0xFFFF,
+                  let scalar = Unicode.Scalar(value) else { return nil }
+            return (scalar, length)
+        }
+    }
+
+    private static func string(_ bytes: UnsafeBufferPointer<UInt8>, isASCII: Bool, trimmed: Bool) -> String? {
+        var first = 0, last = bytes.count
+        if trimmed {
+            while first < last, isSpace(bytes[first]) { first += 1 }
+            while last > first, isSpace(bytes[last - 1]) { last -= 1 }
+        }
+        let kept = UnsafeBufferPointer(rebasing: bytes[first..<last])
+        let value = String(decoding: kept, as: UTF8.self)
+        guard !isASCII, !kept.isEmpty else { return value }
+        // Broken UTF-8 reads as U+FFFD, and XML has no U+FFFE or U+FFFF. All
+        // three begin the same way, and are the parser's to judge.
+        var value2 = value
+        let isSound: Bool = value2.withUTF8 { read in
+            guard read.count == kept.count else { return false }
+            var index = 0
+            while index + 2 < read.count {
+                if read[index] == 0xEF, read[index + 1] == 0xBF, read[index + 2] >= 0xBD { return false }
+                index += 1
+            }
+            return true
+        }
+        guard isSound else { return nil }
+        // Unicode has spaces of its own, which the parser's trim takes too.
+        return trimmed ? value.trimmedOf(.whitespacesAndNewlines) : value
+    }
+
+    private static func isSpace(_ byte: UInt8) -> Bool { byte == 0x20 || byte == 0x0A || byte == 0x09 || byte == 0x0D }
+
+    private static func equal(_ bytes: UnsafeBufferPointer<UInt8>, _ range: Range<Int>, _ name: [UInt8]) -> Bool {
+        guard range.count == name.count else { return false }
+        for index in 0..<name.count where bytes[range.lowerBound + index] != name[index] { return false }
+        return true
     }
 }
 

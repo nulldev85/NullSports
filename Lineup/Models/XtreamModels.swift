@@ -164,6 +164,16 @@ struct CurrentProgram: Codable, Hashable, Sendable {
         self.isNew = marked.isNew ? true : isNew
     }
 
+    /// A listing this app saved, whose title was read when it arrived.
+    init(savedChannelID channelID: String, title: String, detail: String, start: Date, end: Date, isNew: Bool?) {
+        self.channelID = channelID
+        self.title = title
+        self.detail = detail
+        self.start = start
+        self.end = end
+        self.isNew = isNew
+    }
+
     private enum CodingKeys: String, CodingKey { case channelID, title, detail, start, end, isNew }
 
     init(from decoder: Decoder) throws {
@@ -183,22 +193,34 @@ struct CurrentProgram: Codable, Hashable, Sendable {
     static func markedTitle(_ raw: String) -> (title: String, isNew: Bool) {
         var title = Substring(raw)
         var isNew = false
+        // By scalars, from the end: most titles have no tag, and their last
+        // letter says so.
         while true {
-            let trimmed = title.drop(while: { $0 == " " }).reversed().drop(while: { $0 == " " || $0 == "\u{00A0}" })
-            let word = trimmed.prefix(while: isRaisedLetter)
-            guard word.count >= 2, word.count < trimmed.count else { break }
-            let read = String(word.reversed()).precomposedStringWithCompatibilityMapping.lowercased()
-            if read == "new" { isNew = true }
-            title = Substring(String(trimmed.dropFirst(word.count).reversed()))
+            let scalars = title.unicodeScalars
+            var end = scalars.endIndex
+            while end > scalars.startIndex, [" ", "\u{00A0}"].contains(scalars[scalars.index(before: end)]) {
+                end = scalars.index(before: end)
+            }
+            var start = end, letters = 0
+            while start > scalars.startIndex, isRaisedLetter(scalars[scalars.index(before: start)]) {
+                start = scalars.index(before: start)
+                letters += 1
+            }
+            guard letters >= 2, title[..<start].contains(where: { $0 != " " }) else { break }
+            if letters == 3, zip(scalars[start..<end], newLetters).allSatisfy({ $1.contains($0) }) { isNew = true }
+            title = title[..<start]
         }
-        let cleaned = title.trimmingCharacters(in: .whitespaces)
+        let cleaned = String(title).trimmedOf(.whitespaces)
         return (cleaned.isEmpty ? raw : cleaned, isNew)
     }
 
+    /// Every raised way to write N, E and W.
+    private static let newLetters: [[Unicode.Scalar]] = [["\u{1D3A}", "\u{207F}", "\u{2099}"],
+                                                         ["\u{1D31}", "\u{1D49}", "\u{2091}"], ["\u{1D42}", "\u{02B7}"]]
+
     /// A letter written small and raised: the modifier letters, the
     /// superscript and subscript letters, and the small capitals.
-    private static func isRaisedLetter(_ character: Character) -> Bool {
-        guard character.unicodeScalars.count == 1, let scalar = character.unicodeScalars.first else { return false }
+    private static func isRaisedLetter(_ scalar: Unicode.Scalar) -> Bool {
         switch scalar.value {
         case 0x1D00...0x1D6A, 0x1D9B...0x1DBF, 0x02B0...0x02B8, 0x02E0...0x02E4,
              0x2071, 0x207F, 0x2090...0x209C, 0xA7F8...0xA7F9:
@@ -211,6 +233,37 @@ struct CurrentProgram: Codable, Hashable, Sendable {
     var isLive: Bool {
         let now = Date()
         return start <= now && now < end
+    }
+}
+
+extension String {
+    /// `trimmingCharacters(in:)`, which has nothing to do for most text.
+    func trimmedOf(_ set: CharacterSet) -> String {
+        guard let first = unicodeScalars.first, let last = unicodeScalars.last,
+              set.contains(first) || set.contains(last) else { return self }
+        return trimmingCharacters(in: set)
+    }
+
+    /// `caseInsensitiveCompare(_:) == .orderedSame`. Letters outside ASCII are
+    /// Foundation's to compare.
+    fileprivate func isSameIgnoringCase(_ other: String) -> Bool {
+        if self == other { return true }
+        var left = utf8.makeIterator(), right = other.utf8.makeIterator()
+        while true {
+            switch (left.next(), right.next()) {
+            case (nil, nil): return true
+            case (let a?, let b?):
+                if a >= 0x80 || b >= 0x80 { return caseInsensitiveCompare(other) == .orderedSame }
+                let lowerA = a >= 65 && a <= 90 ? a | 0x20 : a, lowerB = b >= 65 && b <= 90 ? b | 0x20 : b
+                guard lowerA == lowerB else {
+                    // Different so far, unless a mark later changes the letter.
+                    return utf8.allSatisfy { $0 < 0x80 } && other.utf8.allSatisfy { $0 < 0x80 }
+                        ? false : caseInsensitiveCompare(other) == .orderedSame
+                }
+            case (let rest?, nil), (nil, let rest?):
+                return rest < 0x80 ? false : caseInsensitiveCompare(other) == .orderedSame
+            }
+        }
     }
 }
 
@@ -228,7 +281,7 @@ extension Array where Element == CurrentProgram {
         var previousTitleKey = ""
 
         for program in sorted where program.end > program.start {
-            let titleKey = program.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            let titleKey = program.title.trimmedOf(.whitespacesAndNewlines)
             guard let previous = result.last else {
                 result.append(program)
                 previousTitleKey = titleKey
@@ -239,7 +292,7 @@ extension Array where Element == CurrentProgram {
             // locale-aware collation decides nothing here that a plain
             // case-insensitive comparison does not, and it costs a great deal
             // more over a guide's worth of programmes.
-            let sameTitle = previousTitleKey.caseInsensitiveCompare(titleKey) == .orderedSame
+            let sameTitle = previousTitleKey.isSameIgnoringCase(titleKey)
 
             if sameTitle && program.start <= previous.end {
                 result[result.count - 1] = CurrentProgram(
