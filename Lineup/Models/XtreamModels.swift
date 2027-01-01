@@ -191,6 +191,9 @@ struct CurrentProgram: Codable, Hashable, Sendable {
     /// New marks the programme new; any other raised word (ᴸᶦᵛᵉ, ᴴᴰ) only
     /// comes off.
     static func markedTitle(_ raw: String) -> (title: String, isNew: Bool) {
+        // Nothing raised to take off, and no space to trim: most titles.
+        if let first = raw.utf8.first, let last = raw.utf8.last,
+           0x21...0x7E ~= first, 0x21...0x7E ~= last { return (raw, false) }
         var title = Substring(raw)
         var isNew = false
         // By scalars, from the end: most titles have no tag, and their last
@@ -239,9 +242,14 @@ struct CurrentProgram: Codable, Hashable, Sendable {
 extension String {
     /// `trimmingCharacters(in:)`, which has nothing to do for most text.
     func trimmedOf(_ set: CharacterSet) -> String {
-        guard let first = unicodeScalars.first, let last = unicodeScalars.last,
-              set.contains(first) || set.contains(last) else { return self }
-        return trimmingCharacters(in: set)
+        // No set trimmed here holds a letter, a digit or ASCII punctuation.
+        if let first = utf8.first, let last = utf8.last, 0x21...0x7E ~= first, 0x21...0x7E ~= last { return self }
+        // A space is in every one.
+        func trims(_ scalar: Unicode.Scalar) -> Bool { scalar == " " || !(0x21...0x7E ~= scalar.value) && set.contains(scalar) }
+        var kept = unicodeScalars[...]
+        while let first = kept.first, trims(first) { kept.removeFirst() }
+        while let last = kept.last, trims(last) { kept.removeLast() }
+        return kept.startIndex == startIndex && kept.endIndex == endIndex ? self : String(kept)
     }
 
     /// `caseInsensitiveCompare(_:) == .orderedSame`. Letters outside ASCII are
@@ -253,11 +261,12 @@ extension String {
             switch (left.next(), right.next()) {
             case (nil, nil): return true
             case (let a?, let b?):
+                if a == b { continue }
                 if a >= 0x80 || b >= 0x80 { return caseInsensitiveCompare(other) == .orderedSame }
                 let lowerA = a >= 65 && a <= 90 ? a | 0x20 : a, lowerB = b >= 65 && b <= 90 ? b | 0x20 : b
                 guard lowerA == lowerB else {
-                    // Different so far, unless a mark later changes the letter.
-                    return utf8.allSatisfy { $0 < 0x80 } && other.utf8.allSatisfy { $0 < 0x80 }
+                    // Different, unless a mark after one changes the letter.
+                    return (left.next() ?? 0) < 0x80 && (right.next() ?? 0) < 0x80
                         ? false : caseInsensitiveCompare(other) == .orderedSame
                 }
             case (let rest?, nil), (nil, let rest?):
@@ -268,9 +277,24 @@ extension String {
 }
 
 extension Array where Element == CurrentProgram {
+    /// Whether the listings are already in order, apart, and no two in a row
+    /// the same show: most channels' are, and need no sorting or copying.
+    private var isTidyEPG: Bool {
+        for index in indices {
+            guard self[index].end > self[index].start else { return false }
+            guard index > startIndex else { continue }
+            guard self[index - 1].end <= self[index].start else { return false }
+            if self[index - 1].end == self[index].start,
+               self[index - 1].title.trimmedOf(.whitespacesAndNewlines)
+                   .isSameIgnoringCase(self[index].title.trimmedOf(.whitespacesAndNewlines)) { return false }
+        }
+        return true
+    }
+
     /// Produces a stable, non-overlapping XMLTV timeline. Providers sometimes
     /// repeat the same listing or publish a corrected listing over an older one.
     func normalizedEPG() -> [CurrentProgram] {
+        if isTidyEPG { return self }
         let sorted = self.sorted {
             $0.start == $1.start ? $0.end < $1.end : $0.start < $1.start
         }

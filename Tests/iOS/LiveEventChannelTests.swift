@@ -68,6 +68,26 @@ final class LiveEventChannelTests: XCTestCase {
         XCTAssertEqual(menu.map(\.id), [90, 1], "The manual Channels list still includes every relevant match")
     }
 
+    func testGamesSharingWhatTheyReadFindTheSameChannels() {
+        let candidates = [stream(1, "US: ABC Miami HD"), stream(2, "US: ABC Miami FHD"), stream(3, "US: CBSSN HD", epg: "college"),
+            stream(4, "NBA 04: Orlando Magic vs Miami Heat", epg: nil), stream(5, "NBA 05: Orlando Magic vs Boston Celtics", epg: nil),
+            stream(6, "ABC Orlando Magic at Miami Heat 2019"), stream(7, "ESPN", epg: "generic")]
+        let listings = ["event": [program("NBA Basketball: Orlando Magic at Miami Heat")],
+            "college": [program("College Football: Fresno State at San Diego State", id: "college")],
+            "generic": [program("NBA Basketball", id: "generic")]]
+        let readings = EventChannelReadings()
+        // Each game twice, so the second asks only for what is already read.
+        for league in [SportsLeague.nba, .ncaaf, .nba, .ncaaf] {
+            let alone = SportsLibrary.matchingEventChannels(for: game(league), candidates: candidates,
+                programs: listings, categories: [], now: now)
+            let shared = SportsLibrary.matchingEventChannels(for: game(league), candidates: candidates,
+                programs: listings, categories: [], now: now, readings: readings)
+            XCTAssertFalse(alone.isEmpty)
+            XCTAssertEqual(shared.map(\.id), alone.map(\.id))
+            XCTAssertEqual(shared.map(\.evidence), alone.map(\.evidence))
+        }
+    }
+
     func testCollegeChannelsUseStrictGameEvidenceAndFindGenericProviderChannels() {
         let candidates = [stream(1, "US: CBSSN HD"), stream(99, "US: CBSSN FHD 60FPS"),
             stream(2, "US: CBSSN 8K", epg: "wrong"), stream(3, "US: CBSSN 4K", epg: nil)]

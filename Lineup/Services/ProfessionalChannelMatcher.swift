@@ -109,6 +109,10 @@ enum ProfessionalChannelMatcher {
               game: prepare(game), now: now)
     }
 
+    private static let genericTitles: Set<String> = ["", "live", "tba", "to be announced", "no information", "no guide information",
+        "no program information", "baseball", "mlb baseball", "basketball", "nba basketball",
+        "football", "nfl football", "hockey", "nhl hockey"]
+
     /// Both sides are padded already, so a word match is a plain substring
     /// search with nothing allocated.
     static func score(channel: PreparedChannel, game: PreparedGame, now: Date) -> Int? {
@@ -132,10 +136,7 @@ enum ProfessionalChannelMatcher {
         }
         // A named event feed is usable without guide data, but never overrides
         // a current listing identifying different coverage.
-        let generic: Set<String> = ["", "live", "tba", "to be announced", "no information", "no guide information",
-            "no program information", "baseball", "mlb baseball", "basketball", "nba basketball",
-            "football", "nfl football", "hockey", "nhl hockey"]
-        let guideSilent = current.allSatisfy { generic.contains($0.title) && $0.detail.isEmpty }
+        let guideSilent = current.allSatisfy { $0.detail.isEmpty && genericTitles.contains($0.title) }
 
         // A channel named for this matchup exists to carry this one game, so it
         // outranks a national channel whose guide merely schedules it: the

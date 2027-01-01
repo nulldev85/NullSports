@@ -133,10 +133,10 @@ enum SportsText {
     }()
 
     private static func fold(_ text: String) -> String {
-        text.folding(options: [.diacriticInsensitive, .widthInsensitive], locale: Locale(identifier: "en_US_POSIX"))
-            .lowercased()
+        text.folding(options: [.diacriticInsensitive, .widthInsensitive], locale: posix).lowercased()
     }
 
+    private static let posix = Locale(identifier: "en_US_POSIX")
     private static let wordScalars = CharacterSet.alphanumerics
 
     /// Writes the words and returns how many bytes they took, or nil for text

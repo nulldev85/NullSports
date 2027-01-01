@@ -81,6 +81,12 @@ final class XMLTVParser: NSObject, XMLParserDelegate {
         return whole
     }
 
+    /// What has been read, in the guide's order.
+    var collected: [String: [CurrentProgram]] {
+        closeRun()
+        return programs
+    }
+
     var normalizedPrograms: [String: [CurrentProgram]] {
         closeRun()
         return programs.mapValues { $0.normalizedEPG() }
@@ -237,6 +243,43 @@ extension XMLTVParser {
         try XMLTVChunks.forEach(in: data) { try reader.consume($0) }
         return try reader.finish()
     }
+
+    /// The same listings, read side by side.
+    ///
+    /// The guide is cut between listings and each piece read on its own, then
+    /// joined in the guide's order. A reader passes from one listing to the
+    /// next knowing only where it is, so a piece that ends between listings
+    /// leaves the next exactly where one reader would have been. Where one
+    /// does not -- a listing that never closes -- the cut was not between
+    /// listings after all, and the guide is read from the start by one.
+    static func programs(sharing data: Data, now: Date = Date(),
+                         pieceSize: Int = 4 << 20) async throws -> [String: [CurrentProgram]] {
+        let pieces = XMLTVChunks.pieces(of: data, size: pieceSize)
+        guard pieces.count > 1 else { return try programs(fromGuide: data, now: now) }
+        // The declaration, which says how every piece is written.
+        let opening = XMLTVGuideReader(now: now)
+        try opening.consume([UInt8](data.prefix(64 << 10)))
+        // One in an older encoding is the parser's throughout, in its batches.
+        guard let form = opening.form, form.isUTF8 else { return try programs(fromGuide: data, now: now) }
+        let read = try await ConcurrentWork.map(Array(pieces.enumerated())) { index, piece -> [String: [CurrentProgram]]? in
+            let reader = XMLTVGuideReader(now: now, continuing: index == 0 ? nil : form)
+            var offset = piece.lowerBound
+            while offset < piece.upperBound {
+                let end = min(offset + XMLTVChunks.chunkSize, piece.upperBound)
+                guard (try? reader.consume([UInt8](data[offset..<end]))) != nil else { return nil }
+                offset = end
+            }
+            return reader.finishPiece(isLast: index == pieces.count - 1)
+        }
+        var joined: [String: [CurrentProgram]] = [:]
+        for piece in read {
+            guard let piece else { return try programs(fromGuide: data, now: now) }
+            if joined.isEmpty { joined = piece } else { joined.merge(piece) { $0 + $1 } }
+        }
+        let channels = Array(joined)
+        let listings = try await ConcurrentWork.map(channels, atLeast: 100) { $0.value.normalizedEPG() }
+        return Dictionary(uniqueKeysWithValues: zip(channels, listings).map { ($0.key, $1) })
+    }
 }
 
 /// A guide's bytes, unpacked when they are gzip, handed on a piece at a time.
@@ -244,6 +287,35 @@ enum XMLTVChunks {
     static let chunkSize = 1 << 20
     /// Far past any real guide; only a runaway stream gets here.
     static let unpackedLimit: Int64 = 4 << 30
+
+    /// A plain guide cut between listings into pieces of about this size. One
+    /// that is packed, or too small to be worth cutting, stays whole.
+    static func pieces(of data: Data, size: Int) -> [Range<Int>] {
+        let whole = [data.startIndex..<data.endIndex]
+        guard data.count > size * 2, !data.starts(with: [0x1f, 0x8b]) else { return whole }
+        let close = Data("</programme>".utf8), open = Array("<programme".utf8)
+        var cuts = [data.startIndex]
+        var target = data.startIndex + size
+        while target < data.endIndex {
+            // A listing is a few hundred bytes. Without an end in this many
+            // there is something unusual here; the next cut is looked for later.
+            let reach = min(target + chunkSize, data.endIndex)
+            if let found = data.range(of: close, in: target..<reach) {
+                var next = found.upperBound
+                while next < data.endIndex, [0x20, 0x0A, 0x0D, 0x09].contains(data[next]) { next += 1 }
+                let name = next + open.count
+                if name < data.endIndex, data[next..<name].elementsEqual(open), XMLTVListing.endsName(data[name]) {
+                    cuts.append(next)
+                    target = next + size
+                    continue
+                }
+                target = found.upperBound
+            } else {
+                target = reach
+            }
+        }
+        return zip(cuts, cuts.dropFirst() + [data.endIndex]).map { $0..<$1 }
+    }
 
     static func forEach(in data: Data, _ body: ([UInt8]) throws -> Void) throws {
         // XMLTV links commonly end in .gz without a Content-Encoding header.
@@ -320,11 +392,25 @@ final class XMLTVGuideReader {
     private var lastChannel = ""
     /// Listings that could not be read even on their own.
     private(set) var skipped = 0
+    /// Whether a listing was given up on for running on too long, which is
+    /// judged by how much of the guide has been handed over so far.
+    private var passedOver = false
 
-    init(now: Date = Date()) {
+    /// What the start of a guide says about the rest of it.
+    struct Form: Sendable {
+        let encoding: String
+        let isUTF8: Bool
+    }
+    var form: Form? { rootSeen ? Form(encoding: encoding, isUTF8: isUTF8) : nil }
+
+    init(now: Date = Date(), continuing form: Form? = nil) {
         collector = XMLTVParser(now: now)
         startOfWindow = XMLTVParser.retentionStart(now: now)
         endOfWindow = XMLTVParser.retentionEnd(now: now)
+        guard let form else { return }
+        rootSeen = true
+        encoding = form.encoding
+        isUTF8 = form.isUTF8
     }
 
     func consume(_ chunk: [UInt8]) throws {
@@ -341,6 +427,14 @@ final class XMLTVGuideReader {
         guard rootSeen else { throw PlaylistError.guide }
         flush()
         return collector.normalizedPrograms
+    }
+
+    /// One piece's listings as they were read, or nil if it did not end
+    /// between two of them. A guide cut off in its last listing does that.
+    func finishPiece(isLast: Bool) -> [String: [CurrentProgram]]? {
+        guard rootSeen, !passedOver, isLast || find(Self.programmeOpen, from: cursor) == nil else { return nil }
+        flush()
+        return collector.collected
     }
 
     // MARK: Finding listings
@@ -362,7 +456,7 @@ final class XMLTVGuideReader {
             // "<programmes" or the like is another element.
             guard Self.endsName(buffer[afterName]) else { cursor = afterName; continue }
             guard let tagEnd = endOfTag(from: afterName) else {
-                if buffer.count - open > Self.longestListing { skipped += 1; cursor = afterName; continue }
+                if buffer.count - open > Self.longestListing { skipped += 1; passedOver = true; cursor = afterName; continue }
                 cursor = open
                 return
             }
@@ -372,7 +466,7 @@ final class XMLTVGuideReader {
             } else {
                 guard let close = find(Self.programmeClose, from: tagEnd + 1),
                       let closeEnd = find([UInt8(ascii: ">")], from: close + Self.programmeClose.count) else {
-                    if buffer.count - open > Self.longestListing { skipped += 1; cursor = afterName; continue }
+                    if buffer.count - open > Self.longestListing { skipped += 1; passedOver = true; cursor = afterName; continue }
                     cursor = open
                     return
                 }

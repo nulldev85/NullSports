@@ -5,6 +5,11 @@ import CryptoKit
 struct MobileProviderPlaybackSource {
     let library: SportsLibrary
     let stream: XtreamStream
+
+    nonisolated init(library: SportsLibrary, stream: XtreamStream) {
+        self.library = library
+        self.stream = stream
+    }
 }
 
 /// Numbered channel IDs are unique only inside the account that issued them.

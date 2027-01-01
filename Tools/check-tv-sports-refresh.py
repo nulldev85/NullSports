@@ -67,6 +67,7 @@ def main():
         if args.phone:
             for name in ("iPhone/MobileCombinedCatalog.swift", "iPhone/MobileAudioSessionWork.swift", "Lineup/Services/ExpandedSportsChannelMatcher.swift",
                          "Lineup/Services/EventChannelEvidence.swift", "Lineup/Services/ChannelLanguage.swift",
+                         "Lineup/Services/EventChannelReadings.swift", "Lineup/Services/ConcurrentWork.swift",
                          # The schedule clients count their requests in Network Activity.
                          "Lineup/Services/NetworkActivity.swift"):
                 shutil.copyfile(ROOT / name, source / Path(name).name)

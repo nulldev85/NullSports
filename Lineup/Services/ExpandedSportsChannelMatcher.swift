@@ -25,11 +25,14 @@ enum ExpandedSportsChannelMatcher {
                      home: aliases(game.homeTeam, game.homeAbbreviation), start: game.start, isLive: game.isLive)
     }
 
+    private static let genericSoccerTitles: Set<String> = ["", "live", "soccer", "football", "live soccer", "live football", "mls", "nwsl",
+        "premier league", "no program information", "no guide information", "tba"]
+
     static func soccerScore(channel: ProfessionalChannelMatcher.PreparedChannel,
                             prepared: ProfessionalChannelMatcher.PreparedGame, game: SportsGame, now: Date) -> Int? {
         guard channel.eligible, !prepared.away.isEmpty, !prepared.home.isEmpty else { return nil }
-        let shared = Set(prepared.away).intersection(prepared.home)
-        let away = prepared.away.filter { !shared.contains($0) }, home = prepared.home.filter { !shared.contains($0) }
+        // What the two are both called tells neither from the other.
+        let away = prepared.away.filter { !prepared.home.contains($0) }, home = prepared.home.filter { !prepared.away.contains($0) }
         func identifies(_ text: String) -> Bool {
             guard away.contains(where: { SportsText.contains(text, $0) }), home.contains(where: { SportsText.contains(text, $0) }) else { return false }
             if [" u17 ", " u19 ", " u20 ", " u21 ", " u23 ", " under 17 ", " under 19 ", " under 20 ", " under 21 ", " under 23 "]
@@ -47,9 +50,7 @@ enum ExpandedSportsChannelMatcher {
             $0.start <= game.start.addingTimeInterval(1800) && $0.end > game.start
                 && identifies($0.text) && !archive($0.text, at: game.start)
         }
-        let generic: Set<String> = ["", "live", "soccer", "football", "live soccer", "live football", "mls", "nwsl",
-            "premier league", "no program information", "no guide information", "tba"]
-        let silent = current.allSatisfy { generic.contains($0.title) && $0.detail.isEmpty }
+        let silent = current.allSatisfy { $0.detail.isEmpty && genericSoccerTitles.contains($0.title) }
         if identifies(channel.padded), confirms || silent, !archive(channel.padded, at: game.start) { return 400 }
         return confirms ? 300 : nil
     }

@@ -84,6 +84,12 @@ enum EventChannelEvidence {
         }
     }
 
+    /// The teams a text names, whichever game is asking: the slow half of
+    /// `hasOtherTeam`, and the same for every game in a league.
+    static func teamsNamed(in padded: String, teams: [Team]) -> [Team] {
+        teams.filter { team in team.aliases.contains { SportsText.contains(padded, $0) } }
+    }
+
     static func namesMatchup(_ name: String) -> Bool {
         let words = ProfessionalChannelMatcher.normalize(name).split(separator: " ").map(String.init)
         guard words.count >= 3 else { return false }
@@ -146,10 +152,16 @@ enum EventChannelEvidence {
         return true
     }
 
+    /// The years a name or title gives. Without one, the date it is read for
+    /// makes no difference to it.
+    static func years(in normalized: String) -> [Int] {
+        guard normalized.utf8.contains(where: { (0x30...0x39).contains($0) }) else { return [] }
+        return normalized.split(separator: " ").compactMap { Int($0) }.filter { (1968...2100).contains($0) }
+    }
+
     private static func historical(_ normalized: String, date: Date) -> Bool {
         // Few names hold a year, and a calendar costs more than reading one.
-        guard normalized.utf8.contains(where: { (0x30...0x39).contains($0) }) else { return false }
-        let years = normalized.split(separator: " ").compactMap { Int($0) }.filter { (1968...2100).contains($0) }
+        let years = years(in: normalized)
         guard !years.isEmpty else { return false }
         let year = Calendar(identifier: .gregorian).component(.year, from: date)
         return years.contains { $0 != year }

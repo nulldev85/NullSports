@@ -8,20 +8,34 @@ final class MobileProviderStreamRegistry {
     private var ids: [String: Int]
     private var next: Int
     private(set) var revision = 0
+    /// The revision on disk, so a guide that added no channel writes nothing.
+    private var savedRevision = 0
     private static let key = "Lineup.combinedGuide.streamIDs.v1"
 
-    init(defaults: UserDefaults) {
+    init(defaults: UserDefaults, saved: MobileDisplayIDSnapshot) {
         self.defaults = defaults
-        next = -1
-        let saved = defaults.data(forKey: Self.key).flatMap { try? JSONDecoder().decode([String: Int].self, from: $0) } ?? [:]
+        ids = saved.ids
+        next = saved.next
+    }
+
+    /// The saved IDs, one for every channel ever shown: tens of thousands to
+    /// read and check, so away from the screen.
+    static func saved(in defaults: UserDefaults) async -> MobileDisplayIDSnapshot {
+        let data = defaults.data(forKey: key)
+        return await Task.detached(priority: .userInitiated) { checked(data) }.value
+    }
+
+    nonisolated private static func checked(_ data: Data?) -> MobileDisplayIDSnapshot {
+        let saved = data.flatMap { try? JSONDecoder().decode([String: Int].self, from: $0) } ?? [:]
         var used: Set<Int> = []
-        ids = [:]
+        var ids: [String: Int] = [:]
+        ids.reserveCapacity(saved.count)
         for key in saved.keys.sorted() {
             guard let value = saved[key], value < 0, value > Int.min / 2,
                   used.insert(value).inserted else { continue }
             ids[key] = value
         }
-        next = min(-1, (ids.values.min() ?? 0) - 1)
+        return .init(ids: ids, next: min(-1, (ids.values.min() ?? 0) - 1))
     }
 
     func id(provider: UUID, stream: Int) -> Int {
@@ -37,17 +51,20 @@ final class MobileProviderStreamRegistry {
     var snapshot: MobileDisplayIDSnapshot { .init(ids: ids, next: next) }
 
     func install(_ snapshot: MobileDisplayIDSnapshot) {
-        guard ids != snapshot.ids else { return }
+        // IDs are only ever added, and each one added moves the next.
+        guard next != snapshot.next else { return }
         ids = snapshot.ids
         next = snapshot.next
         revision &+= 1
     }
 
     func save() async {
+        guard revision != savedRevision else { return }
         let values = ids, version = revision
         let data = await Task.detached(priority: .utility) { try? JSONEncoder().encode(values) }.value
-        guard revision == version else { return }
+        guard revision == version, let data else { return }
         defaults.set(data, forKey: Self.key)
+        savedRevision = version
     }
 }
 

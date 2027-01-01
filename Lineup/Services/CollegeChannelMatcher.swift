@@ -206,14 +206,13 @@ enum CollegeChannelMatcher {
 
         // Generic or absent listings are common. An explicit different program
         // must not be overridden by the channel's event name or network label.
-        let generic: Set<String> = game.basketball
-            ? ["", "college basketball", "ncaa basketball", "mens college basketball", "men s college basketball", "ncaab", "cbb", "basketball", "live", "no information", "no program information", "to be announced", "tba"]
-            : ["", "college football", "ncaa football", "ncaaf", "cfb", "football", "live", "no information", "no program information", "to be announced", "tba"]
-        let otherSport = game.basketball ? "football" : "basketball"
+        let generic = game.basketball ? genericBasketballTitles : genericFootballTitles
+        let notGeneric = game.basketball ? basketballElsewhere : footballElsewhere
         let genericGuide = current.allSatisfy({
-            let detail = normalized($0.detail)
-            return generic.contains(normalized($0.title)) &&
-                !["vs", "versus", "at", "replay", "highlights", otherSport].contains(where: { contains(detail, phrase: $0) })
+            // Few titles get as far as their description, which is long.
+            guard generic.contains(normalized($0.title)) else { return false }
+            let detail = " " + normalized($0.detail) + " "
+            return !notGeneric.contains { SportsText.contains(detail, $0) }
         })
         // Only known interruption/studio coverage may stand in for a delayed
         // game. Another named game still requires manual selection.
@@ -256,6 +255,13 @@ enum CollegeChannelMatcher {
         guard !networkName.split(separator: " ").contains(where: { Int($0) != nil }) else { return nil }
         return current.isEmpty ? 100 : 120
     }
+
+    /// Words that say a generic title's listing is something in particular.
+    private static let basketballElsewhere = ["vs", "versus", "at", "replay", "highlights", "football"].map { " " + $0 + " " }
+    private static let footballElsewhere = ["vs", "versus", "at", "replay", "highlights", "basketball"].map { " " + $0 + " " }
+
+    private static let genericBasketballTitles: Set<String> = ["", "college basketball", "ncaa basketball", "mens college basketball", "men s college basketball", "ncaab", "cbb", "basketball", "live", "no information", "no program information", "to be announced", "tba"]
+    private static let genericFootballTitles: Set<String> = ["", "college football", "ncaa football", "ncaaf", "cfb", "football", "live", "no information", "no program information", "to be announced", "tba"]
 
     // Programming that is about a game without being the game itself, or that is
     // plainly another sport. Shared by the evidence and partial-evidence checks.
