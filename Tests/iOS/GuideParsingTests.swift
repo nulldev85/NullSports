@@ -240,6 +240,22 @@ final class GuideReadingTests: XCTestCase {
         XCTAssertEqual(repaired.detail, "With\u{00A0}guests été  live")
     }
 
+    /// Listings are repaired together, and a sound one came out of it reading
+    /// "Law &amp; Order".
+    func testARepairLeavesTheListingsBesideItAlone() throws {
+        let xml = "<tv>\n"
+            + programme("c", at: 0, title: "<![CDATA[Law & Order]]>", desc: "<![CDATA[Q&A &lt;live&gt;]]>")
+            + programme("c", at: 1800, title: "Salt & Pepper")
+            + "</tv>"
+        let listings = try XCTUnwrap(XMLTVParser.programs(fromGuide: Data(xml.utf8), now: now)["c"])
+        XCTAssertEqual(listings.map(\.title), ["Law & Order", "Salt & Pepper"])
+        XCTAssertEqual(listings.first?.detail, "Q&A &lt;live&gt;")
+
+        func repaired(_ text: String) -> String { String(decoding: XMLTVRepair.repaired(Array(text.utf8), utf8: true), as: UTF8.self) }
+        XCTAssertEqual(repaired("<![CDATA[A & B]]> & <![CDATA[C\u{0B}&nbsp;]]>"), "<![CDATA[A & B]]> &amp; <![CDATA[C &nbsp;]]>")
+        XCTAssertEqual(repaired("<![CDATA[never closed & on"), "<![CDATA[never closed &amp; on")
+    }
+
     func testAGuideInAnotherEncodingIsNotRewrittenAsUTF8() throws {
         let body = "<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?><tv>"
             + programme("c", at: 0, title: "Caf\u{E9}")
