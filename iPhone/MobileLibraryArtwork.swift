@@ -63,6 +63,7 @@ final class MobileLibraryArtwork: ObservableObject {
         }
         for url in candidates {
             if let image = cached(url, request.pixels) {
+                LineupArt.drawn(url, pixels: request.pixels)
                 activeRequest = nil
                 loaded = Loaded(request: request, image: image)
                 return

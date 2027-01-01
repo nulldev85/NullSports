@@ -29,7 +29,7 @@ struct MobileSportsCandidateIndex: Sendable {
             return (key, Self.wordsFound(in: listings(key), by: finder.words))
         }
         try self.init(channels: channels, covered: finder.covered, finder: finder.words,
-                      guideWords: Dictionary(uniqueKeysWithValues: read))
+                      guideWords: Dictionary(read, uniquingKeysWith: { first, _ in first }))
     }
 
     /// The same index, with the guides read side by side.
@@ -39,11 +39,11 @@ struct MobileSportsCandidateIndex: Sendable {
         let guides = finder.covered.isEmpty ? [] : guides(of: channels)
         let read = try await ConcurrentWork.map(guides, atLeast: 50) { wordsFound(in: listings($0), by: words) }
         return try Self(channels: channels, covered: finder.covered, finder: words,
-                        guideWords: Dictionary(uniqueKeysWithValues: zip(guides, read)))
+                        guideWords: Dictionary(zip(guides, read), uniquingKeysWith: { first, _ in first }))
     }
 
     private init(channels: [Channel], covered: [String], finder: SportsWordFinder, guideWords: [String: [Int]]) throws {
-        coveredWords = Dictionary(uniqueKeysWithValues: covered.enumerated().map { ($0.element, $0.offset) })
+        coveredWords = Dictionary(covered.enumerated().map { ($0.element, $0.offset) }, uniquingKeysWith: { first, _ in first })
         guard !covered.isEmpty else { return }
         channelsByWord = Array(repeating: [], count: covered.count)
         guideChannelsRead = guideWords.count

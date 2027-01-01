@@ -190,8 +190,9 @@ struct MobileEbookReaderView: View {
             if let cover = detail.posterURL {
                 Color.clear
                     .overlay {
-                        AsyncImage(url: cover) { phase in
-                            if case .success(let image) = phase {
+                        // Blurred past recognising, so a small copy is plenty.
+                        LineupArtView(url: cover, width: 160) { image in
+                            if let image {
                                 image.resizable().scaledToFill()
                                     .blur(radius: 56, opaque: true)
                                     .opacity(0.26)
@@ -251,8 +252,9 @@ struct MobileEbookReaderView: View {
             if let cover = detail.posterURL {
                 Color.clear
                     .overlay {
-                        AsyncImage(url: cover) { phase in
-                            if case .success(let image) = phase {
+                        // Blurred past recognising, so a small copy is plenty.
+                        LineupArtView(url: cover, width: 160) { image in
+                            if let image {
                                 image.resizable().scaledToFill()
                                     .blur(radius: 56, opaque: true)
                                     .opacity(0.22)

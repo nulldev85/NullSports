@@ -663,7 +663,7 @@ final class MediaLibrary {
             aioResumeShelves = shelves
         }
         #endif
-        if localTrackingEnabled, let data = defaults.data(forKey: localPlaybackKey),
+        if localTrackingEnabled, let data = defaults.unpackedData(forKey: localPlaybackKey),
            let saved = try? JSONDecoder().decode([LocalMediaPlayback].self, from: data) {
             localPlayback = saved.map { Self.marked($0) }
         }
@@ -2733,7 +2733,7 @@ final class MediaLibrary {
         saveAIOResumeShelves()
         #endif
         if !localTrackingEnabled {
-            if let data = defaults.data(forKey: localPlaybackKey),
+            if let data = defaults.unpackedData(forKey: localPlaybackKey),
                let saved = try? JSONDecoder().decode([LocalMediaPlayback].self, from: data),
                let remaining = Self.encodedPlayback(saved.filter { !recordSources.contains($0.profileID) }) {
                 defaults.set(remaining, forKey: localPlaybackKey)
@@ -3556,9 +3556,10 @@ final class MediaLibrary {
 
     /// Watch history as it is written to the device. Every watched title is
     /// kept, and Apple TV allows an app only about 500 KB of settings, so each
-    /// record holds only what resume, watched state and a card need.
+    /// record holds only what resume, watched state and a card need, and a
+    /// long history is packed (`PackedPreference`).
     nonisolated private static func encodedPlayback(_ records: [LocalMediaPlayback]) -> Data? {
-        try? JSONEncoder().encode(records.map(\.kept))
+        (try? JSONEncoder().encode(records.map(\.kept))).map { PackedPreference.pack($0) }
     }
 
     private func persistLocalPlayback() {
@@ -7335,7 +7336,7 @@ extension MediaLibrary {
         trackingImport?.cancel()
         heldPlayback = nil
         playbackGeneration = UUID()
-        let saved = activeTrackingCacheKey.flatMap { defaults.data(forKey: $0) }
+        let saved = activeTrackingCacheKey.flatMap { defaults.unpackedData(forKey: $0) }
             .flatMap { try? JSONDecoder().decode([LocalMediaPlayback].self, from: $0) } ?? []
         localPlayback = saved.map { Self.marked($0) }
         if mdbListTrackingEnabled { importMDBTracking(mdbListTracking.records) }
@@ -7519,7 +7520,7 @@ extension MediaLibrary {
     private func rememberMDBWrite(_ event: MDBListTrackingWrite, for item: MediaItem) {
         guard let account = trackingAccountID, let profile = serverID(of: item) else { return }
         let key = LibraryTrackingPreferences.cacheKey(account)
-        var records = defaults.data(forKey: key).flatMap { try? JSONDecoder().decode([LocalMediaPlayback].self, from: $0) } ?? []
+        var records = defaults.unpackedData(forKey: key).flatMap { try? JSONDecoder().decode([LocalMediaPlayback].self, from: $0) } ?? []
         let previous = records.first { $0.profileID == profile && Self.samePlaybackItem($0.item, item) }
         records.removeAll { $0.profileID == profile && Self.samePlaybackItem($0.item, item) }
         let sample = event.sessionID.flatMap { mdbPlaybackSessions[$0]?.sample }
@@ -7594,7 +7595,7 @@ extension MediaLibrary {
         trackingImport?.cancel()
         let token = trackingRevision, started = Date(), account = trackingAccountID
         let localMode = localTrackingEnabled
-        let saved = account.flatMap { defaults.data(forKey: LibraryTrackingPreferences.cacheKey($0)) }
+        let saved = account.flatMap { defaults.unpackedData(forKey: LibraryTrackingPreferences.cacheKey($0)) }
         trackingImport = Task { [weak self] in
             guard let self, !Task.isCancelled else { return }
             let inventory: (items: [MediaItem], failure: Error?) = records.isEmpty
@@ -7677,7 +7678,7 @@ extension MediaLibrary {
             // The API's positive-state buckets cannot express an explicit
             // unwatched choice. Retain that account-scoped evidence until a
             // newer positive account record supersedes it.
-            if let account, let data = self.defaults.data(forKey: LibraryTrackingPreferences.cacheKey(account)),
+            if let account, let data = self.defaults.unpackedData(forKey: LibraryTrackingPreferences.cacheKey(account)),
                let cached = try? JSONDecoder().decode([LocalMediaPlayback].self, from: data) {
                 for value in cached where value.explicitlyUnwatched == true && self.recordSources.contains(value.profileID) {
                     if imported[value.id].map({ $0.updatedAt > value.updatedAt }) != true { imported[value.id] = value }

@@ -281,8 +281,8 @@ struct TVSiloSearchScreen: View {
     private func personCard(_ person: SiloSearchPerson) -> some View {
         TVSelectable(scale: LineupStyle.cardLift, drawsFocusChrome: false, action: { pushedPerson = person }) {
             VStack(spacing: 14) {
-                AsyncImage(url: person.photoURL) { phase in
-                    if case .success(let image) = phase {
+                LineupArtView(url: person.photoURL, width: 255) { image in
+                    if let image {
                         image.resizable().scaledToFill()
                     } else {
                         ZStack {
@@ -360,8 +360,8 @@ private struct TVSiloSearchPersonScreen: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 36) {
                 HStack(spacing: 28) {
-                    AsyncImage(url: person.photoURL) { phase in
-                        if case .success(let img) = phase { img.resizable().scaledToFill() }
+                    LineupArtView(url: person.photoURL, width: 210) { image in
+                        if let img = image { img.resizable().scaledToFill() }
                         else { Color.white.opacity(0.08) }
                     }
                     .frame(width: 140, height: 140)
@@ -442,8 +442,10 @@ struct TVAudiobookGroupsGrid: View {
                     ForEach(groups) { group in
                         TVSelectable(scale: LineupStyle.cardLift, fillRadius: 22, action: { open(group) }) {
                             HStack(spacing: 20) {
-                                AsyncImage(url: group.posterURLs.first) { phase in
-                                    if case .success(let img) = phase { img.resizable().scaledToFill() }
+                                // Twice the square's side: a cover twice as tall
+                                // as it is wide still fills it sharply.
+                                LineupArtView(url: group.posterURLs.first, width: 192) { image in
+                                    if let img = image { img.resizable().scaledToFill() }
                                     else {
                                         ZStack {
                                             Color.white.opacity(0.08)

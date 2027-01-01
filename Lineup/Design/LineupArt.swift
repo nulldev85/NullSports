@@ -28,17 +28,22 @@ enum LineupArt {
     /// The television draws at twice its point size, so one poster is over
     /// two megabytes of pixels and the phone's 64 held about twenty-five: a
     /// Library of a few shelves evicted its own first row before the last was
-    /// in, and every shelf came back to a fresh decode and a grey card. The
-    /// television keeps a Library's worth. NSCache still gives it all back
-    /// the moment the system asks for memory.
+    /// in, and every shelf came back to a fresh decode and a grey card. How
+    /// much is kept goes by what the device has (`ArtMemoryBudget`). NSCache
+    /// still gives it all back the moment the system asks for memory.
     private static let cache: NSCache<NSString, UIImage> = {
         let cache = NSCache<NSString, UIImage>()
-        #if os(tvOS)
-        cache.totalCostLimit = 320 * 1024 * 1024
-        #else
-        cache.totalCostLimit = 144 * 1024 * 1024
-        #endif
+        cache.totalCostLimit = memoryLimit
         return cache
+    }()
+
+    private static let memoryLimit: Int = {
+        #if os(tvOS)
+        let television = true
+        #else
+        let television = false
+        #endif
+        return ArtMemoryBudget.bytes(physicalMemory: ProcessInfo.processInfo.physicalMemory, television: television)
     }()
 
     /// Art the app asked for and the server did not have. A channel list is
@@ -101,11 +106,14 @@ enum LineupArt {
         }
     }
 
-    /// Clears all in-memory decoded artwork, 404/backoff memory, and URLCache
-    /// so posters and logos are freshly re-fetched from the network.
+    /// Clears all in-memory decoded artwork, 404/backoff memory, and the files
+    /// kept on the device -- this session's own, and the shared ones -- so
+    /// posters and logos are freshly re-fetched from the network.
     static func clearCache() {
         cache.removeAllObjects()
         missing.clearAll()
+        recents.clear()
+        session.configuration.urlCache?.removeAllCachedResponses()
         URLCache.shared.removeAllCachedResponses()
     }
 
@@ -211,13 +219,14 @@ enum LineupArt {
 
     /// Fetches and keeps a picture nobody is drawing yet -- the shelf above
     /// or below, the title beside the one in focus -- so it is already made
-    /// when it is wanted. Low priority, so it never holds up a picture that
-    /// is on screen; already held or already coming, it does nothing.
+    /// when it is wanted. Low priority and a few at a time, so it never holds
+    /// up a picture that is on screen; already held or already coming, it
+    /// does nothing.
     static func prefetch(_ url: URL?, pixels: Int) {
-        guard let url else { return }
-        let key = key(url, pixels)
+        guard let request = ArtRequest(url, pixels: pixels) else { return }
+        let key = key(request.url, pixels)
         guard cache.object(forKey: key) == nil, !missing.isHeldBack(key as String) else { return }
-        Task(priority: .low) { _ = await load(url, pixels: pixels) }
+        Task(priority: .low) { await warming.wantNext(request) }
     }
 
     /// High-priority prefetch for top-of-screen shelves (Continue Watching &
@@ -227,15 +236,192 @@ enum LineupArt {
         guard let url else { return }
         let key = key(url, pixels)
         guard cache.object(forKey: key) == nil, !missing.isHeldBack(key as String) else { return }
-        Task(priority: .userInitiated) { _ = await load(url, pixels: pixels) }
+        Task(priority: .userInitiated) { _ = await performLoad(url, pixels: pixels, forceRetry: false) }
     }
 
+    /// A picture a view is waiting to draw. Counted while it loads, so what is
+    /// only being fetched ahead lets it go first, and remembered, so it can be
+    /// made before it is asked for next time.
     static func load(_ url: URL, pixels: Int) async -> UIImage? {
-        await performLoad(url, pixels: pixels, forceRetry: false)
+        if let held = ready(url, pixels: pixels) {
+            drawn(url, pixels: pixels)
+            return held
+        }
+        let token = onScreen.began()
+        defer { onScreen.ended(token) }
+        let image = await performLoad(url, pixels: pixels, forceRetry: false)
+        if image != nil { drawn(url, pixels: pixels) }
+        return image
     }
 
     static func loadRetrying(_ url: URL, pixels: Int) async -> UIImage? {
-        await performLoad(url, pixels: pixels, forceRetry: true)
+        let token = onScreen.began()
+        defer { onScreen.ended(token) }
+        return await performLoad(url, pixels: pixels, forceRetry: true)
+    }
+
+    // MARK: - Made ahead
+
+    /// The pictures each tab will want, made before it is opened.
+    static let warming = ArtWarmQueue(budget: ArtMemoryBudget.warming(memoryLimit),
+                                      isScreenBusy: { onScreen.isBusy },
+                                      isWatching: { await MainActor.run { UIApplication.shared.isIdleTimerDisabled } },
+                                      make: { await makeAhead($0, effort: $1) })
+
+    private static func makeAhead(_ request: ArtRequest, effort: ArtWarmQueue.Effort) async -> Int {
+        if let held = ready(request.url, pixels: request.pixels) { return cost(of: held) }
+        let key = key(request.url, request.pixels) as String
+        guard !missing.isHeldBack(key) else { return 0 }
+        switch effort {
+        case .decoded:
+            return await performLoad(request.url, pixels: request.pixels, forceRetry: false).map(cost) ?? 0
+        case .kept:
+            await keepOnDevice(request.url)
+            return 0
+        }
+    }
+
+    /// Brings a picture's file onto the device without making the picture. A
+    /// failure is nobody's concern: whoever draws it asks properly.
+    private static func keepOnDevice(_ url: URL) async {
+        guard ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
+              session.configuration.urlCache?.cachedResponse(for: URLRequest(url: url)) == nil,
+              let (data, response) = try? await session.countedData(from: url),
+              (response as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? true else { return }
+        store(data, response, for: url)
+    }
+
+    /// The session keeps what a server allows it to. This keeps the rest.
+    private static func store(_ data: Data, _ response: URLResponse, for url: URL) {
+        guard !data.isEmpty, data.count < 4 * 1024 * 1024, let http = response as? HTTPURLResponse,
+              http.mimeType?.lowercased().hasPrefix("image/") == true,
+              let headers = ArtStorage.keepableHeaders(http.allHeaderFields),
+              let kept = HTTPURLResponse(url: http.url ?? url, statusCode: http.statusCode,
+                                         httpVersion: "HTTP/1.1", headerFields: headers) else { return }
+        session.configuration.urlCache?.storeCachedResponse(
+            CachedURLResponse(response: kept, data: data, storagePolicy: .allowed), for: URLRequest(url: url))
+    }
+
+    private static func cost(of image: UIImage) -> Int {
+        Int(image.size.width * image.size.height * image.scale * image.scale * 4)
+    }
+
+    /// The pictures on screen still being fetched. One that has been going a
+    /// while no longer holds the rest up: its server is not answering.
+    private static let onScreen = OnScreen()
+
+    private final class OnScreen: @unchecked Sendable {
+        private var started: [Int: TimeInterval] = [:]
+        private var last = 0
+        private let lock = NSLock()
+
+        func began() -> Int {
+            lock.lock(); defer { lock.unlock() }
+            last += 1
+            started[last] = ProcessInfo.processInfo.systemUptime
+            return last
+        }
+        func ended(_ token: Int) {
+            lock.lock(); defer { lock.unlock() }
+            started[token] = nil
+        }
+        var isBusy: Bool {
+            lock.lock(); defer { lock.unlock() }
+            guard !started.isEmpty else { return false }
+            let now = ProcessInfo.processInfo.systemUptime
+            return started.values.contains { now - $0 < 2.5 }
+        }
+    }
+
+    // MARK: - What was drawn last time
+
+    private static let recents = Recents()
+
+    /// Notes a picture a view has just put up, so it is made ahead next time.
+    static func drawn(_ url: URL?, pixels: Int) {
+        guard let request = ArtRequest(url, pixels: pixels) else { return }
+        recents.note(request)
+    }
+
+    /// The pictures drawn lately, asked for again: at launch, and on coming
+    /// back, when the system has dropped every one of them.
+    static func warmRecents() async { await warming.want(recents.all, for: .recents) }
+
+    /// The app is leaving the screen; what it drew is written down now rather
+    /// than when the next write was due.
+    static func saveRecents() { recents.save() }
+
+    /// The system is short of memory: every decoded picture goes at once --
+    /// views keep the ones they are drawing -- and nothing is made ahead for
+    /// a minute, rather than filling it straight back up.
+    static func memoryWarning() {
+        cache.removeAllObjects()
+        #if os(tvOS)
+        animations.removeAllObjects()
+        #endif
+        Task { await warming.standDown(for: .seconds(60)) }
+    }
+
+    private final class Recents: @unchecked Sendable {
+        private let lock = NSLock()
+        /// Held apart from the list, so writing a file never holds up a card
+        /// noting what it drew.
+        private let writing = DispatchQueue(label: "Lineup.art.recents", qos: .utility)
+        private let file = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("LineupRecentArt-v1.json")
+        private var kept = ArtRecents()
+        private var saveDue = false
+        private var restored = false
+
+        /// Every one, last launch's included. Reads a file the first time.
+        var all: [ArtRequest] {
+            restore()
+            lock.lock(); defer { lock.unlock() }
+            return kept.requests
+        }
+
+        private func restore() {
+            lock.lock()
+            let needed = !restored
+            lock.unlock()
+            guard needed else { return }
+            let saved = file.flatMap { try? Data(contentsOf: $0) }
+                .flatMap { try? JSONDecoder().decode([ArtRequest].self, from: $0) } ?? []
+            lock.lock(); defer { lock.unlock() }
+            guard !restored else { return }
+            restored = true
+            kept = ArtRecents(kept.requests + saved)
+        }
+
+        func note(_ request: ArtRequest) {
+            lock.lock()
+            let schedule = kept.note(request) && !saveDue
+            if schedule { saveDue = true }
+            lock.unlock()
+            guard schedule else { return }
+            writing.asyncAfter(deadline: .now() + 8) { self.write() }
+        }
+
+        func save() { writing.async { self.write() } }
+
+        func clear() {
+            lock.lock()
+            kept = ArtRecents()
+            restored = true
+            lock.unlock()
+            save()
+        }
+
+        private func write() {
+            // Never a few pictures over last launch's whole list.
+            restore()
+            lock.lock()
+            saveDue = false
+            let storable = kept.storable
+            lock.unlock()
+            guard let file, let data = try? JSONEncoder().encode(storable) else { return }
+            try? data.write(to: file, options: .atomic)
+        }
     }
 
     private static func performLoad(_ url: URL, pixels: Int, forceRetry: Bool) async -> UIImage? {
@@ -275,8 +461,8 @@ enum LineupArt {
                     return nil
                 }
                 if let image = await decode(data, to: pixels) {
-                    let cost = Int(image.size.width * image.size.height * image.scale * image.scale * 4)
-                    cache.setObject(image, forKey: key as NSString, cost: cost)
+                    cache.setObject(image, forKey: key as NSString, cost: cost(of: image))
+                    store(data, response, for: url)
                     return image
                 }
                 let mime = (response as? HTTPURLResponse)?.mimeType?.lowercased() ?? response.mimeType?.lowercased() ?? ""
@@ -517,6 +703,7 @@ struct LineupArtView<Content: View>: View {
         // It may already be made -- by this view's own init, or by whichever
         // row asked for the same picture first.
         if let held = LineupArt.ready(url, pixels: pixels) {
+            LineupArt.drawn(url, pixels: pixels)
             if loaded !== held { loaded = held }
             return
         }

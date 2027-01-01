@@ -580,8 +580,8 @@ struct GameStatsLeaderCard: View {
                 Circle()
                     .fill(teamColor.opacity(0.22))
                 if let raw = leader.headshot, let url = URL(string: raw) {
-                    AsyncImage(url: url) { phase in
-                        if case .success(let image) = phase {
+                    LineupArtView(url: url, width: scaled(66)) { image in
+                        if let image {
                             image.resizable().scaledToFill()
                         } else {
                             TeamBadge(url: teamLogo, fallback: teamCode, size: scaled(26))

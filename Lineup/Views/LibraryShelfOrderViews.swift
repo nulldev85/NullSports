@@ -237,7 +237,7 @@ struct LibraryShelfOrderSheet: View {
     private func step(_ id: String, by offset: Int) {
         guard let index = rows.firstIndex(where: { $0.id == id }) else { return }
         let ids = LibraryShelfOrder.move(rows.map(\.id), from: index, by: offset)
-        let byID = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0) })
+        let byID = Dictionary(rows.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
             rows = ids.compactMap { byID[$0] }
         }

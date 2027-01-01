@@ -3058,7 +3058,7 @@ final class SportsLibrary {
         }
         let foreign = Set(result.filter { ChannelLanguage.isForeign(name: $0.stream.name,
             category: groups[$0.stream.categoryID ?? ""] ?? "") }.map(\.id))
-        let qualities = Dictionary(uniqueKeysWithValues: result.map { ($0.id, $0.quality) })
+        let qualities = Dictionary(result.map { ($0.id, $0.quality) }, uniquingKeysWith: { first, _ in first })
         let shared = Set(result.filter(\.sharedCoverage).map(\.id))
         return result.sorted { ranksAhead(($0.id, $0.evidence), of: ($1.id, $1.evidence), foreign: foreign,
                                           qualities: qualities, shared: shared) }

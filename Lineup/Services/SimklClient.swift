@@ -128,7 +128,7 @@ final class SimklTrackingStore {
         }
         syncedCount = UserDefaults.standard.integer(forKey: Self.syncedCountKey)
         if account != nil,
-           let data = UserDefaults.standard.data(forKey: Self.recordsDefaultsKey),
+           let data = UserDefaults.standard.unpackedData(forKey: Self.recordsDefaultsKey),
            let saved = try? JSONDecoder().decode([MDBListTrackingRecord].self, from: data) {
             records = saved
         } else {
@@ -401,7 +401,7 @@ final class SimklTrackingStore {
 
     private func persistRecords() {
         if let data = try? JSONEncoder().encode(records) {
-            UserDefaults.standard.set(data, forKey: Self.recordsDefaultsKey)
+            UserDefaults.standard.set(PackedPreference.pack(data), forKey: Self.recordsDefaultsKey)
         }
     }
 

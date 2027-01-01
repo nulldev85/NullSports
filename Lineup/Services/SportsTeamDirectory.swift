@@ -33,9 +33,9 @@ struct SportsTeamDirectory: Decodable, Sendable {
         }
         return directory
     }()
-    static let soccerByIdentity = Dictionary(uniqueKeysWithValues: bundled.teams
-        .filter { $0.league == .soccer }.map { ($0.key.team, $0) })
-    static let soccerCompetitionNames = Dictionary(uniqueKeysWithValues: SportsCompetitionCatalog.bundled.competitions.map { ($0.id, $0.shortName) })
+    static let soccerByIdentity = Dictionary(bundled.teams
+        .filter { $0.league == .soccer }.map { ($0.key.team, $0) }, uniquingKeysWith: { first, _ in first })
+    static let soccerCompetitionNames = Dictionary(SportsCompetitionCatalog.bundled.competitions.map { ($0.id, $0.shortName) }, uniquingKeysWith: { first, _ in first })
 
     func teams(in league: SportsLeague? = nil, matching query: String = "") -> [Team] {
         let words = Self.normalized(query).split(whereSeparator: \.isWhitespace)

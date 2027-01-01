@@ -545,7 +545,7 @@ final class MobileSiloDownloadManager {
         quality: String = "original"
     ) async {
         clientsByProfile[profile.id] = client
-        let episodeByID = Dictionary(uniqueKeysWithValues: episodes.map { ($0.id, $0) })
+        let episodeByID = Dictionary(episodes.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         do {
             let result = try await client.createSeriesDownloads(
                 contentID: series.id,

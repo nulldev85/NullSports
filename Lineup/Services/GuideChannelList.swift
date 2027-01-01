@@ -22,9 +22,10 @@ enum GuideChannelList {
     }
 
     @MainActor
-    static func load(_ streams: [XtreamStream], query: Query) async throws -> [XtreamStream] {
+    static func load(_ streams: [XtreamStream], query: Query,
+                     priority: TaskPriority = .userInitiated) async throws -> [XtreamStream] {
         try Task.checkCancellation()
-        let worker = Task.detached(priority: .userInitiated) { try build(streams, query: query) }
+        let worker = Task.detached(priority: priority) { try build(streams, query: query) }
         return try await withTaskCancellationHandler(operation: { try await worker.value },
             onCancel: { worker.cancel() })
     }
