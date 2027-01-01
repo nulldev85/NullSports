@@ -845,6 +845,13 @@ enum XMLTVRepair {
                 // A control character XML does not allow.
                 output.append(0x20)
                 position += 1
+            } else if byte == UInt8(ascii: "<"), let end = endOfCharacterData(in: source, at: position) {
+                // An ampersand in here is only itself. Listings are repaired a
+                // batch at a time, so this one may have nothing wrong with it.
+                output.append(contentsOf: source[position..<end].map { byte in
+                    byte < 0x20 && byte != 0x09 && byte != 0x0A && byte != 0x0D ? 0x20 : byte
+                })
+                position = end
             } else if byte == UInt8(ascii: "&") {
                 if let found = reference(in: source, at: position) {
                     output.append(contentsOf: found.replacement)
@@ -860,6 +867,20 @@ enum XMLTVRepair {
             }
         }
         return output
+    }
+
+    private static let dataOpen = Array("<![CDATA[".utf8), dataClose = Array("]]>".utf8)
+
+    /// Past the end of the `<![CDATA[...]]>` at `index`, or nil when that is
+    /// not what is there or it never closes.
+    private static func endOfCharacterData(in bytes: [UInt8], at index: Int) -> Int? {
+        guard bytes[index...].starts(with: dataOpen) else { return nil }
+        var position = index + dataOpen.count
+        while position + dataClose.count <= bytes.count {
+            if bytes[position...].starts(with: dataClose) { return position + dataClose.count }
+            position += 1
+        }
+        return nil
     }
 
     /// A reference at `index`: one XML knows, kept; an HTML name, written as

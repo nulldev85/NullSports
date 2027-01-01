@@ -315,6 +315,11 @@ final class TennisTests: XCTestCase {
 
     private var thisSeason: Int { Calendar.current.component(.year, from: Date().addingTimeInterval(-3600)) }
 
+    /// A season that is over. In January last year's may still be finishing.
+    private var pastSeason: Int {
+        thisSeason - (Calendar.current.component(.month, from: Date().addingTimeInterval(-3600)) == 1 ? 2 : 1)
+    }
+
     // The guide as a provider writes it, from a real Apple TV: a tennis
     // broadcast follows the tournament, so the tournament's card plays it.
     func testATournamentPlaysTheChannelShowingIt() {
@@ -359,8 +364,8 @@ final class TennisTests: XCTestCase {
         let shanghai = tournamentCard("Rolex Shanghai Masters")
         let match = live([TennisScore.SetGames(away: 2, home: 1)])
         for listing in [program("Classic Matches", "Shanghai Masters Final: Medvedev vs. Zverev"),
-                        program("Tennis Channel Live", "\(thisSeason - 1) Shanghai Masters Final replay"),
-                        program("Live Tennis", "\(thisSeason - 1) Rolex Shanghai Masters Final"),
+                        program("Tennis Channel Live", "\(pastSeason) Shanghai Masters Final replay"),
+                        program("Live Tennis", "\(pastSeason) Rolex Shanghai Masters Final"),
                         program("ATP Tennis Highlights", "Shanghai Masters")] {
             XCTAssertNil(SportsLibrary.tennisScore(channel: "US: Tennis Channel", listings: [listing],
                                                    game: shanghai, now: now), listing.detail)
@@ -374,6 +379,22 @@ final class TennisTests: XCTestCase {
             channel: "US: Tennis Channel",
             listings: [program("Live Tennis", "\(thisSeason) Rolex Shanghai Masters Round 4")],
             game: shanghai, now: now), 200)
+    }
+
+    // Around New Year a tournament can carry the neighbouring season's name.
+    func testTheSeasonBesideThisOneIsCurrentOnlyAtNewYear() throws {
+        func isArchive(_ year: Int, in month: Int) throws -> Bool {
+            let day = try XCTUnwrap(Calendar.current.date(from: DateComponents(year: 2026, month: month, day: 15)))
+            let listing = ProfessionalChannelMatcher.PreparedListing(
+                title: "", detail: "", text: " live tennis \(year) shanghai masters final ", start: day, end: day)
+            return SportsLibrary.isArchive(listing, season: 2026, start: day)
+        }
+        XCTAssertFalse(try isArchive(2026, in: 10))
+        XCTAssertTrue(try isArchive(2025, in: 10))
+        XCTAssertFalse(try isArchive(2025, in: 1))
+        XCTAssertTrue(try isArchive(2024, in: 1))
+        XCTAssertFalse(try isArchive(2027, in: 12))
+        XCTAssertTrue(try isArchive(2025, in: 12))
     }
 
     // A guide calls some tournaments by their city, not ESPN's name for them.
